@@ -96,3 +96,15 @@ test('filters: stage, agent, date; other accounts keep the two-tab card', async 
   const other = await page.context().newPage(); await open(other, { kmc: false });
   await expect(other.locator('#attnNew')).toHaveText(/\d/); await expect(other.locator('.kp-tabs')).toHaveCount(0);
 });
+
+test('phone Home: upcoming trips with money and shortcuts into KMC', async ({ page }) => {
+  const day = at(24 * 5).slice(0, 10), kmc = { can: { money: true, record: true, passengers: true }, settings: { currency: 'INR' }, trips: [{ id: 3, name: 'Hampta <b>Pass' }],
+    departures: [{ id: 7, trip_id: 3, code: 'HMP-1', depart_date: day, status: 'Confirmed', capacity: 12 }, { id: 8, trip_id: 3, code: 'OLD', depart_date: '2020-01-01' }, { id: 9, trip_id: 3, code: 'OFF', depart_date: day, status: 'Cancelled' }],
+    totals: { departures: { 7: { passengers: 4, revenue: 100000, received: 60000, balance: 40000 } } } };
+  const { errors } = await open(page); await page.route('**/kmc/data', r => r.fulfill({ json: kmc })); await page.evaluate(() => KmcPhone.trips(true));
+  const t = page.locator('#kmcTrips .kh-t'); await expect(t).toHaveCount(1);
+  for (const x of ['Hampta <b>Pass', 'in 5 days', '4/12 passengers', '₹60,000', '₹40,000']) await expect(t).toContainText(x);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(await page.locator('#kmcTrips [onclick]').evaluateAll(b => b.map(x => x.getAttribute('onclick').match(/kmc:([\w-]+)/)[1]))).toEqual(['do-pay', 'do-update', 'do-dues', 'do-pax', 'trips', 'dep-7', 'money-7']);
+  expect(errors).toEqual([]);
+});

@@ -226,7 +226,7 @@ td.num,th.num{text-align:right;white-space:nowrap}
 @container (max-width:520px){.drip{grid-template-columns:minmax(0,1fr)}}
 .toasts{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;z-index:200;align-items:center}
 .toast{background:var(--pine);color:#fff;padding:10px 16px;border-radius:10px;font-size:13px;box-shadow:var(--shadow-lg);max-width:92vw}
-.toast.err{background:#9F1239}
+.toast.err{background:#9F1239}.toast.warn{background:#92400E}
 .bar{height:8px;border-radius:5px;background:var(--slate-bg);overflow:hidden;min-width:70px}
 .bar i{display:block;height:100%;background:var(--pine3)}
 #bottomNav{display:none}
@@ -275,6 +275,8 @@ td.num,th.num{text-align:right;white-space:nowrap}
   body.kb-open #bottomNav{display:none}
   body.kb-open .content.framed{padding-bottom:0}
 }
+.quick-a{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}.quick-a .btn{display:inline-flex;align-items:center;gap:7px}
+.desk-f{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:8px}.desk-f .inp{width:100%;min-width:0}
 @media(min-width:701px){.fold-b{display:none}}
 @media(max-width:700px){
   .phead{padding:10px 12px;gap:8px 10px}.phead .tile{width:34px;height:34px;font-size:17px;flex:none}.phead .tile+div{flex:1 1 calc(100% - 50px);min-width:0}.phead h1{font-size:17px}
@@ -284,6 +286,8 @@ td.num,th.num{text-align:right;white-space:nowrap}
   .inp,.field input,.field select,.field textarea{font-size:16px;min-height:42px}
   .kpis{grid-template-columns:1fr 1fr;gap:8px}.kpi{padding:10px 12px}.kpi .v{font-size:19px}
   .flt>.inp{flex:1 1 40%;min-width:0;width:auto!important}
+  .quick-a{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.quick-a .btn{flex-direction:column;justify-content:center;gap:3px;min-height:62px;padding:8px 4px;font-size:12px;line-height:1.2;text-align:center;white-space:normal}.quick-a span{font-size:19px}
+  .desk-f{grid-template-columns:1fr}.desk-f .inp{min-height:42px}table.cards [data-act=editPay]::after{content:"Update"}
   /* filters fold behind one button next to the search */
   .fold,.fold2{display:grid;grid-template-columns:1fr 1fr}.fold>*,.fold2>*{display:none!important;min-width:0;width:100%!important}.fold>.fold-b{display:flex!important;justify-content:center;min-height:42px;order:-1}.fold>[type=search]{display:block!important;order:-2}
   .fold:not(.open){grid-template-columns:minmax(0,1fr) auto}  .fold:not(:has(>[type=search]))>.fold-b{grid-column:1/-1}.fold2>.keep{display:block!important;grid-column:1/-1}
@@ -300,7 +304,7 @@ td.num,th.num{text-align:right;white-space:nowrap}
   table.cards td[data-l=""]:not(:first-child){display:flex;flex-wrap:wrap;gap:8px}table.cards td[data-l=""].nil{display:none}
   table.cards td[data-l=""]:not(:first-child) .btn{flex:1;justify-content:center;min-height:40px}
   table.cards tfoot tr{background:#EEF4F0;font-weight:700}
-  table.cards [data-act=newPay]::after{content:"Payment"}table.cards [data-act=editPax]::after{content:"Edit"}table.cards [data-act=delPax]::after{content:"Delete"}
+  table.cards [data-act=newPay]:not(.sun)::after{content:"Payment"}table.cards [data-act=editPax]::after{content:"Edit"}table.cards [data-act=delPax]::after{content:"Delete"}
   table.cards [data-act=receipt]::after{content:"Print"}table.cards [data-act=sendReceipt]::after{content:"Send"}table.cards [data-act=reversePay]::after{content:"Reverse"}
   table.rows tr{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:10px 12px;border-bottom:1px solid var(--line)}table.rows,table.rows tbody{display:block}table.rows td{display:block;padding:0!important;border:0!important;white-space:normal!important}table.rows td:first-child{flex:1 1 100%}
   .drawer-h{flex-wrap:wrap;padding:12px 14px}.drawer-h>.grow{flex:1 1 calc(100% - 60px);order:-2}.drawer-h>.x{order:-1}.drawer-h>.btn{flex:1 1 auto;justify-content:center}.drawer-b{padding:12px}
@@ -360,7 +364,7 @@ td.num,th.num{text-align:right;white-space:nowrap}
 <script src="umrah-ops-xlsx.js?v=1"></script>
 <script src="kmc-library.js?v=2"></script>
 <script src="kmc-auto.js?v=2"></script>
-<script src="kmc.js?v=5"></script>
+<script src="kmc.js?v=6"></script>
 <script src="dashboard-skins.js?v=3"></script>
 <script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
 </body>

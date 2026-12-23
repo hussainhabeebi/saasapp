@@ -60252,7 +60252,7 @@ export default {
       }
       else if(url.pathname.startsWith('/kmc/')){
         // 🏔️ KMC skin → Trip Accounts: batches, passengers, instalments, expenses, receipts (kmc-trips.js).
-        res=await handleKmc(request, env, {requireSession, getClient:getClientByIdD1First, json, crm:KMC_CRM_DEPS});
+        res=await handleKmc(request, env, {requireSession, getClient:getClientByIdD1First, json, crm:KMC_CRM_DEPS, nccLatest});
       }
       else if(url.pathname.startsWith('/trip-file/')){
         // 🧳 Travel Agency → Trips → Trip file: services timeline, vouchers, guest link (trip-file.js).

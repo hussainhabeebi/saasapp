@@ -77,7 +77,7 @@ function daysSince(v){ const d=parseDate(v); return d?Math.floor((Date.now()-d)/
 function initials(n){ return String(n||'?').trim().split(/\s+/).slice(0,2).map(w=>w[0]||'').join('').toUpperCase()||'?'; }
 const cur=()=>K.settings?.currency||'INR';
 function money(n,{zero=true}={}){ n=Number(n)||0; if(!n&&!zero) return ''; const sym=cur()==='INR'?'₹':cur()+' '; return sym+n.toLocaleString('en-IN',{maximumFractionDigits:2}); }
-function toast(msg,kind){ const t=document.createElement('div'); t.className='toast'+(kind?' '+kind:''); t.textContent=msg; $('toasts').appendChild(t); setTimeout(()=>t.remove(),kind==='err'?6500:3200); }
+function toast(msg,kind){ const t=document.createElement('div'); t.className='toast'+(kind?' '+kind:''); t.textContent=msg; $('toasts').appendChild(t); setTimeout(()=>t.remove(),kind==='warn'?9000:kind==='err'?6500:3200); }
 function parseJSON(v,fb){ try{ const x=typeof v==='string'?JSON.parse(v||'null'):v; return x==null?fb:x; }catch(e){ return fb; } }
 const digits=s=>String(s||'').replace(/\D/g,'');
 const lc=s=>String(s||'').trim().toLowerCase();
@@ -252,7 +252,10 @@ function showApp(){
   $('splash').classList.add('hidden'); $('app').classList.remove('hidden');
   if(!_wired){ wire(); _wired=true; }
   const start=new URLSearchParams(location.search).get('page')||location.hash.slice(1);
-  go(start&&pageOn(start)?start:'dashboard');
+  // From the phone app's Home (kmc-phone.js): #do-pay, #do-update, #do-dues, #do-pax, #dep-12, #money-12
+  const act=String(start||'').match(/^(do|dep|money)-(\w+)$/);
+  go(!act&&start&&pageOn(start)?start:'dashboard');
+  if(act&&K.can) act[1]==='dep'?openDeparture(act[2]):act[1]==='money'?depMoney(act[2]):({pay:()=>can('record')&&recordPayment(),update:()=>can('record')&&updatePayments(),dues:()=>can('money')&&ACTIONS.allDues(),pax:()=>can('passengers')&&editPassenger()}[act[2]]||(()=>{}))();
 }
 function applyBrand(){
   const s=K.settings||{}, c=clientRecord||{};
@@ -474,7 +477,7 @@ function askReason(title,label,onOk){
 
 /* ═════════ Dashboard (manual section 7 + trip money) ═════════ */
 function renderDashboard(){
-  const el=$('page-dashboard'), t=todayStr();
+  const el=$('page-dashboard'), t=todayStr(), typing=document.activeElement?.id==='hdQ'?document.activeElement.selectionStart:null;
   const L=leads.filter(inPipe), st=l=>stageOf(l);
   const cnt=k=>L.filter(l=>st(l)===k).length;
   const newToday=L.filter(l=>localDay(l.Date||l.CreatedAt)===t).length;
@@ -485,12 +488,13 @@ function renderDashboard(){
   const o=K.totals.overall;
   const hello=(()=>{ const h=new Date().getHours(); return h<12?'Good morning':h<17?'Good afternoon':'Good evening'; })();
   const kpi=(l,v,s,c,go)=>`<${go?'button':'div'} class="kpi" style="--k:${c}" ${go?`data-dgo="${go}"`:''}><span class="l">${l}</span><span class="v">${v}</span>${s?`<span class="s">${s}</span>`:''}</${go?'button':'div'}>`;
-  const upcoming=K.departures.filter(d=>d.depart_date>=t&&d.status!=='Cancelled').slice(0,8);
   const pend=K.payments.filter(x=>x.status==='pending');
   const lostBy={}; L.filter(l=>st(l)==='lost').forEach(l=>{ const r=l.TravelLostReason||'Not given'; lostBy[r]=(lostBy[r]||0)+1; });
   el.innerHTML=`
     <div class="phead"><div class="tile">🏔️</div><div><h1>${hello}, ${esc(($('meName').textContent||'').split(' ')[0])}</h1><div class="sub">${esc(K.settings?.org_name||'Kerala Mountaineering Club')} · ${fmtDate(t)}</div></div><div class="grow"></div>
       ${can('passengers')?'<button class="btn" data-act="newPax">➕ Passenger</button>':''}${can('record')?'<button class="btn sun" data-act="newPay">💳 Record payment</button>':''}</div>
+    <div class="quick-a">${[['money','data-act="allDues"','💰','Pending balances'],['record','data-act="updPay"','✏️','Update a payment'],['verify','data-dgo="payments:pending"','✅',`Verify payments${pend.length?` (${pend.length})`:''}`],['','data-go="trips"','🗓️','Trips & batches'],['money','data-go="ledger"','🧑‍🤝‍🧑','Passenger ledger'],['money','data-go="reports"','📊','Reports']].filter(a=>!a[0]||can(a[0])).map(a=>`<button class="btn" ${a[1]}><span>${a[2]}</span>${a[3]}</button>`).join('')}</div>
+    ${homeTrips()}${homeDesk()}
     ${!stagesInstalled()&&can('settings')?`<div class="notice">The KMC pipeline stages are not saved on this account yet, so the Inbox, Status Board and Drip Builder still use the default travel stages. <button class="btn sm primary" data-act="installStages">Install KMC stages</button></div>`:''}
     <div class="card"><div class="card-h"><h3>📋 Today's enquiry dashboard</h3><button class="btn sm" data-go="pipeline">Open pipeline →</button></div>
       <div class="kpis">
@@ -518,15 +522,53 @@ function renderDashboard(){
         ${o.pending?kpi('Awaiting verification',money(o.pending),`${pend.length} payment${pend.length===1?'':'s'}`,'#E8A33D','payments:pending'):''}
       </div></div>`:''}
     <div class="row">
-      <div class="card"><div class="card-h"><h3>🗓️ Upcoming departures</h3><button class="btn sm" data-go="trips">All batches →</button></div>${upcoming.length?depTable(upcoming,{compact:true}):'<div class="empty">No upcoming departures. Create a trip and its batches in Trips & Batches.</div>'}</div>
-      <div class="card" style="max-width:520px"><div class="card-h"><h3>⏰ Follow-ups due</h3><button class="btn sm" data-go="followups">All →</button></div>${fuList(L.filter(l=>['over','today'].includes(fuState(l))).slice(0,8))}</div>
+      <div class="card"><div class="card-h"><h3>⏰ Follow-ups due</h3><button class="btn sm" data-go="followups">All →</button></div>${fuList(L.filter(l=>['over','today'].includes(fuState(l))).slice(0,8))}</div>
     </div>
     <div class="row">
       ${can('verify')&&pend.length?`<div class="card"><div class="card-h"><h3>🧾 Payments awaiting verification</h3><button class="btn sm" data-dgo="payments:pending">All →</button></div>${payTable(pend.slice(0,6),{compact:true})}</div>`:''}
       <div class="card"><div class="card-h"><h3>🧭 Pipeline</h3></div>${stageBar(L)}</div>
       ${Object.keys(lostBy).length?`<div class="card" style="max-width:420px"><div class="card-h"><h3>🥀 Lost by reason</h3></div>${Object.entries(lostBy).sort((a,b)=>b[1]-a[1]).map(([r,n])=>`<div style="display:flex;gap:8px;align-items:center;margin:5px 0"><span style="flex:1">${esc(r)}</span><div class="bar" style="width:110px"><i style="width:${Math.round(n*100/lost)}%"></i></div><b>${n}</b></div>`).join('')}</div>`:''}
     </div>`;
-  wirePage(el);
+  wirePage(el); wireDesk();
+  if(typing!=null){ $('hdQ')?.focus(); $('hdQ')?.setSelectionRange(typing,typing); } // the page refreshed itself mid-search
+}
+// ── Home: upcoming trips and passenger payments, so daily work starts here ──
+const HD={q:'',dep:'',all:false};
+const daysTo=d=>Math.round((new Date(d+'T12:00')-new Date(todayStr()+'T12:00'))/864e5);
+const upcomingDeps=()=>K.departures.filter(d=>d.depart_date>=todayStr()&&d.status!=='Cancelled').sort((a,b)=>String(a.depart_date).localeCompare(String(b.depart_date)));
+function homeTrips(){
+  const all=upcomingDeps(), list=all.slice(0,6), M=can('money');
+  return `<div class="card" id="homeTrips"><div class="card-h"><h3>🏔️ Upcoming trips</h3><button class="btn sm" data-go="trips">${all.length>6?`All ${all.length}`:'All trips'} →</button></div>${list.length?`<div class="tbl-wrap"><table><thead><tr><th>Trip</th><th>Departure</th><th class="num">Passengers</th>${M?'<th class="num">Total collected</th><th class="num">Pending balance</th>':'<th>Payment status</th>'}<th></th></tr></thead><tbody>${list.map(d=>{ const t=K.totals.departures?.[d.id]||{}, n=daysTo(d.depart_date), pct=t.revenue?Math.min(100,Math.round((t.received||0)*100/t.revenue)):0;
+    return `<tr class="click" data-dep="${d.id}"><td><b>${esc(tripOf(d.trip_id)?.name||'')}</b><div class="small muted">${esc(d.code)} · ${esc(d.status||'')}</div></td><td class="nowrap">${esc(fmtDate(d.depart_date))}<div class="small" style="color:var(--${n<=7?'red':n<=30?'amber':'muted'})">${n===0?'Today':n===1?'Tomorrow':`in ${n} days`}</div></td><td class="num">${t.passengers||0}${d.capacity?`<span class="muted"> / ${d.capacity}</span>`:''}</td>
+      ${M?`<td class="num">${money(t.received)}<div class="bar" style="margin-top:3px"><i style="width:${pct}%"></i></div></td><td class="num b" ${t.balance?'style="color:var(--red)"':''}>${money(t.balance)}</td>`:`<td class="small">${t.paid||0} paid · ${t.part||0} part · ${t.unpaid||0} not paid</td>`}
+      <td class="nowrap acts"><button class="btn sm" data-act="openDep" data-id="${d.id}">👁 View</button>${M?` <button class="btn sm" data-act="depMoney" data-id="${d.id}">💳 Payments</button>`:''}</td></tr>`; }).join('')}</tbody></table></div>`:'<div class="empty">No upcoming departures. Create a trip and its batches in Trips & Batches.</div>'}</div>`;
+}
+function deskRows(){
+  const q=lc(HD.q), d8=q.replace(/\D/g,''), up=new Set(upcomingDeps().map(d=>d.id)), when=p=>depOf(p.departure_id)?.depart_date||'9999';
+  const list=K.passengers.filter(p=>p.status!=='cancelled'&&(!HD.dep||String(p.departure_id)===String(HD.dep))&&(q?[p.name,p.booking_no,p.traveller_no].some(v=>lc(v).includes(q))||(d8.length>3&&digits(p.phone).includes(d8)):HD.dep||(p.money?.balance>0&&up.has(p.departure_id))))
+    .sort((a,b)=>when(a).localeCompare(when(b))||(b.money?.balance||0)-(a.money?.balance||0)||a.id-b.id);
+  const shown=HD.all?list:list.slice(0,6), due=list.reduce((s,p)=>s+(p.money?.balance||0),0);
+  return `<div class="small muted" style="margin:8px 0">${q||HD.dep?`${list.length} passenger${list.length===1?'':'s'}`:`${list.length} with a balance on upcoming trips`} · pending <b>${money(due)}</b></div>
+    ${shown.length?`<div class="tbl-wrap"><table><thead><tr><th>Passenger</th><th>Trip</th><th class="num">Package</th><th class="num">Received</th><th class="num">Balance</th><th></th></tr></thead><tbody>${shown.map(p=>{ const m=p.money||{}, d=depOf(p.departure_id), has=K.payments.some(x=>x.passenger_id===p.id&&x.status!=='reversed');
+      return `<tr class="click" data-pax="${p.id}"><td><b>${esc(p.name)}</b><div class="small muted">${esc(p.booking_no)}${p.phone?' · '+esc(p.phone):''}</div></td><td class="small">${esc(tripOf(d?.trip_id)?.name||'')}<div class="muted">${esc(depLabel(d))}</div></td><td class="num">${money(p.package_cost)}</td><td class="num">${money(m.total_paid)}${m.pending?`<div class="small" style="color:var(--amber)">+${money(m.pending)} to verify</div>`:''}</td><td class="num b">${money(m.balance)}</td>
+      <td class="nowrap acts">${can('record')?`<button class="btn sm sun" data-act="newPay" data-pax="${p.id}">💳 Add payment</button>`:''}${has&&can('record')?` <button class="btn sm" data-act="updPay" data-pax="${p.id}">✏️ Update</button>`:''}</td></tr>`; }).join('')}</tbody></table></div>`:`<div class="empty">${q||HD.dep?'No passenger matches.':'No balances pending on upcoming trips 🎉'}</div>`}
+    ${list.length>6?`<button class="btn sm" data-deskall style="margin-top:10px">${HD.all?'Show fewer':`Show all ${list.length}`}</button>`:''}`;
+}
+function homeDesk(){
+  if(!can('money')) return '';
+  const deps=[...K.departures].filter(d=>d.status!=='Cancelled').sort((a,b)=>String(b.depart_date).localeCompare(String(a.depart_date)));
+  return `<div class="card" id="homeDesk"><div class="card-h"><h3>💳 Passenger payments</h3><button class="btn sm" data-go="payments">Payment history →</button></div>
+    <div class="desk-f"><input class="inp" type="search" id="hdQ" placeholder="Find a passenger: name, phone or booking no." aria-label="Find a passenger" value="${esc(HD.q)}"><select class="inp" id="hdDep" aria-label="Trip"><option value="">All upcoming trips</option>${deps.map(d=>`<option value="${d.id}" ${String(HD.dep)===String(d.id)?'selected':''}>${esc(tripOf(d.trip_id)?.name||'')} — ${esc(depLabel(d))}</option>`).join('')}</select></div><div id="hdList">${deskRows()}</div></div>`;
+}
+function wireDesk(){
+  const box=$('hdList'); if(!box) return;
+  const draw=()=>{ box.innerHTML=deskRows(); wirePage(box); all(); }, all=()=>{ const b=box.querySelector('[data-deskall]'); if(b) b.onclick=()=>{ HD.all=!HD.all; draw(); }; };
+  $('hdQ').oninput=e=>{ HD.q=e.target.value.trim(); HD.all=false; draw(); }; $('hdDep').onchange=e=>{ HD.dep=e.target.value; HD.all=false; draw(); }; all();
+}
+// 💳 on a trip: that trip's passengers in the payments box below.
+function depMoney(id){
+  HD.q=''; HD.dep=String(id); HD.all=true; closeOverlays(); if(page!=='dashboard') go('dashboard'); else renderDashboard();
+  $('homeDesk')?.scrollIntoView({behavior:'smooth',block:'start'});
 }
 function stageBar(L){
   return `<div class="stagebar">${KMC_STAGES.map(s=>`<button style="--c:${s.c}" data-dgo="pipeline:${s.key}"><b>${L.filter(l=>stageOf(l)===s.key).length}</b><span>${s.icon} ${esc(s.label)}</span></button>`).join('')}</div>`;
@@ -549,6 +591,8 @@ function wirePage(el){
   el.querySelectorAll('[data-lead]:not([data-act])').forEach(r=>r.onclick=e=>{ if(e.target.closest('button,a,select,input')) return; openLead(r.dataset.lead); });
 }
 const ACTIONS={
+  openDep:d=>openDeparture(d.id), depMoney:d=>depMoney(d.id), updPay:d=>updatePayments(d.pax), editPay:d=>correctPayment(d.id),
+  allDues:()=>{ Object.assign(HD,{q:'',dep:'',all:true}); renderDashboard(); $('homeDesk')?.scrollIntoView({behavior:'smooth',block:'start'}); },
   editPax:d=>editPassenger(d.id), delPax:d=>deletePassenger(d.id),
   newPax:d=>editPassenger(null,{departure_id:d.dep}), newPay:d=>recordPayment(d.pax), newExp:d=>editExpense(null,{departure_id:d.dep}),
   newTrip:()=>editTrip(), editTrip:d=>editTrip(d.id), newDep:d=>editDeparture(null,{trip_id:d.trip}), editDep:d=>editDeparture(d.id),
@@ -875,7 +919,7 @@ function payTable(list,{pax=true,compact=false}={}){
       ${compact?'':`<td class="small">${esc(x.method)}${x.reference?`<div class="muted">${esc(x.reference)}</div>`:''}</td><td class="small">${esc(x.received_by?staffName(x.received_by)||x.received_by:'')}</td>`}
       <td>${payPill(x.status)}${x.status==='reversed'?`<div class="small muted" title="${esc(x.reverse_reason)}">${esc(x.reverse_reason||'')}</div>`:''}</td>
       <td class="small nowrap">${esc(x.receipt_no||'')}</td>
-      <td class="nowrap">${x.status==='pending'&&can('verify')?`<button class="btn sm green" data-act="verify" data-id="${x.id}">✓ Verify</button>`:''}${x.status==='verified'?`<button class="btn sm" data-act="receipt" data-id="${x.id}" title="Print / PDF receipt">🖨️</button><button class="btn sm" data-act="sendReceipt" data-id="${x.id}" title="Send the receipt on WhatsApp">💬</button>`:''}${x.status!=='reversed'&&can('reverse')?`<button class="btn sm danger" data-act="reversePay" data-id="${x.id}" title="Reverse">↩</button>`:''}</td></tr>`; }).join('')}</tbody></table></div>`;
+      <td class="nowrap">${x.status==='pending'&&can('verify')?`<button class="btn sm green" data-act="verify" data-id="${x.id}">✓ Verify</button>`:''}${x.status==='verified'?`<button class="btn sm" data-act="receipt" data-id="${x.id}" title="Print / PDF receipt">🖨️</button><button class="btn sm" data-act="sendReceipt" data-id="${x.id}" title="Send the receipt on WhatsApp">💬</button>`:''}${canCorrect(x)?`<button class="btn sm" data-act="editPay" data-id="${x.id}" title="Update amount or details" aria-label="Update payment ${money(x.amount)}">✏️</button>`:''}${x.status!=='reversed'&&can('reverse')?`<button class="btn sm danger" data-act="reversePay" data-id="${x.id}" title="Reverse">↩</button>`:''}</td></tr>`; }).join('')}</tbody></table></div>`;
 }
 function renderPayments(){
   const el=$('page-payments');
@@ -895,6 +939,32 @@ function renderPayments(){
   bind('pyS','status'); bind('pyM','method'); bind('pyF','from'); bind('pyT','to');
   $('pyXlsx').onclick=()=>exportReport('payments');
   wireFilters(el,renderPayments); wirePage(el);
+}
+const canCorrect=x=>(x.status==='pending'&&can('record'))||(x.status==='verified'&&can('reverse'));
+// How Trip Accounts took it (kmc-link.js): only something to act on is worth a message.
+function accToast(a){ if(!a) return; if(a.ok&&a.no) toast(`Trip Accounts updated · ${a.no}`); else if(a.message) toast(a.message,'warn'); }
+// Which payment to update: a passenger's own list, or a search over the latest ones.
+function updatePayments(paxId){
+  const p=paxId?paxOf(paxId):null, live=K.payments.filter(x=>x.status!=='reversed'&&(!p||x.passenger_id===p.id)).sort((a,b)=>b.id-a.id);
+  if(p&&live.length===1&&canCorrect(live[0])) return correctPayment(live[0].id);
+  const m=modal({title:p?`✏️ Payments of ${esc(p.name)}`:'✏️ Update a payment', wide:true, body:`${p?`<div class="kv" style="margin-bottom:12px"><div><span>Package cost</span><b>${money(p.package_cost)}</b></div><div><span>Received</span><b>${money(p.money?.total_paid)}</b></div><div><span>Balance</span><b>${money(p.money?.balance)}</b></div></div>`:'<input class="inp" type="search" data-q placeholder="Passenger, phone, receipt or reference no." aria-label="Find a payment" style="width:100%;margin-bottom:10px">'}<div data-l></div>${can('reverse')?'':'<div class="notice" style="margin-top:10px">A verified payment has a receipt, so only the admin can change it.</div>'}`,
+    foot:`<button class="btn" data-close>Close</button>${p&&can('record')&&p.status!=='cancelled'?`<button class="btn sun" data-act="newPay" data-pax="${p.id}">💳 Add payment</button>`:''}`});
+  const draw=q=>{ const L=live.filter(x=>{ const y=paxOf(x.passenger_id); return !q||[y?.name,y?.phone,y?.booking_no,x.receipt_no,x.reference].some(v=>lc(v).includes(q)); });
+    const box=m.querySelector('[data-l]'); box.innerHTML=L.length?payTable(L.slice(0,p?99:12),{pax:!p}):'<div class="empty">No payments found.</div>'; wirePage(m);
+    m.querySelectorAll('[data-act]').forEach(b=>{ const f=b.onclick; b.onclick=e=>{ m.remove(); f(e); }; }); };
+  m.querySelector('[data-q]')?.addEventListener('input',e=>draw(lc(e.target.value.trim()))); draw('');
+}
+function correctPayment(id){
+  const x=K.payments.find(y=>y.id===Number(id)); if(!x||!canCorrect(x)) return; const p=paxOf(x.passenger_id), V=x.status==='verified';
+  formModal({title:`✏️ Update payment · ${esc(p?.name||'')}`, values:{...x,reason:''}, saveLabel:'Save changes',
+    note:V?`Receipt ${esc(x.receipt_no)} was issued for ${money(x.amount)}. Changing the amount, date, instalment, method or reference cancels it and issues a new receipt; both stay in the history.`:'This payment is waiting for verification, so it can be changed freely.',
+    fields:[{k:'amount',label:'Amount received',type:'number',req:true},{k:'instalment',label:'Instalment',type:'select',req:true,blank:false,options:K.instalments.map(i=>[i.key,i.label])},
+      {k:'paid_on',label:'Payment date',type:'date',req:true},{k:'method',label:'Payment method',type:'select',req:true,blank:false,options:[...new Set([x.method,...(K.settings?.methods||[])])]},
+      {k:'reference',label:'Transaction / reference no.'},{k:'received_by',label:'Received by',type:'select',blank:false,options:[...(team().some(t=>t.email===x.received_by)||!x.received_by?[]:[[x.received_by,staffName(x.received_by)]]),...team().map(t=>[t.email,t.name])]},
+      {k:'notes',label:'Notes',type:'textarea',span:true},...(V?[{k:'reason',label:'Reason for the change',span:true,ph:'e.g. Amount typed wrongly'}]:[])],
+    onSave:async v=>{ const r=await kmc('/payments/correct',{...v,id:x.id}); await loadKmc(); render(); buildNav();
+      toast(r.replaced?`Updated · new receipt ${r.receipt_no}`:'Payment updated'); accToast(r.accounts);
+      if(document.querySelector('.overlay')&&p) openPassenger(p.id); if(r.replaced) setTimeout(()=>sendReceipt(r.id),120); }});
 }
 function recordPayment(paxId){
   const active=K.passengers.filter(p=>p.status!=='cancelled');
@@ -918,7 +988,7 @@ function recordPayment(paxId){
       const r=await kmc('/payments',{...v, passenger_id:Number(v.passenger_id)});
       await loadKmc(); render(); buildNav();
       const px=paxOf(v.passenger_id);
-      if(r.status==='verified'){ toast(`Verified · receipt ${r.receipt_no}`); afterVerified(px); setTimeout(()=>{ sendReceipt(r.id); },120); }
+      if(r.status==='verified'){ toast(`Verified · receipt ${r.receipt_no}`); accToast(r.accounts); afterVerified(px); setTimeout(()=>{ sendReceipt(r.id); },120); }
       else toast('Saved — waiting for verification. It counts once verified.');
       if(document.querySelector('.overlay')&&px) openPassenger(px.id);
     }});
@@ -935,13 +1005,13 @@ function afterVerified(p){
 async function verifyPayment(id){
   const x=K.payments.find(y=>y.id===Number(id)); if(!x) return; const p=paxOf(x.passenger_id);
   if(!confirm(`Verify ${money(x.amount)} from ${p?.name||''} (${x.method}${x.reference?' · '+x.reference:''})?\n\nOnly verify after checking the money is in the bank / cash.`)) return;
-  try{ const r=await kmc('/payments/verify',{id:x.id}); await loadKmc(); render(); buildNav(); toast(`Verified · receipt ${r.receipt_no}`); afterVerified(p); if(document.querySelector('.overlay')&&p) openPassenger(p.id); sendReceipt(x.id); }
+  try{ const r=await kmc('/payments/verify',{id:x.id}); await loadKmc(); render(); buildNav(); toast(`Verified · receipt ${r.receipt_no}`); accToast(r.accounts); afterVerified(p); if(document.querySelector('.overlay')&&p) openPassenger(p.id); sendReceipt(x.id); }
   catch(e){ toast(e.message,'err'); }
 }
 function reversePayment(id){
   const x=K.payments.find(y=>y.id===Number(id)); if(!x) return;
   askReason(`↩ Reverse payment ${esc(x.receipt_no||'')} · ${money(x.amount)}`,'Reason (kept in the audit trail)',async r=>{
-    await kmc('/payments/reverse',{id:x.id,reason:r}); await loadKmc(); render(); buildNav(); toast('Payment reversed — it stays in the history');
+    const d=await kmc('/payments/reverse',{id:x.id,reason:r}); await loadKmc(); render(); buildNav(); toast('Payment reversed — it stays in the history'); accToast(d.accounts);
     const p=paxOf(x.passenger_id); if(document.querySelector('.overlay')&&p) openPassenger(p.id); });
 }
 

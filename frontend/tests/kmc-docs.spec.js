@@ -116,3 +116,46 @@ test('Inbox: a quotation is written, checked and sent without leaving the chat',
   await expect.poll(() => filed.length).toBe(1); expect(filed[0]).toMatchObject({ package_name: 'Everest Base Camp', sell_price: 90000, status: 'quoted', lead_id: '2' });
   await expect.poll(() => patches.flat().some(p => p.TravelStatus === 'quote_sent')).toBe(true); expect(errors).toEqual([]);
 });
+
+test('Home: upcoming trips with their money, a payment added and corrected without leaving the page', async ({ page }) => {
+  const { errors } = await ledger(page); await page.evaluate(() => go('dashboard'));
+  const trip = page.locator('#homeTrips tbody tr'); await expect(trip).toHaveCount(1);
+  for (const x of ['Everest Base Camp', 'EBC-01', 'in 30 days', '₹5,000', '₹35,000']) await expect(trip).toContainText(x);
+  await expect(page.locator('#homeDesk tbody tr')).toHaveCount(2);
+  await page.locator('#hdQ').pressSequentially('ayi'); const row = page.locator('#homeDesk tbody tr'); await expect(row).toHaveCount(1); await expect(row).toContainText('Ayisha');
+  await page.evaluate(() => render()); await expect(page.locator('#hdQ')).toBeFocused(); await expect(page.locator('#hdQ')).toHaveValue('ayi');   // the 90-second refresh
+  await row.getByRole('button', { name: /Add payment/ }).click();
+  await page.locator('.modal [data-k="amount"]').fill('8000'); await page.locator('.modal [data-k="method"]').selectOption('Cash'); await page.locator('.modal [data-k="verify"]').check(); await page.locator('.modal [data-save]').click();
+  await page.locator('.modal [data-print]').waitFor(); await page.locator('.modal [data-close]').first().click();
+  await expect(page.locator('.toast.warn')).toContainText('Not added to Trip Accounts');
+  await expect(trip).toContainText('₹13,000'); await expect(trip).toContainText('₹27,000'); await expect(row).toContainText('₹12,000');
+  await row.getByRole('button', { name: /Update/ }).click(); await page.locator('.modal [data-k="amount"]').fill('9000'); await page.locator('.modal [data-save]').click();
+  await expect(page.locator('.modal [data-err]')).toContainText('reason'); await page.locator('.modal [data-k="reason"]').fill('Typed wrongly'); await page.locator('.modal [data-save]').click();
+  await expect(page.locator('.modal')).toContainText('KMC-R-00003'); await page.locator('.modal [data-close]').first().click();
+  await expect(trip).toContainText('₹14,000'); await expect(trip).toContainText('₹26,000');
+  await page.evaluate(() => go('ledger')); await expect(page.locator('#page-ledger tbody tr', { hasText: 'Ayisha' })).toContainText('₹11,000');
+  await page.evaluate(() => { reportTab = 'batches'; go('reports'); }); await expect(page.locator('#page-reports tbody tr', { hasText: 'EBC-01' })).toContainText('₹14,000');
+  expect(errors).toEqual([]);
+});
+
+test('Home: trip details and its passengers open in one click; quick actions; phone width', async ({ page }) => {
+  await page.setViewportSize(PHONE); const { errors } = await ledger(page); await page.evaluate(() => go('dashboard'));
+  const shut = () => page.evaluate(() => closeOverlays());
+  await page.locator('#homeTrips').getByRole('button', { name: /View/ }).click(); await expect(page.locator('.drawer')).toContainText('Haroon'); await shut();
+  await page.locator('#homeTrips').getByRole('button', { name: /Payments/ }).click(); await expect(page.locator('#hdDep')).not.toHaveValue(''); await expect(page.locator('#homeDesk tbody tr')).toHaveCount(2);
+  await page.getByRole('button', { name: /Pending balances/ }).click(); await expect(page.locator('#hdDep')).toHaveValue('');
+  await page.getByRole('button', { name: /Update a payment/ }).click(); await page.locator('.modal [data-q]').fill('haroon'); await page.locator('.modal [data-act="editPay"]').click();
+  await expect(page.locator('.modal [data-k="amount"]')).toHaveValue('5000'); await shut();
+  expect(await noSideways(page)).toBe(true);
+  // The phone app's shortcuts land on the job itself.
+  await page.goto(file('kmc.html') + '?app=1&n=1#dep-1'); await expect(page.locator('.drawer')).toContainText('Ayisha');
+  await page.goto(file('kmc.html') + '?app=1&n=2#do-pay'); await expect(page.locator('.modal')).toContainText('Record payment');
+  expect(errors).toEqual([]);
+});
+
+test('Home for a coordinator: their trips and payment status, no amounts or payment buttons', async ({ page }) => {
+  await ledger(page);
+  await page.evaluate(() => { K.can = {}; K.totals.departures = { 1: { passengers: 2, paid: 0, part: 1, unpaid: 1 } }; go('dashboard'); });
+  await expect(page.locator('#homeTrips tbody tr')).toContainText('1 part · 1 not paid'); await expect(page.locator('#homeTrips')).not.toContainText('₹');
+  await expect(page.locator('#homeDesk')).toHaveCount(0); await expect(page.locator('#page-dashboard [data-act="newPay"], #page-dashboard [data-act="updPay"]')).toHaveCount(0);
+});

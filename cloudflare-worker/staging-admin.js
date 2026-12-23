@@ -171,7 +171,7 @@ export async function stagingReset(env, b){
   const out={client_id:cid, leads_removed:Number(del.meta?.changes)||0};
   // Fast Leads' D1 copy of those leads.
   try{ await env.DB.prepare(`DELETE FROM leads_d1 WHERE client_id=?`).bind(cid).run(); }catch(e){}
-  for(const t of ['kmc_payments', 'kmc_passengers', 'kmc_expenses', 'kmc_audit']){ try{ await env.DB.prepare(`DELETE FROM ${t} WHERE client_id=?`).bind(cid).run(); }catch(e){} }
+  for(const t of ['kmc_payments', 'kmc_acc_links', 'kmc_passengers', 'kmc_expenses', 'kmc_audit']){ try{ await env.DB.prepare(`DELETE FROM ${t} WHERE client_id=?`).bind(cid).run(); }catch(e){} }
   if(b?.all===true){
     for(const t of ['kmc_departures', 'kmc_trips', 'kmc_settings', 'kmc_seq']){ try{ await env.DB.prepare(`DELETE FROM ${t} WHERE client_id=?`).bind(cid).run(); }catch(e){} }
     await env.DB.prepare(`DELETE FROM stg_nc_rows WHERE table_id=? AND id=?`).bind(STAGING_CLIENTS_TABLE, cid).run();
