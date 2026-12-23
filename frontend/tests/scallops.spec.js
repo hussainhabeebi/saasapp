@@ -36,7 +36,7 @@ const LEADS = () => [
 ];
 const COLS = ['Id', 'Name', 'Phone', 'Owner', 'SharedWith', 'InboxId', 'Date', 'Stage', 'Destination', 'CreatedVia', 'ScEnquiries', 'ScCustomer', 'ScAudit', 'UpdatedAt', 'ServiceCategory'];
 
-async function boot(page, { me = OWNER, clientExtra = {}, hash = '', docsReply = { json: {} } } = {}) {
+async function boot(page, { me = OWNER, clientExtra = {}, hash = '', docsReply = { json: {} }, shareDown = false } = {}) {
   const calls = [];
   const leads = LEADS();
   const cols = new Set(COLS);
@@ -79,6 +79,7 @@ async function boot(page, { me = OWNER, clientExtra = {}, hash = '', docsReply =
     const one = /\/nocodb\/api\/v2\/tables\/[^/]+\/records\/(\d+)/.exec(p);
     if (one) return route.fulfill({ json: leads.find(l => String(l.Id) === one[1]) || {} });
     if (p.startsWith('/nocodb/api/v2/tables/')) {
+      if (shareDown && (m === 'PATCH' || m === 'POST') && body && !Array.isArray(body) && 'SharedWith' in body) return route.fulfill({ status: 503, json: { error: "Sharing isn't available yet — please try again in a minute." } });
       if (m === 'PATCH' && Array.isArray(body)) { body.forEach(b => { const l = leads.find(x => x.Id === b.Id); if (l) Object.assign(l, b); }); return route.fulfill({ json: body.map(b => ({ Id: b.Id })) }); }
       if (m === 'PATCH') { const l = leads.find(x => x.Id === body.Id); if (l) Object.assign(l, body); return route.fulfill({ json: { Id: body.Id } }); }
       if (m === 'POST' && Array.isArray(body)) { const out = body.map((b, i) => { const row = { ...b, Id: 200 + leads.length + i }; return row; }); leads.push(...out); return route.fulfill({ json: out.map(r => ({ Id: r.Id })) }); }
@@ -589,6 +590,33 @@ test('saving an enquiry: one write — sharing with the Quotation Team rides in 
   await page.click('#qDetail button:has-text("Assign to me")');
   await expect(page.locator('#qDetail')).toContainText('Arun Quotes');
   await expect.poll(() => calls.slice(before).filter(c => c.m === 'PATCH').length).toBe(1);
+});
+
+test('telecaller: a quotation still reaches the Quotation Team when the server refuses sharing for a moment', async ({ page }) => {
+  const { leads, calls } = await boot(page, { me: TC, shareDown: true });
+  await page.click('#sideNav [data-page="newenq"]');
+  await page.click('#wiz .chip[data-v="B2C"]');
+  await page.fill('#wiz input[data-w="cust.phone"]', '9811122233');
+  await page.fill('#wiz input[data-w="cust.name"]', 'John Dsouza');
+  await page.click('#wiz .chip[data-v="WhatsApp"]');
+  await page.click('#wiz [data-wnext]');
+  await page.click('#wiz [data-cat="package"]');
+  await page.click('#wiz [data-wnext]');
+  await page.click('#wiz [data-pkg="7"]');
+  await page.click('#wiz [data-wnext]');
+  await page.fill('#wiz input[data-w="req.travelDate"]', '2027-01-10');
+  await page.locator('#wiz input[data-w="req.travelDate"]').dispatchEvent('change');
+  await page.click('#wiz .chips[data-w="req.islands"] .chip[data-v="Kavaratti"]');
+  await page.click('#wiz .chips[data-w="req.resort"] .chip[data-v="4 Star"]');
+  await page.click('#wiz .chips[data-w="req.meal"] .chip[data-v="Half Board (MAP)"]');
+  await page.click('#wiz [data-wnext]');
+  await page.selectOption('#wiz select[data-w="assignee"]', QT);
+  await page.click('#wiz [data-wsave]');
+  await expect(page.locator('#wiz')).toContainText('sent to the Quotation Team');
+  await expect(page.locator('text=Could not save')).toHaveCount(0);
+  expect(calls.some(c => (c.m === 'PATCH' || c.m === 'POST') && c.body && 'SharedWith' in c.body)).toBe(true);   // tried, refused
+  const e = enqOf(leads.find(l => l.Id === 99))[0];
+  expect(e).toMatchObject({ kind: 'quotation', status: 'pending', qAssignee: QT });
 });
 
 test('Package Catalogue: package PDFs act as packages — several uploaded at once, edited, picked and sent', async ({ page }) => {

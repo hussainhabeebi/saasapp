@@ -2,7 +2,7 @@
 // it waits 10 minutes, so NocoDB's schema API isn't called on almost every leads request.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { leadsSharedWithReady, _resetLeadsSharedReady } from './worker.js';
+import { leadsSharedWithReady, leadsSharedWithRecheck, _resetLeadsSharedReady } from './worker.js';
 
 const env={NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'nc'};
 const realFetch=globalThis.fetch;
@@ -28,4 +28,17 @@ test('after 10 minutes it tries again', async()=>{
   now+=11*60*1000;
   await leadsSharedWithReady(env);
   assert.ok(calls>first);
+});
+
+test('a direct recheck clears a stale failure once the column answers', async()=>{
+  assert.equal(await leadsSharedWithReady(env), false);
+  globalThis.fetch=async()=>{ calls++; return new Response(JSON.stringify({list:[]}), {status:200}); };
+  assert.equal(await leadsSharedWithRecheck(env), true);
+  const after=calls;
+  assert.equal(await leadsSharedWithReady(env), true);
+  assert.equal(calls, after);
+});
+
+test('a recheck that still fails reports false', async()=>{
+  assert.equal(await leadsSharedWithRecheck(env), false);
 });

@@ -4086,6 +4086,11 @@ export function leadsSharedWithReady(env){
     throw new Error('SharedWith column missing');
   })().then(ok=>{ _leadsSharedReady=true; return ok; },()=>{ _leadsSharedFailedAt=Date.now(); return false; });
 }
+// A direct look at the column, past the cached failure: a pass marks sharing ready again.
+export async function leadsSharedWithRecheck(env){
+  if(!await leadsSharedWithProbe(env)) return false;
+  _leadsSharedReady=true; _leadsSharedFailedAt=0; return true;
+}
 export function _resetLeadsSharedReady(){ _leadsSharedReady=null; _leadsSharedFailedAt=0; }
 
 export function channelVisibilityClause(assignments, email, {shared=false}={}){
@@ -4345,7 +4350,9 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
     if(rows.length){
       if(!payload.email) return json({error:'Please sign in once to securely refresh user access.', code:'SESSION_IDENTITY_REQUIRED'}, 401);
       if(rows.length>50 || rows.some(x=>!Number(x.Id))) return json({error:'Sharing can be changed for up to 50 saved leads at a time.'}, 400);
-      if(!await leadsSharedWithReady(env)) return json({error:'Sharing isn\'t available yet — please try again in a minute.'}, 503);
+      // A cached failure (kept 10 minutes per instance) may be stale — one blip on NocoDB used to
+      // block every share for that long, so check the column directly before refusing.
+      if(!await leadsSharedWithReady(env) && !await leadsSharedWithRecheck(env)) return json({error:'Sharing isn\'t available yet — please try again in a minute.'}, 503);
       const sc=await getClientById(env, payload.cid);
       const me=String(payload.email).trim().toLowerCase();
       const admin=seesAllChannelLeads(sc, me);
