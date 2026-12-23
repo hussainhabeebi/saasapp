@@ -8,7 +8,7 @@ import {
   travelCrmParseEchoes, travelCrmEchoSeen, travelCrmEchoMedia, travelCrmProcessEchoes, TCRM_APP_SENDER, TCRM_DEFAULT_ROUTES,
   travelCrmSettingsView, travelCrmSettingsPatch, travelCrmTripsOn, travelCrmMergeDetection, travelCrmDetectHistory,
 } from './travel-crm.js';
-import { engineStaffSender, travelCrmDetectText, travelCrmRouteOf, TRAVEL_CRM_PARSERS, engineTravelCrmDetectLater } from './worker.js';
+import { engineStaffSender, travelCrmDetectText, travelCrmRouteOf, TRAVEL_CRM_PARSERS, engineTravelCrmDetectLater, TI_DEPS } from './worker.js';
 
 const ON={Id:7, industry:'travel', travel_crm_enabled:'Yes'};
 
@@ -286,7 +286,10 @@ test('a chat message is saved on its lead after the turn (worker path)', async (
   };
   try{
     const env={NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'t'};
-    const p=await engineTravelCrmDetectLater(env, 7, {conversation:{id:900}}, 'Calicut to Dubai 15 Dec', {wait:0});
+    // A travel date ahead of today (a date already past files no trip), whenever the test runs.
+    const ahead=new Date(Date.now()+30*86400000);
+    const when=`${ahead.getUTCDate()} ${ahead.toLocaleString('en-US', {month:'short', timeZone:'UTC'})}`;
+    const p=await engineTravelCrmDetectLater(env, 7, {conversation:{id:900}}, `Calicut to Dubai ${when}`, {wait:0});
     assert.equal(p.TravelRoute, 'Calicut → Dubai');
     const saved=patches.find(x=>x.TravelTrips);
     assert.equal(saved.Id, 41);
@@ -326,4 +329,10 @@ test('a ticket enquiry in the chat also files an anticipated trip on Trips (work
     await engineTravelCrmDetectLater(env, 7, {conversation:{id:900}}, `Kochi to Doha ${d}`, {wait:0});
     assert.equal(trips.length, 1);
   }finally{ globalThis.fetch=realFetch; }
+});
+
+test('Travel Insights knows a travel account (its isTravel check runs, not a missing name)', ()=>{
+  assert.equal(TI_DEPS.isTravel({industry:'travel'}), true);
+  assert.equal(TI_DEPS.isTravel({ta_enabled:'Yes'}), true);
+  assert.equal(TI_DEPS.isTravel({industry:'retail'}), false);
 });

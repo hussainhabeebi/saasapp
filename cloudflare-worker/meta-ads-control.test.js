@@ -262,6 +262,9 @@ describe('D1 + Graph stub', ()=>{
     // Three days on: lots more spend, no new sale — ROAS fell, so the raise is undone.
     for(const day of ['2026-12-13','2026-12-14','2026-12-15']) db.prepare(`INSERT INTO meta_ads_daily (client_id, day, ad_id, adset_id, campaign_id, spend) VALUES (7,?,'330001','220001','110002',9000)`).run(day);
     leads=[];
+    // The change is logged with the real clock; put it on the simulated day so the review compares
+    // 12–15 Dec whatever today's date is.
+    db.prepare(`UPDATE meta_ads_actions SET at=? WHERE client_id=7`).run(new Date(now).toISOString());
     const rev=await mcRunReviews(env, deps, c, k, now+3.1*86400000);
     assert.equal(rev[0].outcome, 'undone — got worse');
     assert.equal(objs['220001'].daily_budget, 50000);

@@ -146,7 +146,8 @@ test('WhatsApp menu: settings API, menu taps and the full flight booking flow',a
     assert.equal(step.picker.button,'Choose date');
     // The tapped date comes back as its title → one way or round trip
     step=await engineHandleLiveTicketingChat(env,c,7,day.title,[],phone);
-    assert.match(step.reply,/👍 \w{3}, \d{1,2} \w{3}\n\n🔁 One way, or a round trip\?/);
+    // The opener (Got it 👍 / Great 👍 / Perfect 👍 / Noted ✅) follows the tapped date's text, so it changes with today's date.
+    assert.match(step.reply,/^(?:Got it 👍|Great 👍|Perfect 👍|Noted ✅) \w{3}, \d{1,2} \w{3}\n\n🔁 One way, or a round trip\?/);
     assert.deepEqual(step.buttons.map(b=>b.title),['➡️ One way','🔁 Round trip']);
     // One way → passengers
     step=await engineHandleLiveTicketingChat(env,c,7,'one way',[],phone);
