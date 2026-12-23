@@ -1,7 +1,7 @@
 /* ── KMC (kmc.html) — Kerala Mountaineering Club's dashboard skin ─────────────────────────────────────
    Opened instead of dashboard.html for a client whose custom_dashboard is 'kmc'.
 
-   1. Enquiry pipeline — the 11 stages of the "KMC Leadvyne CRM — Sales & Travel Automation Manual".
+   1. Enquiry pipeline — the stages of the "KMC Leadvyne CRM — Sales & Travel Automation Manual".
       They are the account's travel stages (flow_json.travelStages, LEADS.TravelStatus): the same list
       the Status Board, the Inbox and the Drip Builder use, so a drip campaign tied to a KMC stage
       starts when a lead enters it. Settings → "Install KMC stages" writes the list once.
@@ -20,20 +20,22 @@ const FULL_ROLES=['admin','general_manager'];
 /* ═════════ KMC pipeline (manual section 1) ═════════ */
 // key: the travel-stage key (default keys where the manual's stage exists already, c_… for KMC's own).
 const KMC_STAGES=[
-  {key:'new',               label:'New Enquiry',                       icon:'🆕', grp:'gray',  c:'#94A3B8', outcome:'open', when:'A new lead has arrived; no meaningful qualification yet.'},
+  {key:'new',               label:'New Enquiry',                       icon:'🆕', grp:'gray',  c:'#64748B', outcome:'open', when:'A new lead has arrived; no meaningful qualification yet.'},
   {key:'not_reachable',     label:'Not Reachable',                     icon:'📵', grp:'amber', c:'#D97706', outcome:'open', when:'A call was attempted but the customer could not be reached.'},
   {key:'c_qualified',       label:'Qualified',                         icon:'✅', grp:'blue',  c:'#2563EB', outcome:'open', when:'The customer has connected and their travel requirements are understood.'},
-  {key:'follow_up_pending', label:'Follow-up Pending',                 icon:'⏰', grp:'amber', c:'#F59E0B', outcome:'open', when:'The customer has asked KMC to contact them later or at a specified time.'},
+  {key:'follow_up_pending', label:'Follow-up Pending',                 icon:'⏰', grp:'amber', c:'#CA8A04', outcome:'open', when:'The customer has asked KMC to contact them later or at a specified time.'},
+  {key:'c_no_response',     label:'No Response',                       icon:'🔕', grp:'amber', c:'#BE185D', outcome:'open', when:'All follow-ups were sent and the customer has not replied. A reply moves them back to Qualified.'},
   {key:'quote_sent',        label:'Quotation Sent / Decision Pending', icon:'📤', grp:'blue',  c:'#7C3AED', outcome:'open', when:'Quotation, itinerary and price have been sent; customer is reviewing and deciding.'},
   {key:'payment_pending',   label:'Booking – Payment Pending',         icon:'💳', grp:'amber', c:'#EA580C', outcome:'open', when:'Customer has agreed in principle, but advance payment has not been received.'},
   {key:'booking_closed',    label:'Confirmed',                         icon:'🎉', grp:'green', c:'#16A34A', outcome:'won',  when:'Advance payment received and booking confirmed.'},
   {key:'c_pax_details',     label:'Passenger Details Pending',         icon:'🪪', grp:'green', c:'#0D9488', outcome:'won',  when:'Booking confirmed; passenger information is incomplete.'},
-  {key:'c_balance_pending', label:'Balance Payment Pending',           icon:'🧾', grp:'green', c:'#0F766E', outcome:'won',  when:'A balance amount remains unpaid and has an agreed due date.'},
+  {key:'c_balance_pending', label:'Balance Payment Pending',           icon:'🧾', grp:'green', c:'#0E7490', outcome:'won',  when:'A balance amount remains unpaid and has an agreed due date.'},
   {key:'c_repeat_referral', label:'Repeat / Referral',                 icon:'🔁', grp:'green', c:'#65A30D', outcome:'won',  when:'Past customer may be contacted for a relevant new trip or referral.'},
   {key:'lost',              label:'Lost',                              icon:'🥀', grp:'red',   c:'#DC2626', outcome:'lost', when:'Customer has decided not to proceed, or the enquiry is closed.'},
 ];
+const KMC_DEFAULT_COLORS=Object.fromEntries(KMC_STAGES.map(s=>[s.key,s.c]));
 const KST=Object.fromEntries(KMC_STAGES.map((s,i)=>[s.key,{...s,i}]));
-const PRE_BOOKING=['new','not_reachable','c_qualified','follow_up_pending','quote_sent','payment_pending'];
+const PRE_BOOKING=['new','not_reachable','c_qualified','follow_up_pending','c_no_response','quote_sent','payment_pending'];
 // Other travel stages a lead may still sit in (set elsewhere before KMC's list) — shown, never lost.
 const OTHER_STAGES={first_call:'First call done',follow_up_done:'Follow up done',negotiating:'Negotiating',docs_pending:'Documents pending',
   ticket_issued:'Ticket / voucher issued',travelled:'Travelled',booking_not_done:'Booking not done',cancelled:'Cancelled'};
@@ -88,7 +90,7 @@ function authH(extra){ return {'Authorization':'Bearer '+sessionToken,...(extra|
 async function api(url,opts={}){
   const r=await fetch(url,{...opts,headers:authH(opts.body&&typeof opts.body==='string'?{'Content-Type':'application/json',...(opts.headers||{})}:opts.headers)});
   const d=await r.json().catch(()=>({}));
-  if(!r.ok) throw Object.assign(new Error(d.error||d.msg||d.message||('HTTP '+r.status)),{status:r.status, code:d.code});
+  if(!r.ok) throw Object.assign(new Error(d.error||d.msg||d.message||('HTTP '+r.status)),{status:r.status, code:d.code, data:d});
   return d;
 }
 const kmc=(path,body)=>api(WORKER+'/kmc'+path,body===undefined?{}:{method:'POST',body:JSON.stringify(body)});
@@ -112,7 +114,8 @@ const can=k=>!!K.can?.[k];
 
 /* ═════════ Leads (NocoDB) ═════════ */
 const LEAD_FIELDS=['Id','Name','Phone','Owner','SharedWith','InboxId','Date','CreatedAt','UpdatedAt','LastMsgAt','LastCustomerMsgAt','Stage','Destination',
-  'PaxCount','DealValue','TravelStatus','TravelFollowUpAt','TravelStatusAt','TravelStatusBy','TravelLostReason','TravelStatusLog','CreatedVia','Email','Source'];
+  'PaxCount','DealValue','TravelStatus','TravelFollowUpAt','TravelStatusAt','TravelStatusBy','TravelLostReason','TravelStatusLog','CreatedVia','Email','Source',
+  'LeadSource','AdCampaign','CallLog','ReminderDate','OptOut','OffPipeline'];
 async function loadLeadCols(){ try{ const m=await ncGet(`${NC}/api/v2/meta/tables/${LEADS_TABLE}`); leadCols=new Set((m.columns||[]).map(c=>c.title)); }catch(e){} }
 async function ensureLeadCol(name,uidt='SingleLineText'){ if(leadCols.has(name)) return; try{ await ncPost(`${NC}/api/v2/meta/tables/${LEADS_TABLE}/columns`,{column_name:name,title:name,uidt}); }catch(e){} leadCols.add(name); }
 function leadQs(extra){ const fields=leadCols.size?LEAD_FIELDS.filter(f=>leadCols.has(f)):null; const qs=new URLSearchParams({where:`(ClientId,eq,${clientId})`,...extra}); if(fields) qs.set('fields',fields.join(',')); return qs; }
@@ -133,17 +136,16 @@ function stageOf(l){
   const ts=String(l.TravelStatus||''), st=lc(l.Stage);
   if((st==='won'||st==='converted')&&!(KST[ts]?.outcome==='won'||['ticket_issued','travelled'].includes(ts))) return 'booking_closed';
   if(st==='lost'&&!(KST[ts]?.outcome==='lost'||['booking_not_done','cancelled'].includes(ts))) return 'lost';
-  if(KST[ts]||OTHER_STAGES[ts]) return ts;
+  if(KST[ts]||OTHER_STAGES[ts]||CUSTOM_STAGES[ts]) return ts;
   return 'new';
 }
-const stageLabel=k=>KST[k]?.label||OTHER_STAGES[k]||k;
+const stageLabel=k=>KST[k]?.label||OTHER_STAGES[k]||CUSTOM_STAGES[k]?.label||k;
 function visibleLead(l){
   if(seesAll()||K.role==='admin'||K.role==='accounts') return true;
   const own=lc(l.Owner); return !own||own===myEmail||String(l.SharedWith||'').toLowerCase().includes(myEmail);
 }
-function fuState(l){ if(stageOf(l)!=='follow_up_pending'||!l.TravelFollowUpAt) return ''; const d=String(l.TravelFollowUpAt).slice(0,10), t=todayStr(); return d<t?'over':d===t?'today':'later'; }
 // The stages the account has saved: are KMC's installed?
-function stagesInstalled(){ const f=parseJSON(clientRecord?.flow_json,{})||{}; const saved=new Map((f.travelStages||[]).map(s=>[s.key,s.label])); return KMC_STAGES.every(s=>saved.get(s.key)===s.label); }
+function stagesInstalled(){ const f=parseJSON(clientRecord?.flow_json,{})||{}; const saved=new Map((f.travelStages||[]).map(s=>[s.key,s.label])); return KMC_STAGES.every(s=>saved.get(s.key)===s.label||(s.key==='c_no_response'&&!saved.has(s.key))); }
 
 /* ═════════ Trip Accounts data ═════════ */
 async function loadKmc(){
@@ -219,6 +221,7 @@ async function boot(){
   if(me.session_token&&!window.LV_IMPERSONATING){ sessionToken=me.session_token; localStorage.setItem('lv_session',sessionToken); }
   if(me.email){ myEmail=lc(me.email); localStorage.setItem('lv_me_email',myEmail); }
   if(skinGuard()) return;
+  applyStageColors();
   try{ await loadKmc(); }catch(e){ showBanner('Could not load Trip Accounts: '+esc(e.message)+' <button class="btn sm" onclick="location.reload()">Retry</button>'); }
   showApp();
   await loadLeadCols();
@@ -289,14 +292,14 @@ const MODULES={
   accounting: {label:'Accounting (books)',   icon:'📒', src:()=>`accounting.html?${qsAuth()}`, on:c=>yes(c.accounting_enabled)||['business_intelligence','marketing_pro'].includes(String(c.plan_tier||'').trim()), perm:'accounting', admin:true},
 };
 const PAGES={
-  dashboard:{label:'Dashboard',icon:'🏠'}, pipeline:{label:'Enquiry Pipeline',icon:'🧭'}, followups:{label:'Follow-ups & Dues',icon:'⏰'},
+  dashboard:{label:'Dashboard',icon:'🏠'}, pipeline:{label:'Enquiry Pipeline',icon:'🧭'}, followups:{label:'Follow-ups & Dues',icon:'⏰'}, automation:{label:'Automation',icon:'🤖'},
   trips:{label:'Trips & Batches',icon:'🏔️'}, ledger:{label:'Passenger Ledger',icon:'🧑‍🤝‍🧑'}, payments:{label:'Payments & Receipts',icon:'💳'},
   expenses:{label:'Expense Register',icon:'🧾'}, reports:{label:'Reports',icon:'📊'}, library:{label:'Message Library',icon:'📖'}, settings:{label:'Settings',icon:'⚙️'},
 };
 const NAV=[
   ['', ['dashboard','pipeline','followups']],
   ['Trip Accounts', ['trips','ledger','payments','expenses','reports']],
-  ['Messaging', ['inbox','campaigns','drips','library']],
+  ['Messaging', ['inbox','campaigns','drips','automation','library']],
   ['Travel Agency', ['quotes','packages','pkgpro','bookings','travellers','services','proposals','calendar']],
   ['Finance', ['finance','agencyacc','accounting']],
   ['', ['settings']],
@@ -320,9 +323,9 @@ function pageOn(p){
 }
 const _navShut=new Set(JSON.parse(localStorage.getItem('kmc_nav_shut')||'["Finance"]'));
 function navCount(p){
-  if(p==='followups'){ const n=leads.filter(l=>visibleLead(l)&&['over','today'].includes(fuState(l))).length; return n||''; }
+  if(p==='followups'){ const n=leads.filter(l=>inPipe(l)&&['over','today'].includes(fuState(l))).length; return n||''; }
   if(p==='payments'){ const n=K.payments.filter(x=>x.status==='pending').length; return n||''; }
-  if(p==='pipeline'){ const n=leads.filter(l=>visibleLead(l)&&stageOf(l)==='new').length; return n||''; }
+  if(p==='pipeline'){ const n=leads.filter(l=>inPipe(l)&&stageOf(l)==='new').length; return n||''; }
   return '';
 }
 function buildNav(){
@@ -378,7 +381,7 @@ function go(p,opts={}){
 }
 function render(){ if(!MODULES[page]) renderPage(page); }
 function renderPage(p){
-  ({dashboard:renderDashboard, pipeline:renderPipeline, followups:renderFollowups, trips:renderTrips, ledger:renderLedger, payments:renderPayments,
+  ({dashboard:renderDashboard, pipeline:renderPipeline, followups:renderFollowups, automation:renderAutomation, trips:renderTrips, ledger:renderLedger, payments:renderPayments,
     expenses:renderExpenses, reports:renderReports, library:renderLibrary, settings:renderSettings}[p]||(()=>{}))();
 }
 function wire(){
@@ -400,10 +403,10 @@ function openMore(){
 }
 function globalSearch(q){
   q=lc(q); if(!q) return;
-  const p=K.passengers.find(x=>`${x.name} ${x.phone} ${x.booking_no}`.toLowerCase().includes(q));
+  const p=K.passengers.find(x=>`${x.name} ${x.phone} ${x.booking_no} ${x.traveller_no||''}`.toLowerCase().includes(q));
   if(p&&can('money')){ openPassenger(p.id); return; }
   if(p){ F.q=q; go('ledger'); return; }
-  const l=leads.find(x=>visibleLead(x)&&`${x.Name} ${x.Phone}`.toLowerCase().includes(q));
+  const l=leads.find(x=>visibleLead(x)&&`${x.Name} ${x.Phone} ${x.Destination||''}`.toLowerCase().includes(q));
   if(l){ openLead(l.Id); return; }
   toast('Nothing found for "'+q+'"','err');
 }
@@ -466,10 +469,11 @@ function askReason(title,label,onOk){
 /* ═════════ Dashboard (manual section 7 + trip money) ═════════ */
 function renderDashboard(){
   const el=$('page-dashboard'), t=todayStr();
-  const L=leads.filter(visibleLead), st=l=>stageOf(l);
+  const L=leads.filter(inPipe), st=l=>stageOf(l);
   const cnt=k=>L.filter(l=>st(l)===k).length;
   const newToday=L.filter(l=>localDay(l.Date||l.CreatedAt)===t).length;
   const fuDue=L.filter(l=>fuState(l)==='today').length, fuOver=L.filter(l=>fuState(l)==='over').length;
+  const openL=L.filter(l=>outcomeOf(st(l))==='open'), noAgent=openL.filter(l=>!l.Owner).length, noFu=openL.filter(l=>!nextFu(l)).length, noReply=openL.filter(waitingReply).length;
   const won=L.filter(l=>KST[st(l)]?.outcome==='won').length, lost=L.filter(l=>st(l)==='lost').length;
   const conv=won+lost?Math.round(won*100/(won+lost)):0;
   const o=K.totals.overall;
@@ -489,6 +493,9 @@ function renderDashboard(){
         ${kpi('Qualified',cnt('c_qualified'),'requirements captured','#2563EB','pipeline:c_qualified')}
         ${kpi('Quotations — deciding',cnt('quote_sent'),'','#7C3AED','pipeline:quote_sent')}
         ${kpi('Follow-ups due',fuDue+fuOver,fuOver?`<b style="color:var(--red)">${fuOver} overdue</b>`:'today','#F59E0B','followups')}
+        ${kpi('No agent assigned',noAgent,'open enquiries','#DC2626','pipeline::noagent')}
+        ${kpi('No next follow-up',noFu,'open enquiries','#B45309','pipeline::nofu')}
+        ${kpi('Waiting for our reply',noReply,'','#BE185D','pipeline::reply')}
         ${kpi('Awaiting advance',cnt('payment_pending'),'Booking – Payment Pending','#EA580C','pipeline:payment_pending')}
         ${kpi('Confirmed bookings',cnt('booking_closed'),'','#16A34A','pipeline:booking_closed')}
         ${kpi('Pax details / balance',`${cnt('c_pax_details')} / ${cnt('c_balance_pending')}`,'pending','#0F766E','pipeline:c_balance_pending')}
@@ -520,8 +527,8 @@ function stageBar(L){
 }
 // Buttons shared by every page: data-act / data-dgo / row clicks.
 function wirePage(el){
-  el.querySelectorAll('[data-dgo]').forEach(b=>b.onclick=()=>{ const [p,arg]=b.dataset.dgo.split(':');
-    if(p==='pipeline'){ PF.stage=arg||''; } if(p==='payments'){ payF.status=arg||''; } if(p==='ledger'){ F.status=arg==='due'?'':F.status; F._due=arg==='due'; }
+  el.querySelectorAll('[data-dgo]').forEach(b=>b.onclick=()=>{ const [p,arg,need]=b.dataset.dgo.split(':');
+    if(p==='pipeline'){ PF.stage=arg||''; PX.need=need||''; } if(p==='payments'){ payF.status=arg||''; } if(p==='ledger'){ F.status=arg==='due'?'':F.status; F._due=arg==='due'; }
     go(p); });
   el.querySelectorAll('[data-act]').forEach(b=>b.onclick=e=>{ e.preventDefault(); e.stopPropagation(); ACTIONS[b.dataset.act]?.(b.dataset); });
   el.querySelectorAll('[data-pax]:not([data-act])').forEach(r=>r.onclick=e=>{ if(e.target.closest('button,a,select,input')) return; can('money')?openPassenger(r.dataset.pax):null; });
@@ -531,23 +538,24 @@ function wirePage(el){
 const ACTIONS={
   newPax:d=>editPassenger(null,{departure_id:d.dep}), newPay:d=>recordPayment(d.pax), newExp:d=>editExpense(null,{departure_id:d.dep}),
   newTrip:()=>editTrip(), editTrip:d=>editTrip(d.id), newDep:d=>editDeparture(null,{trip_id:d.trip}), editDep:d=>editDeparture(d.id),
-  installStages:()=>installStages(), verify:d=>verifyPayment(d.id), receipt:d=>printReceipt(d.id), reversePay:d=>reversePayment(d.id),
+  installStages:()=>installStages(), verify:d=>verifyPayment(d.id), receipt:d=>printReceipt(d.id), sendReceipt:d=>sendReceipt(d.id), setFu:d=>setFollowUp(d.id), doneFu:d=>doneFollowUp(d.id), reversePay:d=>reversePayment(d.id),
   editExp:d=>editExpense(d.id), reverseExp:d=>reverseExpense(d.id), audit:d=>showAudit(d.ent,d.id), openPax:d=>openPassenger(d.id),
 };
 
 /* ═════════ Pipeline ═════════ */
 function renderPipeline(){
   const el=$('page-pipeline'), q=lc(PF.q);
-  const L=leads.filter(visibleLead).filter(l=>(!PF.mine||lc(l.Owner)===myEmail)&&(!q||`${l.Name} ${l.Phone} ${l.Destination}`.toLowerCase().includes(q)));
+  const all=leads.filter(inPipe), L=all.filter(pipeMatch).filter(l=>(!PF.mine||lc(l.Owner)===myEmail)&&(!q||`${l.Name} ${l.Phone} ${l.Destination}`.toLowerCase().includes(q)));
   const by={}; L.forEach(l=>{ const k=stageOf(l); (by[k]=by[k]||[]).push(l); });
   const others=Object.keys(by).filter(k=>!KST[k]);
   const cols=[...KMC_STAGES.map(s=>s.key),...others];
-  const shown=PF.stage?[PF.stage]:cols;
-  const card=l=>{ const k=stageOf(l), fu=fuState(l), days=daysSince(l.TravelStatusAt||l.Date||l.CreatedAt);
+  const shown=PF.stage?[PF.stage]:cols, shownIds=shown.flatMap(k=>(by[k]||[]).map(l=>l.Id));
+  const card=l=>{ const k=stageOf(l), fu=fuState(l), next=nextFu(l), todo=pendingAction(l), last=lastActivity(l), open=outcomeOf(k)==='open', days=daysSince(l.TravelStatusAt||l.Date||l.CreatedAt);
     return `<div class="lc ${fu==='over'?'over':''}" draggable="true" data-lead="${l.Id}" data-drag="${l.Id}">
-      <b>${esc(leadName(l))}</b>
-      <div class="meta">${leadPhone(l)?`<span>📞 ${esc(leadPhone(l))}</span>`:''}${l.Destination?`<span>🏔️ ${esc(l.Destination)}</span>`:''}${days!=null?`<span>${days}d here</span>`:''}${l.Owner?`<span>👤 ${esc(staffName(l.Owner))}</span>`:''}</div>
-      ${k==='follow_up_pending'&&l.TravelFollowUpAt?`<div class="meta"><span class="pill ${fu==='over'?'red':fu==='today'?'amber':'blue'}">⏰ ${esc(fmtShort(l.TravelFollowUpAt))}${/T\d/.test(l.TravelFollowUpAt)?' '+String(l.TravelFollowUpAt).slice(11,16):''}</span></div>`:''}
+      <b>${PX.sel?`<input type="checkbox" data-pick="${l.Id}" ${PX.sel.has(Number(l.Id))?'checked':''} aria-label="Select ${esc(leadName(l))}"> `:''}${esc(leadName(l))}</b>
+      <div class="meta">${leadPhone(l)?`<span>📞 ${esc(leadPhone(l))}</span>`:''}${l.Destination?`<span>🏔️ ${esc(l.Destination)}</span>`:''}${days!=null?`<span>${days}d here</span>`:''}${l.Owner?`<span>👤 ${esc(staffName(l.Owner))}</span>`:''}${last?`<span title="Last activity">🕘 ${esc(fmtDT(last.toISOString()))}</span>`:''}</div>
+      ${next||open?`<div class="meta">${next&&fu?`<span class="pill ${fu==='over'?'red':fu==='today'?'amber':'blue'}">⏰ ${esc(fuText(next))}</span>`:''}${open&&!l.Owner?'<span class="pill red">No agent</span>':''}${open&&!next?'<span class="pill amber">No follow-up</span>':''}</div>`:''}
+      ${todo?`<div class="meta"><span>→ ${esc(todo)}</span></div>`:''}
       ${k==='lost'&&l.TravelLostReason?`<div class="meta"><span class="pill gray">${esc(l.TravelLostReason)}</span></div>`:''}
       <div class="acts"><select data-stage="${l.Id}" aria-label="Move to stage">${KMC_STAGES.map(s=>`<option value="${s.key}" ${s.key===k?'selected':''}>${s.icon} ${esc(s.label)}</option>`).join('')}${KST[k]?'':`<option value="${k}" selected>${esc(stageLabel(k))}</option>`}</select>
         ${moduleOn('inbox')?`<button class="btn sm" data-chat="${l.Id}" title="Open the chat">💬</button>`:''}</div>
@@ -557,15 +565,16 @@ function renderPipeline(){
       <div class="flt"><input class="inp" type="search" id="pfQ" placeholder="Name, phone, destination" value="${esc(PF.q)}" style="width:210px">
         <label class="ckl"><input type="checkbox" id="pfMine" ${PF.mine?'checked':''}> Mine</label>
         <select class="inp" id="pfStage"><option value="">All stages</option>${cols.map(k=>`<option value="${k}" ${PF.stage===k?'selected':''}>${esc(stageLabel(k))}</option>`).join('')}</select>
-        <button class="btn sm" id="pfRules">📜 Automation rules</button></div></div>
+        <button class="btn sm" id="pfRules">📜 Working rules</button></div></div>
+    ${pipeBar(all)}
     ${!stagesInstalled()?`<div class="notice">${can('settings')?'<button class="btn sm primary" data-act="installStages" style="float:right">Install KMC stages</button>':''}These stages are saved on each lead's travel status. Until the KMC stages are installed on the account, the Inbox and Drip Builder show the default travel stage names.</div>`:''}
-    <div class="board">${shown.map(k=>{ const s=KST[k]||{label:stageLabel(k),icon:'📌',c:'#94A3B8',when:'A stage from the default travel list.'}; const list=(by[k]||[]).sort((a,b)=>String(b.TravelStatusAt||b.Date||'').localeCompare(String(a.TravelStatusAt||a.Date||'')));
-      return `<div class="col" style="--c:${s.c}" data-col="${k}"><div class="col-h" title="${esc(s.when)}">${s.icon} ${esc(s.label)}<span class="n">${list.length}</span></div>
+    <div class="board">${shown.map(k=>{ const s=KST[k]||CUSTOM_STAGES[k]||{label:stageLabel(k),icon:'📌',c:'#94A3B8',when:'A stage from the default travel list.'}; const list=(by[k]||[]).sort((a,b)=>String(b.TravelStatusAt||b.Date||'').localeCompare(String(a.TravelStatusAt||a.Date||'')));
+      return `<div class="col" style="--c:${s.c}" data-col="${k}"><div class="col-h" title="${esc(s.when||'')}">${s.icon} ${esc(s.label)}<span class="n">${list.length}</span></div>
         <div class="col-b">${list.slice(0,PF.stage?400:60).map(card).join('')}${list.length>(PF.stage?400:60)?`<div class="more">+${list.length-60} more — pick this stage above to see all</div>`:''}${list.length?'':'<div class="more">—</div>'}</div></div>`; }).join('')}</div>`;
   $('pfQ').oninput=e=>{ PF.q=e.target.value; clearTimeout(renderPipeline._t); renderPipeline._t=setTimeout(()=>{ renderPipeline(); const n=$('pfQ'); n.focus(); n.setSelectionRange(n.value.length,n.value.length); },250); };
   $('pfMine').onchange=e=>{ PF.mine=e.target.checked; renderPipeline(); };
   $('pfStage').onchange=e=>{ PF.stage=e.target.value; renderPipeline(); };
-  $('pfRules').onclick=showRules;
+  $('pfRules').onclick=showRules; wirePipeBar(el,shownIds);
   el.querySelectorAll('[data-stage]').forEach(s=>s.onchange=()=>moveStage(Number(s.dataset.stage),s.value));
   el.querySelectorAll('[data-chat]').forEach(b=>b.onclick=e=>{ e.stopPropagation(); openInbox(b.dataset.chat); });
   // Drag a card to another column.
@@ -602,21 +611,22 @@ async function moveStage(id,key,extra={}){
           m.querySelector('[data-book]')?.addEventListener('click',()=>{ m.remove(); pax.length?recordPayment(pax[0].id):editPassenger(null,{name:leadName(l),phone:leadPhone(l),lead_id:id,email:l.Email||''}); }); }});
     }
   }
-  const now=new Date().toISOString();
-  const patch={Id:Number(id), TravelStatus:key, TravelStatusAt:now, TravelStatusBy:myEmail, ...(extra.TravelFollowUpAt?{TravelFollowUpAt:extra.TravelFollowUpAt}:{}), ...(extra.TravelLostReason?{TravelLostReason:extra.TravelLostReason}:{})};
+  if(await saveLead(l,stagePatch(l,key,extra))) toast(`${leadName(l)} → ${KST[key].label}`);
+}
+const ensureStageCols=()=>Promise.all([['TravelStatus'],['TravelStatusAt'],['TravelStatusBy'],['TravelFollowUpAt'],['TravelLostReason'],['ReminderDate'],['TravelStatusLog','LongText']].map(([n,t])=>ensureLeadCol(n,t)));
+function stagePatch(l,key,extra={}){
+  const now=new Date().toISOString(), from=stageOf(l), fu=extra.TravelFollowUpAt;
+  const patch={TravelStatus:key, TravelStatusAt:now, TravelStatusBy:myEmail, ...(fu?{TravelFollowUpAt:fu,ReminderDate:fu}:{}), ...(extra.TravelLostReason?{TravelLostReason:extra.TravelLostReason}:{})};
+  // The follow-up date stays with the enquiry when it leaves Follow-up Pending.
+  if(!fu&&from==='follow_up_pending'&&nextFu(l)) patch.ReminderDate=nextFu(l);
   const out=KST[key].outcome, st=lc(l.Stage);
   if(out==='won'&&st!=='won'&&st!=='converted') patch.Stage='won';
   else if(out==='lost'&&st!=='lost') patch.Stage='lost';
   else if(out==='open'&&['won','converted','lost'].includes(st)) patch.Stage='new';
   let log=parseJSON(l.TravelStatusLog,[]); if(!Array.isArray(log)) log=[];
-  log.unshift({at:now, by:myEmail, from, to:key, ...(extra.TravelFollowUpAt?{fu:extra.TravelFollowUpAt}:{}), ...(extra.TravelLostReason?{reason:extra.TravelLostReason}:{})});
-  patch.TravelStatusLog=JSON.stringify(log.slice(0,60));
-  const before={...l}; Object.assign(l,patch); render(); buildNav();
-  try{
-    await Promise.all([['TravelStatus'],['TravelStatusAt'],['TravelStatusBy'],['TravelFollowUpAt'],['TravelLostReason'],['TravelStatusLog','LongText']].map(([n,t])=>ensureLeadCol(n,t)));
-    await ncPatch(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,patch);
-    toast(`${leadName(l)} → ${KST[key].label}`);
-  }catch(e){ Object.keys(l).forEach(k=>delete l[k]); Object.assign(l,before); render(); toast('Could not move: '+e.message,'err'); }
+  log=[{at:now, by:myEmail, from, to:key, ...(fu?{fu}:{}), ...(extra.TravelLostReason?{reason:extra.TravelLostReason}:{})},...log];
+  patch.TravelStatusLog=JSON.stringify(log.slice(0,200));
+  return patch;
 }
 function askFollowUp(l,cb){
   const m=formModal({title:`⏰ Follow-up for ${esc(leadName(l))}`, fields:[{k:'d',label:'Callback date',type:'date',req:true,def:addDays(todayStr(),1)},{k:'t',label:'Time (optional)',type:'time'}],
@@ -625,21 +635,24 @@ function askFollowUp(l,cb){
 }
 
 /* ═════════ Follow-ups & dues ═════════ */
-function fuList(list){
+let fuTab='';
+function fuList(list,acts=false){
   if(!list.length) return '<div class="empty">Nothing due. 🎉</div>';
   return `<div class="tbl-wrap"><table><tbody>${list.map(l=>{ const s=fuState(l); return `<tr class="click" data-lead="${l.Id}"><td><b>${esc(leadName(l))}</b><div class="small muted">${esc(leadPhone(l))}${l.Destination?' · '+esc(l.Destination):''}</div></td>
-    <td class="nowrap"><span class="pill ${s==='over'?'red':s==='today'?'amber':'blue'}">${esc(fmtShort(l.TravelFollowUpAt))}${/T\d/.test(l.TravelFollowUpAt||'')?' '+String(l.TravelFollowUpAt).slice(11,16):''}</span></td><td class="small">${esc(staffName(l.Owner))}</td></tr>`; }).join('')}</tbody></table></div>`;
+    <td class="nowrap"><span class="pill ${s==='over'?'red':s==='today'?'amber':'blue'}">${esc(fuText(nextFu(l)))}</span></td><td>${stageChip(stageOf(l))}</td><td class="small">${esc(staffName(l.Owner))}</td>${acts?`<td class="nowrap"><button class="btn sm green" data-act="doneFu" data-id="${l.Id}">✓ Done</button> <button class="btn sm" data-act="setFu" data-id="${l.Id}">Reschedule</button></td>`:''}</tr>`; }).join('')}</tbody></table></div>`;
 }
 function renderFollowups(){
   const el=$('page-followups'), t=todayStr();
-  const L=leads.filter(visibleLead).filter(l=>fuState(l)).sort((a,b)=>String(a.TravelFollowUpAt).localeCompare(String(b.TravelFollowUpAt)));
+  const L=leads.filter(inPipe).filter(l=>fuState(l)).sort((a,b)=>nextFu(a).localeCompare(nextFu(b))), n=s=>L.filter(l=>fuState(l)===s).length;
+  const tab=fuTab||(n('over')?'over':n('today')?'today':'later');
   const soon=K.departures.filter(d=>d.depart_date>=t&&d.depart_date<=addDays(t,30)&&d.status!=='Cancelled');
   const dues=can('money')?K.passengers.filter(p=>p.status!=='cancelled'&&(p.money?.balance||0)>0&&soon.some(d=>d.id===p.departure_id))
     .sort((a,b)=>String(depOf(a.departure_id)?.depart_date).localeCompare(String(depOf(b.departure_id)?.depart_date))):[];
   el.innerHTML=`
-    <div class="phead"><div class="tile">⏰</div><div><h1>Follow-ups & Dues</h1><div class="sub">Callbacks customers asked for, and balances due before departures in the next 30 days</div></div></div>
+    <div class="phead"><div class="tile">⏰</div><div><h1>Follow-ups & Dues</h1><div class="sub">Callbacks and follow-ups (the agent is reminded when each is due), and balances due before departures in the next 30 days</div></div></div>
     <div class="row">
-      <div class="card"><div class="card-h"><h3>📞 Callbacks (Follow-up Pending)</h3><span class="small muted">${L.filter(l=>fuState(l)==='over').length} overdue · ${L.filter(l=>fuState(l)==='today').length} today</span></div>${fuList(L)}</div>
+      <div class="card"><div class="card-h"><h3>📞 Callbacks and follow-ups</h3><span class="small muted">${n('over')} overdue · ${n('today')} today</span></div>
+        <div class="tabs">${[['over','Overdue'],['today','Today'],['later','Upcoming']].map(([k,t])=>`<button class="${tab===k?'on':''}" data-futab="${k}">${t} (${n(k)})</button>`).join('')}</div>${fuList(L.filter(l=>fuState(l)===tab),true)}</div>
       ${can('money')?`<div class="card"><div class="card-h"><h3>🧾 Balances due — departing within 30 days</h3><span class="small muted">${money(dues.reduce((s,p)=>s+p.money.balance,0))}</span></div>
         ${dues.length?`<div class="tbl-wrap"><table><thead><tr><th>Passenger</th><th>Batch</th><th class="num">Balance</th><th></th></tr></thead><tbody>${dues.map(p=>{ const d=depOf(p.departure_id); const n=waNum(p.phone);
           const msg=`Hello ${p.name.split(' ')[0]}, this is a reminder from ${K.settings?.org_short||'KMC'} that the balance of ${money(p.money.balance)} for ${tripOf(d?.trip_id)?.name||'your trip'} (departing ${fmtDate(d?.depart_date)}) is due. Please share the payment confirmation once completed. Thank you!`;
@@ -647,6 +660,7 @@ function renderFollowups(){
           <td class="nowrap">${n?`<a class="btn sm wa" target="_blank" rel="noopener" href="https://wa.me/${n}?text=${encodeURIComponent(msg)}">💬 Remind</a>`:''} ${can('record')?`<button class="btn sm" data-act="newPay" data-pax="${p.id}">💳</button>`:''}</td></tr>`; }).join('')}</tbody></table></div>`:'<div class="empty">No balances due for upcoming departures.</div>'}</div>`:''}
     </div>
     <div class="notice">Payment reminders go only when an amount is genuinely outstanding, and stop as soon as the payment is recorded (manual, section 3). The 💬 Remind button opens WhatsApp with the message ready for you to check and send.</div>`;
+  el.querySelectorAll('[data-futab]').forEach(b=>b.onclick=()=>{ fuTab=b.dataset.futab; renderFollowups(); });
   wirePage(el);
 }
 
@@ -659,17 +673,19 @@ function openLead(id){
   const lib=(window.KMC_LIBRARY||[]).find(s=>s.stage===k);
   const n=waNum(l.Phone);
   const o=drawer(`${esc(leadName(l))}`,`${esc(leadPhone(l))}${l.Destination?' · '+esc(l.Destination):''} · ${esc(stageLabel(k))}`,`
-    <div class="kv"><div><span>Stage</span><b>${KST[k]?.icon||'📌'} ${esc(stageLabel(k))}</b></div><div><span>Owner</span><b>${esc(staffName(l.Owner))}</b></div>
-      <div><span>Enquired</span><b>${esc(fmtDate(l.Date||l.CreatedAt))}</b></div>${l.TravelFollowUpAt&&k==='follow_up_pending'?`<div><span>Follow-up</span><b>${esc(fmtDT(l.TravelFollowUpAt))}</b></div>`:''}${l.TravelLostReason&&k==='lost'?`<div><span>Lost reason</span><b>${esc(l.TravelLostReason)}</b></div>`:''}</div>
+    <div class="kv"><div><span>Stage</span><b>${stageChip(k)}</b></div><div><span>Owner</span><b>${esc(staffName(l.Owner))}</b></div>
+      <div><span>Enquired</span><b>${esc(fmtDate(l.Date||l.CreatedAt))}</b></div>${leadKv(l)}${l.TravelLostReason&&k==='lost'?`<div><span>Lost reason</span><b>${esc(l.TravelLostReason)}</b></div>`:''}</div>
     <div class="card"><div class="card-h"><h3>Move to stage</h3></div><div class="chips">${KMC_STAGES.map(s=>`<button class="chip ${s.key===k?'on':''}" data-mv="${s.key}" title="${esc(s.when)}">${s.icon} ${esc(s.label)}</button>`).join('')}</div>
       ${KST[k]?`<div class="small muted" style="margin-top:8px">Entry condition: ${esc(KST[k].when)}</div>`:''}</div>
+    ${l.OffPipeline==='Yes'?'<div class="notice">This customer was removed from the pipeline. Their record, chat and history are kept.</div>':''}${leadExtras(l)}
     <div class="card"><div class="card-h"><h3>🎒 Bookings</h3>${can('passengers')?`<button class="btn sm primary" data-addpax>➕ Add to a batch</button>`:''}</div>
       ${pax.length?`<div class="tbl-wrap"><table><tbody>${pax.map(p=>`<tr class="click ${p.status==='cancelled'?'off':''}" data-pax="${p.id}"><td><b>${esc(p.booking_no)}</b> · ${esc(depLabel(depOf(p.departure_id)))}</td><td>${p.money?statusPill(p.money.payment_status):''}</td><td class="num">${p.money?.balance!=null?money(p.money.balance):''}</td></tr>`).join('')}</tbody></table></div>`:'<div class="muted small">Not booked on a departure batch yet.</div>'}</div>
     ${lib&&lib.drips.length?`<div class="card"><div class="card-h"><h3>📖 Messages for this stage</h3><span class="small muted">${esc(lib.timing)}</span></div><div class="drips">${lib.drips.map(d=>`<div class="drip"><div class="w">${esc(d.when)}</div>
       ${dripTx('EN',d.en,n?`<a class="btn sm wa" target="_blank" rel="noopener" href="https://wa.me/${n}?text=${encodeURIComponent(d.en)}">Send</a>`:'')}
       ${dripTx('മലയാളം',d.ml,n?`<a class="btn sm wa" target="_blank" rel="noopener" href="https://wa.me/${n}?text=${encodeURIComponent(d.ml)}">Send</a>`:'')}</div>`).join('')}</div></div>`:''}
-    <div class="card"><div class="card-h"><h3>🕘 Stage history</h3></div>${log.length?`<div class="tbl-wrap"><table><tbody>${log.slice(0,25).map(x=>`<tr><td class="small nowrap">${esc(fmtDT(x.at))}</td><td class="small">${esc(stageLabel(x.from||'new'))} → <b>${esc(stageLabel(x.to))}</b>${x.reason?` · ${esc(x.reason)}`:''}${x.fu?` · ⏰ ${esc(fmtDT(x.fu))}`:''}</td><td class="small muted">${esc(staffName(x.by))}</td></tr>`).join('')}</tbody></table></div>`:'<div class="muted small">No stage changes recorded yet.</div>'}</div>${K.role==='admin'?`<div><button class="btn sm danger" data-dellead>🗑️ Delete contact</button></div>`:''}`,
+    <div class="card"><div class="card-h"><h3>🕘 Stage history</h3></div>${log.length?`<div class="tbl-wrap"><table><tbody>${log.slice(0,25).map(x=>`<tr><td class="small nowrap">${esc(fmtDT(x.at))}</td><td class="small">${esc(stageLabel(x.from||'new'))} → <b>${esc(stageLabel(x.to))}</b>${x.reason?` · ${esc(x.reason)}`:''}${x.fu?` · ⏰ ${esc(fmtDT(x.fu))}`:''}</td><td class="small muted">${esc(x.rule?'Rule: '+x.rule:x.by==='auto'?'Automation':staffName(x.by))}</td></tr>`).join('')}</tbody></table></div>`:'<div class="muted small">No stage changes recorded yet.</div>'}</div>${K.role==='admin'?`<div><button class="btn sm danger" data-dellead>🗑️ Delete contact</button></div>`:''}`,
     `${moduleOn('inbox')?`<button class="btn sm" data-chatl>💬 Chat</button>`:''}${n?`<a class="btn sm wa" target="_blank" rel="noopener" href="https://wa.me/${n}">WhatsApp</a>`:''}`);
+  wireLead(o,Number(id));
   o.querySelectorAll('[data-mv]').forEach(b=>b.onclick=async()=>{ await moveStage(Number(id),b.dataset.mv); if(document.body.contains(o)) openLead(id); });
   o.querySelector('[data-addpax]')?.addEventListener('click',()=>editPassenger(null,{name:leadName(l),phone:leadPhone(l)==='Instagram'?'':leadPhone(l),email:l.Email||'',lead_id:id}));
   o.querySelector('[data-chatl]')?.addEventListener('click',()=>openInbox(id));
@@ -809,7 +825,7 @@ function openPassenger(id){
       <div><span>Status</span><b>${statusPill(m.payment_status)}</b></div>${m.pending?`<div><span>Awaiting verification</span><b style="color:var(--amber)">${money(m.pending)}</b></div>`:''}${m.overpaid?`<div><span>Overpaid</span><b style="color:var(--violet)">${money(m.overpaid)}</b></div>`:''}</div>
     <div class="card"><div class="card-h"><h3>Instalments</h3></div><div class="kv">${K.instalments.map(i=>`<div><span>${esc(i.label)}</span><b>${money(m.by_instalment?.[i.key],{zero:true})}</b></div>`).join('')}</div></div>
     <div class="card"><div class="card-h"><h3>💳 Payment history</h3>${can('record')&&p.status!=='cancelled'?`<button class="btn sm sun" data-act="newPay" data-pax="${p.id}">💳 Record payment</button>`:''}</div>${pays.length?payTable(pays,{pax:false}):'<div class="muted small">No payments yet.</div>'}</div>
-    <div class="card"><div class="card-h"><h3>Details</h3></div><div class="kv"><div><span>Phone</span><b>${esc(p.phone||'—')}</b></div><div><span>Email</span><b>${esc(p.email||'—')}</b></div><div><span>Plan</span><b>${esc(p.plan||'—')}</b></div>
+    <div class="card"><div class="card-h"><h3>Details</h3></div><div class="kv"><div><span>Traveller ID</span><b>${esc(p.traveller_no||'—')}</b></div><div><span>Phone</span><b>${esc(p.phone||'—')}</b></div><div><span>Email</span><b>${esc(p.email||'—')}</b></div><div><span>Plan</span><b>${esc(p.plan||'—')}</b></div>
       <div><span>Created</span><b class="small">${esc(fmtDT(p.created_at))} · ${esc(staffName(p.created_by))}</b></div>${p.updated_at!==p.created_at?`<div><span>Last change</span><b class="small">${esc(fmtDT(p.updated_at))} · ${esc(staffName(p.updated_by))}</b></div>`:''}</div>
       ${p.notes?`<div class="notice" style="margin-top:10px">${esc(p.notes)}</div>`:''}${p.cancel_reason?`<div class="notice bad" style="margin-top:10px">Cancelled: ${esc(p.cancel_reason)}</div>`:''}
       ${lead?`<div style="margin-top:10px"><button class="btn sm" data-lead="${lead.Id}">🧭 Enquiry: ${esc(stageLabel(stageOf(lead)))}</button></div>`:''}</div>`,
@@ -828,7 +844,7 @@ function payTable(list,{pax=true,compact=false}={}){
       ${compact?'':`<td class="small">${esc(x.method)}${x.reference?`<div class="muted">${esc(x.reference)}</div>`:''}</td><td class="small">${esc(x.received_by?staffName(x.received_by)||x.received_by:'')}</td>`}
       <td>${payPill(x.status)}${x.status==='reversed'?`<div class="small muted" title="${esc(x.reverse_reason)}">${esc(x.reverse_reason||'')}</div>`:''}</td>
       <td class="small nowrap">${esc(x.receipt_no||'')}</td>
-      <td class="nowrap">${x.status==='pending'&&can('verify')?`<button class="btn sm green" data-act="verify" data-id="${x.id}">✓ Verify</button>`:''}${x.status==='verified'?`<button class="btn sm" data-act="receipt" data-id="${x.id}" title="Print / PDF receipt">🖨️</button>`:''}${x.status!=='reversed'&&can('reverse')?`<button class="btn sm danger" data-act="reversePay" data-id="${x.id}" title="Reverse">↩</button>`:''}</td></tr>`; }).join('')}</tbody></table></div>`;
+      <td class="nowrap">${x.status==='pending'&&can('verify')?`<button class="btn sm green" data-act="verify" data-id="${x.id}">✓ Verify</button>`:''}${x.status==='verified'?`<button class="btn sm" data-act="receipt" data-id="${x.id}" title="Print / PDF receipt">🖨️</button><button class="btn sm" data-act="sendReceipt" data-id="${x.id}" title="Send the receipt on WhatsApp">💬</button>`:''}${x.status!=='reversed'&&can('reverse')?`<button class="btn sm danger" data-act="reversePay" data-id="${x.id}" title="Reverse">↩</button>`:''}</td></tr>`; }).join('')}</tbody></table></div>`;
 }
 function renderPayments(){
   const el=$('page-payments');
@@ -871,7 +887,7 @@ function recordPayment(paxId){
       const r=await kmc('/payments',{...v, passenger_id:Number(v.passenger_id)});
       await loadKmc(); render(); buildNav();
       const px=paxOf(v.passenger_id);
-      if(r.status==='verified'){ toast(`Verified · receipt ${r.receipt_no}`); afterVerified(px); setTimeout(()=>{ if(confirm(`Receipt ${r.receipt_no} issued. Print / save it as PDF now?`)) printReceipt(r.id); },120); }
+      if(r.status==='verified'){ toast(`Verified · receipt ${r.receipt_no}`); afterVerified(px); setTimeout(()=>{ sendReceipt(r.id); },120); }
       else toast('Saved — waiting for verification. It counts once verified.');
       if(document.querySelector('.overlay')&&px) openPassenger(px.id);
     }});
@@ -888,7 +904,7 @@ function afterVerified(p){
 async function verifyPayment(id){
   const x=K.payments.find(y=>y.id===Number(id)); if(!x) return; const p=paxOf(x.passenger_id);
   if(!confirm(`Verify ${money(x.amount)} from ${p?.name||''} (${x.method}${x.reference?' · '+x.reference:''})?\n\nOnly verify after checking the money is in the bank / cash.`)) return;
-  try{ const r=await kmc('/payments/verify',{id:x.id}); await loadKmc(); render(); buildNav(); toast(`Verified · receipt ${r.receipt_no}`); afterVerified(p); if(document.querySelector('.overlay')&&p) openPassenger(p.id); }
+  try{ const r=await kmc('/payments/verify',{id:x.id}); await loadKmc(); render(); buildNav(); toast(`Verified · receipt ${r.receipt_no}`); afterVerified(p); if(document.querySelector('.overlay')&&p) openPassenger(p.id); sendReceipt(x.id); }
   catch(e){ toast(e.message,'err'); }
 }
 function reversePayment(id){
@@ -947,10 +963,11 @@ async function printReceipt(id){
     <div class="rc-t"><h2>PAYMENT RECEIPT</h2><div style="text-align:right"><div>Receipt no. <b>${esc(r.receipt_no)}</b></div><div>Issue date: <b>${esc(fmtDate(r.issued_at))}</b></div></div></div>
     <table><tbody>
       <tr><th>Passenger</th><td><b>${esc(r.passenger.name)}</b> · ${esc(r.passenger.phone||'')}</td></tr>
-      <tr><th>Booking ID</th><td>${esc(r.passenger.booking_no)}</td></tr>
+      <tr><th>Traveller ID / booking ID</th><td><b>${esc(r.traveller_no||'')}</b> · ${esc(r.passenger.booking_no)}</td></tr>
       <tr><th>Trip / package</th><td>${esc(r.trip?.name||'')}${r.passenger.plan?' — '+esc(r.passenger.plan):''}</td></tr>
       <tr><th>Departure date / batch</th><td>${esc(fmtDate(r.departure?.depart_date))} · ${esc(r.departure?.code||'')}</td></tr>
       <tr><th>Package cost</th><td>${money(r.package_cost)}</td></tr>
+      <tr><th>Previous payments</th><td>${(r.previous||[]).map(p=>`${esc(fmtDate(p.paid_on))} · ${esc(p.receipt_no||'')} · ${money(p.amount)}`).join('<br>')}${r.previous?.length?`<br><b>${money(r.previous_total)}</b>`:'None'}</td></tr>
       <tr class="tot"><th>Amount received (this payment)</th><td>${money(r.amount)} <span style="font-weight:600;font-size:12px">· ${esc(r.instalment_label)}</span></td></tr>
       ${tax?`<tr><th>Includes ${esc(s.tax_label)} @ ${s.tax_rate}%</th><td>${money(tax)}</td></tr>`:''}
       <tr><th>Payment date</th><td>${esc(fmtDate(x.paid_on))}</td></tr>
@@ -977,6 +994,7 @@ function showAudit(ent,id){
 /* ═════════ Reports (Excel + PDF) ═════════ */
 // Each report: [title, columns, rows] from the current filters.
 function reportData(kind){
+  if(kind.startsWith('enq_')) return enqReport(kind);
   const ins=K.instalments;
   if(kind==='batches'){
     const deps=filteredDeps();
@@ -1011,22 +1029,22 @@ function exportReport(kind){
   const [title,cols,rows]=reportData(kind);
   if(!window.uoXlsx) return toast('Excel export is still loading','err');
   const name=`${K.settings?.org_short||'KMC'} ${title} ${todayStr()}`;
-  download(name+'.xlsx',new Blob([uoXlsx.build(title.slice(0,31),`${K.settings?.org_name||'KMC'} — ${title} — ${filterText()}`,cols,rows)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+  download(name+'.xlsx',new Blob([uoXlsx.build(title.slice(0,31),`${K.settings?.org_name||'KMC'} — ${title} — ${kind.startsWith('enq_')?enqFilterText():filterText()}`,cols,rows)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
 }
 function printReport(kind){
   const [title,cols,rows]=reportData(kind);
-  const isNum=(v,i)=>typeof v==='number'&&!/date|passengers/i.test(cols[i]);
-  $('printArea').innerHTML=`<div class="rpt-print"><h2>${esc(K.settings?.org_name||'KMC')} — ${esc(title)}</h2><div class="small" style="margin-bottom:8px">${esc(filterText())} · printed ${esc(fmtDT(new Date().toISOString()))}</div>
+  const isNum=(v,i)=>typeof v==='number'&&!kind.startsWith('enq_')&&!/date|passengers/i.test(cols[i]);
+  $('printArea').innerHTML=`<div class="rpt-print"><h2>${esc(K.settings?.org_name||'KMC')} — ${esc(title)}</h2><div class="small" style="margin-bottom:8px">${esc(kind.startsWith('enq_')?enqFilterText():filterText())} · printed ${esc(fmtDT(new Date().toISOString()))}</div>
     <table><thead><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map((v,i)=>`<td style="${isNum(v,i)?'text-align:right':''}">${isNum(v,i)?money(v):esc(/date/i.test(cols[i])&&/^\d{4}-/.test(v)?fmtDate(v):v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   window.print();
 }
 function renderReports(){
   const el=$('page-reports'), o=K.totals.overall||{};
-  const tabs=[['batches','🗓️ Departure-wise'],['passengers','🧑‍🤝‍🧑 Passenger-wise'],['payments','💳 Payments'],['expenses','🧾 Expenses']];
+  const tabs=[['batches','🗓️ Departure-wise'],['passengers','🧑‍🤝‍🧑 Passenger-wise'],['payments','💳 Payments'],['expenses','🧾 Expenses'],...ENQ_TABS];
   const [title,cols,rows]=reportData(reportTab);
-  const isNum=(v,i)=>typeof v==='number'&&!/passengers/i.test(cols[i]);
+  const isNum=(v,i)=>typeof v==='number'&&!reportTab.startsWith('enq_')&&!/passengers/i.test(cols[i]);
   el.innerHTML=`
-    <div class="phead"><div class="tile">📊</div><div><h1>Reports</h1><div class="sub">Overall and per departure · passenger-wise · payments · expenses — export to Excel or PDF</div></div><div class="grow"></div>
+    <div class="phead"><div class="tile">📊</div><div><h1>Reports</h1><div class="sub">Overall and per departure · passenger-wise · payments · expenses · enquiries — export to Excel or PDF</div></div><div class="grow"></div>
       <button class="btn" id="rpX">⬇️ Excel</button><button class="btn" id="rpP">🖨️ PDF / Print</button></div>
     <div class="kpis">
       <div class="kpi" style="--k:#2563EB"><span class="l">Package revenue</span><span class="v">${money(o.revenue)}</span><span class="s">${o.passengers||0} passengers</span></div>
@@ -1035,10 +1053,11 @@ function renderReports(){
       <div class="kpi" style="--k:#B45309"><span class="l">Total expenses</span><span class="v">${money(o.expenses)}</span></div>
       <div class="kpi" style="--k:#0F766E"><span class="l">Net collection</span><span class="v">${money(o.net)}</span><span class="s">received − expenses</span></div>
     </div>
-    ${filterBar({status:reportTab==='passengers'})}
+    ${reportTab.startsWith('enq_')?enqFilterBar():filterBar({status:reportTab==='passengers'})}
     <div class="tabs">${tabs.map(([k,l])=>`<button class="${reportTab===k?'on':''}" data-rt="${k}">${l}</button>`).join('')}</div>
     ${rows.length?`<div class="tbl-wrap"><table><thead><tr>${cols.map((c,i)=>`<th class="${typeof rows[0][i]==='number'?'num':''}">${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows.map((r,ri)=>`<tr ${r[1]==='TOTAL'||r[6]==='TOTAL'?'style="font-weight:800;background:#F3F7F4"':''}>${r.map((v,i)=>`<td class="${typeof v==='number'?'num':''}">${isNum(v,i)?money(v):esc(/date/i.test(cols[i])&&/^\d{4}-/.test(v)?fmtDate(v):v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'<div class="card empty">Nothing to show for these filters.</div>'}`;
   el.querySelectorAll('[data-rt]').forEach(b=>b.onclick=()=>{ reportTab=b.dataset.rt; renderReports(); });
+  el.querySelectorAll('[data-er]').forEach(i=>i.onchange=()=>{ ER[i.dataset.er]=i.value; renderReports(); });
   $('rpX').onclick=()=>exportReport(reportTab); $('rpP').onclick=()=>printReport(reportTab);
   wireFilters(el,renderReports);
 }
@@ -1062,17 +1081,17 @@ function renderLibrary(){
 
 /* ═════════ Settings (admin) ═════════ */
 async function installStages(){
-  if(!confirm('Save the 11 KMC pipeline stages on this account?\n\nThe Inbox, Status Board and Drip Builder will use them. Leads keep their current stage; default stages KMC does not use are hidden.')) return;
+  if(!confirm('Save the KMC pipeline stages on this account?\n\nThe Inbox, Status Board and Drip Builder will use them. Leads keep their current stage; default stages KMC does not use are hidden.')) return;
   try{
     let flow={}; try{ flow=JSON.parse(clientRecord?.flow_json||'{}')||{}; }catch(e){}
-    const mine=KMC_STAGES.map(s=>({key:s.key,label:s.label,icon:s.icon,grp:s.grp,outcome:s.outcome,hidden:false}));
+    const mine=KMC_STAGES.map(s=>({key:s.key,label:s.label,icon:s.icon,grp:s.grp,outcome:s.outcome,color:s.c,hidden:false}));
     // The default stages KMC doesn't use stay (leads may sit in them), hidden where the board allows it.
     const LOCKED=['new','first_call','not_reachable','follow_up_pending','booking_closed','booking_not_done','lost'];
     const keep=Object.keys(OTHER_STAGES).map(k=>({key:k,label:OTHER_STAGES[k],icon:'📌',grp:['booking_not_done','cancelled'].includes(k)?'red':['ticket_issued','travelled'].includes(k)?'green':'blue',outcome:['booking_not_done','cancelled'].includes(k)?'lost':['ticket_issued','travelled'].includes(k)?'won':'open',hidden:!LOCKED.includes(k)}));
     const prev=Array.isArray(flow.travelStages)?flow.travelStages.filter(s=>!KST[s.key]&&!OTHER_STAGES[s.key]):[];
     const val=JSON.stringify({...flow, travelStages:[...mine,...keep,...prev]});
     await ncPatch(`${NC}/api/v2/tables/${CLIENTS_TABLE}/records`,{Id:Number(clientId),flow_json:val});
-    clientRecord.flow_json=val; render(); toast('✓ KMC stages installed');
+    clientRecord.flow_json=val; applyStageColors(); render(); toast('✓ KMC stages installed');
   }catch(e){ toast('Could not save: '+e.message,'err'); }
 }
 function renderSettings(){
@@ -1083,7 +1102,8 @@ function renderSettings(){
     <div class="row">
       <div class="card"><div class="card-h"><h3>🧭 Pipeline stages</h3>${stagesInstalled()?'<span class="pill green">Installed</span>':'<span class="pill amber">Not installed</span>'}</div>
         <p class="small muted" style="margin-bottom:10px">The KMC stages become the account's travel stages, used by the Inbox, the Status Board and the Drip Builder (a drip starts when a lead enters its stage).</p>
-        <div class="chips" style="margin-bottom:10px">${KMC_STAGES.map(x=>`<span class="pill gray">${x.icon} ${esc(x.label)}</span>`).join('')}</div>
+        <div class="chips" style="margin-bottom:10px">${KMC_STAGES.map(x=>`<label class="stgpick"><input type="color" data-stc="${x.key}" value="${x.c}" ${stagesInstalled()?'':'disabled'} aria-label="Colour of ${esc(x.label)}">${esc(x.label)}</label>`).join('')}</div>
+        ${stagesInstalled()?'<p class="small muted" style="margin-bottom:8px">The colours show in the pipeline, the Inbox and the phone app.</p><button class="btn" id="stcSave">Save colours</button> ':''}
         <button class="btn primary" data-act="installStages">${stagesInstalled()?'Re-install KMC stages':'Install KMC stages'}</button></div>
       <div class="card"><div class="card-h"><h3>💳 Instalments</h3></div>
         <p class="small muted" style="margin-bottom:8px">Rename them if the process changes. An instalment that has payments can be renamed, not removed.</p>
@@ -1117,6 +1137,7 @@ function renderSettings(){
       <div class="flt"><button class="btn primary" id="bkJson">⬇️ Full backup (JSON)</button><button class="btn" id="bkX1">⬇️ Passengers (Excel)</button><button class="btn" id="bkX2">⬇️ Payments (Excel)</button><button class="btn" id="bkX3">⬇️ Expenses (Excel)</button><button class="btn" data-act="audit" data-ent="" data-id="">🕘 Audit log</button></div></div>`;
   const save=async(part,msg)=>{ try{ const r=await kmc('/settings',{settings:part}); K.settings=r.settings; K.instalments=r.settings.instalments; applyBrand(); renderSettings(); toast(msg||'Saved'); }catch(e){ toast(e.message,'err'); } };
   $('insAdd').onclick=()=>{ const n=document.querySelectorAll('[data-ik]').length+1; const key='x'+Date.now().toString(36).slice(-5); $('insList').insertAdjacentHTML('beforeend',`<div class="flt" style="margin-bottom:6px"><input class="inp" data-ik="${key}" value="Instalment ${n}" style="flex:1"><span class="small muted">new</span></div>`); };
+  if($('stcSave')) $('stcSave').onclick=()=>saveStageColors(Object.fromEntries([...el.querySelectorAll('[data-stc]')].map(i=>[i.dataset.stc,i.value.toUpperCase()]))).catch(e=>toast('Could not save: '+e.message,'err'));
   $('insSave').onclick=()=>save({instalments:[...document.querySelectorAll('[data-ik]')].map(i=>({key:i.dataset.ik,label:i.value.trim()})).filter(i=>i.label)},'Instalments saved');
   $('rcSave').onclick=()=>{ const o={}; el.querySelectorAll('[data-sk]').forEach(i=>{ o[i.dataset.sk]=i.type==='checkbox'?i.checked:i.value; }); save(o,'Receipt settings saved'); };
   $('roleSave').onclick=()=>{ const r={}; el.querySelectorAll('[data-role]').forEach(i=>{ if(i.value!=='coordinator') r[i.dataset.role]=i.value; }); save({roles:r},'Roles saved'); };

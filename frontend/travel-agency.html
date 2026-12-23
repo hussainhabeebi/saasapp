@@ -1073,6 +1073,7 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
 </div>
 
 <!-- 📦 Travel Packages Pro — optional Travel Agency add-on, hidden until activated in 🧩 Modules -->
+<script src="kmc-docs.js?v=1"></script>
 <script src="travel-kit.js?v=2"></script>
 <script src="packages-pro-ui.js?v=3"></script>
 <script src="umrah-ops-xlsx.js?v=1"></script>
@@ -3614,6 +3615,7 @@ function itinBuildFullPdfDoc(lead,it,quoteNumber){
   if((it.departure_city||'').trim()) metaLeft.push(['Departure From:',it.departure_city.trim()]);
   if(taPaxSummary(it)) metaLeft.push(['Travellers:',taPaxSummary(it)]);
   const metaRight=[['Itinerary No.:',quoteNumber||'—'],['Issued On:',new Date().toLocaleDateString()],['Prepared By:',clientRecord.client_name||'—']];
+  if(lead?._travellerNo) metaRight.push(['Traveller ID:',lead._travellerNo]); // KMC (kmc-docs.js)
   [['Hotel:',it.hotel_category],['Meal Plan:',it.meal_plan],['Transport:',it.transport]].forEach(([lab,val])=>{ if((val||'').trim()) metaRight.push([lab,val.trim()]); });
   doc.setFontSize(9);
   let my=y;
@@ -3963,6 +3965,7 @@ function sqBuildPdfDoc(lead,src,format,price,currency,pax,validity,quoteNumber,k
   const paxText=(kids||[]).length?[`${pax} Adult${pax===1?'':'s'}`,...kids.map(k=>`${k.count} ${k.label}`)].join(', '):String(pax);
   const metaLeft=[['Departure:',departure],['Operator:',clientRecord.client_name||'—'],['No. of Passengers:',paxText]];
   const metaRight=[['Quote No.:',quoteNumber||'—'],['Quote Date:',new Date().toLocaleDateString()],['Valid Until:',new Date(Date.now()+validity*86400000).toLocaleDateString()]];
+  if(lead?._travellerNo) metaRight.push(['Traveller ID:',lead._travellerNo]);
   doc.setFontSize(9);
   let my=y;
   metaLeft.forEach(([lab,val])=>{
@@ -4218,14 +4221,16 @@ async function sqSend(){
       let quoteNumber;
       if(isItinFull){ itinSeq++; quoteNumber='ITN-'+String(itinSeq).padStart(4,'0'); }
       else { quoteSeq++; quoteNumber='QUO-'+String(quoteSeq).padStart(4,'0'); }
+      if(KmcDocs.on(clientRecord)) lead._travellerNo=await KmcDocs.traveller(CONFIG.WORKER_BASE,ncAuthHeaders(),lead);
       const doc=sqBuildPdfDoc(lead,pdfSrc,format,price,currency,pax,validity,quoteNumber,kids);
       const pdfBlob=doc.output('blob');
-      const caption=sqBuildCaption(lead,format,captionTotal,currency,validity,isItinFull?{trip_title:src.rec.title||'your trip'}:null);
+      const caption=sqBuildCaption(lead,format,captionTotal,currency,validity,isItinFull?{trip_title:src.rec.title||'your trip'}:null)+(lead._travellerNo?`\n\nTraveller ID: ${lead._travellerNo}`:'');
       const fd=new FormData();
       fd.append('conv_id',convId);
       fd.append('caption',caption);
       fd.append('file',pdfBlob,`${isItinFull?'Itinerary':'Quotation'}-${(lead.Name||lead.Phone||'lead').replace(/[^a-z0-9]+/gi,'-')}.pdf`);
-      const r=await fetch(`${CONFIG.WORKER_BASE}/quote/send`,{method:'POST',headers:ncAuthHeaders(),body:fd});
+      if(KmcDocs.on(clientRecord)) KmcDocs.tag(fd,lead,isItinFull?'itinerary':'quotation',isItinFull?`itin:${src.rec.Id}`:[format,_sqSourceKey,currency,price,pax,...kids.map(k=>`${k.count}x${k.price}`)].join(':'),`${isItinFull?'Itinerary':'Quotation'}: ${src.rec.title||src.rec.name||src.label||''}`);
+      const r=await KmcDocs.post(`${CONFIG.WORKER_BASE}/quote/send`,{method:'POST',headers:ncAuthHeaders(),body:fd});
       const data=await r.json().catch(()=>({}));
       if(!r.ok) throw new Error(data.error||'HTTP '+r.status);
 
@@ -4247,6 +4252,7 @@ async function sqSend(){
       sent++;
       logRow(`✅ ${lead.Name||lead.Phone||'Lead'} — sent`,'#166534');
     }catch(e){
+      if(e.cancelled){ skipped++; logRow(`⏭️ ${lead.Name||lead.Phone||'Lead'} — ${e.message}`,'var(--muted)'); bar.style.width=Math.round(((i+1)/leads.length)*100)+'%'; label.textContent=`${i+1} / ${leads.length}`; continue; }
       failed++;
       logRow(`❌ ${lead.Name||lead.Phone||'Lead'} — ${e.message}`,'#991B1B');
     }
@@ -5817,13 +5823,15 @@ async function itinSendPdfToPhone(it,phone){
   const convId=leadConvId(lead);
   if(!convId) return false;
   const itinSeq=(parseInt(clientRecord.itin_number_seq)||0)+1;
+  if(KmcDocs.on(clientRecord)) lead._travellerNo=await KmcDocs.traveller(CONFIG.WORKER_BASE,ncAuthHeaders(),lead);
   const doc=await itinBuildSharePdf(it,lead,'ITN-'+String(itinSeq).padStart(4,'0'));
   const fd=new FormData();
   fd.append('conv_id',convId);
   fd.append('lead_id',String(lead.Id||''));
-  fd.append('caption',sqBuildCaption(lead,'itinerary_full',0,'','',{trip_title:it.title||'your trip'}));
+  fd.append('caption',sqBuildCaption(lead,'itinerary_full',0,'','',{trip_title:it.title||'your trip'})+(lead._travellerNo?`\n\nTraveller ID: ${lead._travellerNo}`:''));
   fd.append('file',doc.output('blob'),`Itinerary-${(lead.Name||lead.Phone||'lead').replace(/[^a-z0-9]+/gi,'-')}.pdf`);
-  const r=await fetch(`${CONFIG.WORKER_BASE}/quote/send`,{method:'POST',headers:ncAuthHeaders(),body:fd});
+  if(KmcDocs.on(clientRecord)) KmcDocs.tag(fd,lead,'itinerary',`itin:${it.Id}`,`Itinerary: ${it.title||''}`);
+  const r=await KmcDocs.post(`${CONFIG.WORKER_BASE}/quote/send`,{method:'POST',headers:ncAuthHeaders(),body:fd});
   const data=await r.json().catch(()=>({}));
   if(!r.ok) throw new Error(data.error||'HTTP '+r.status);
   try{ await patchClient({itin_number_seq:itinSeq}); clientRecord.itin_number_seq=itinSeq; }catch(e){}

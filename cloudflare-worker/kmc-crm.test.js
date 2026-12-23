@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {sqliteD1} from './umrah-test-env.js';
 import {chatsV2Board} from './chats-v2.js';
 import {kmcRule, kmcRuleCheck, kmcPlan, kmcManualHold, kmcWouldLoop, kmcStageOf, kmcMovePatch, kmcLocal, kmcNextFollowUp, kmcOnCustomerMessage, kmcTick, kmcRules, kmcHoldSet,
-  kmcTraveller, kmcDocClaim, kmcDocDone, kmcReceiptPdf, KMC_BUILTIN_RULES} from './kmc-crm.js';
+  kmcTraveller, kmcDocClaim, kmcDocDone, kmcAlreadySent, kmcReceiptPdf, KMC_BUILTIN_RULES} from './kmc-crm.js';
 import {handleKmc} from './kmc-trips.js';
 import {fuaConfig, fuaOnCustomerMessage} from './travel-followup-auto.js';
 import {travelStaleProcessClient} from './travel-status-auto.js';
@@ -134,6 +134,8 @@ test('documents: two at once send once; resend needs the shown attempt; a failur
   await kmcDocDone(env,re.find(x=>x.ok).id,'HTTP 500');
   assert.equal((await kmcDocClaim(env,9,d)).ok,true);
   assert.equal((await kmcDocClaim(env,8,d)).ok,true,'another account');
+  const cut={status:'sending',kind:'itinerary',attempt:1,at:ago(1)};
+  assert.equal(kmcAlreadySent(cut,NOW).last.status,'unknown','a send cut off midway can be repeated'); assert.equal(kmcAlreadySent({...cut,at:iso(NOW)},NOW).last.status,'sending');
 });
 
 test('traveller ID: same person keeps it, a family member on the same phone gets their own', async()=>{

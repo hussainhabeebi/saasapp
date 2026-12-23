@@ -98,7 +98,7 @@ import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLates
 import {travelSearch} from './travel-search.js';
 import {handleTravelAccounts,tfRunDaily,tfSetupBooks,tfInvoicePublic} from './travel-accounts-routes.js';
 import {handleKmc} from './kmc-trips.js';
-import {kmcOn,kmcOnCustomerMessage,kmcTick,kmcManualHold,kmcCrmSettings,kmcDocClaim,kmcDocDone,kmcAlreadySent,kmcTraveller} from './kmc-crm.js';
+import {kmcOn,kmcHeld,kmcOnCustomerMessage,kmcTick,kmcManualHold,kmcCrmSettings,kmcDocClaim,kmcDocDone,kmcAlreadySent,kmcTraveller} from './kmc-crm.js';
 import {WA_WINDOW_MS,waInvoiceParams,waInvoiceText,waInvoiceMessage,waInvoiceTemplateState,WA_RECEIPT_TEMPLATE,waReceiptParams,waInvoiceTemplateNote} from './wa-invoice-template.js';
 import {handleTripFile} from './trip-file.js';
 import {tfChatScan,TF_CHAT_AI_PROMPT} from './travel-accounts-chat.js';
@@ -26004,7 +26004,9 @@ function fuaDeps(env){
         out=out.concat(list);
         if(list.length<200) break;
       }
-      return out;
+      // KMC: a customer whose automation is paused gets no follow-up messages (kmc-crm.js).
+      const held=await kmcHeld(env, Number(cid)).catch(()=>new Map());
+      return out.filter(l=>!held.has(Number(l.Id)));
     },
     // Inside WhatsApp's 24-hour window: a normal chat reply (Chats shows it, from the team);
     // outside it: the approved template, logged in the chat as "[template: name]".

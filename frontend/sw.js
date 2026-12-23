@@ -44,7 +44,7 @@ const FRAME_PAGES = ['/travel-agency.html', '/live-travel-agency.html', '/profil
 const isCrmFrame = u => { try { const x = new URL(u); return FRAME_PAGES.includes(x.pathname) && x.searchParams.get('fcframe') === '1'; } catch (e) { return false; } };
 // Loaded by these pages from script (not in their HTML), so not found by scanning it.
 const SHELL_EXTRA = ['/offline.html', '/manifest.json', '/lv-outbox.js', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png',
-  '/call-score.js?v=8', '/staff-performance.js?v=1', '/followup-v3-bulk.js?v=1', '/vendor/jspdf/jspdf.umd.min.js', '/vendor/lamejs/lame.min.js'];
+  '/call-score.js?v=9', '/staff-performance.js?v=1', '/followup-v3-bulk.js?v=1', '/vendor/jspdf/jspdf.umd.min.js', '/vendor/lamejs/lame.min.js'];
 const DATA_MAX = 400, API_WAIT_MS = 6000, WARM_MAX = 30, DATA_ITEM_MAX = 3e6;
 const abs = p => new URL(p, self.registration.scope).href;
 // app.leadvyne.com/ serves the dashboard (nginx try_files) — the same page as /dashboard.html.

@@ -543,7 +543,7 @@ function unread(l){if(!l.LastMsgAt)return false;const r=readMap()[l.Id];return !
 const draftKey=id=>`lv_chat_draft_${clientId}_${id}`;
 function getDraft(id){try{return localStorage.getItem(draftKey(id))||''}catch{return''}}
 function saveDraft(id,t){try{t?localStorage.setItem(draftKey(id),t):localStorage.removeItem(draftKey(id))}catch{}}
-async function apiJson(url,opts={}){const r=await fetch(url,{...opts,headers:headers({...opts.headers})});const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(d.error||'HTTP '+r.status),{detail:d.detail||null,status:r.status});return d}
+async function apiJson(url,opts={}){const r=await (opts.askResend?KmcDocs.post:fetch)(url,{...opts,headers:headers({...opts.headers})});const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(d.error||'HTTP '+r.status),{detail:d.detail||null,status:r.status});return d}
 
 // ── Chats v2 data path (docs/chats-v2-design.md, worker chats-v2.js) ──────────────────────────
 // The list comes from the Worker's D1 read model in pages of 40 (no ConvHistory download), each
@@ -1866,7 +1866,7 @@ async function aiItinSend(){
  const btn=$('aiItinSendBtn'),err=$('aiItinErr');const caption=($('aiItinCaption')?.value||'').trim();
  if(btn){btn.disabled=true;btn.textContent='Sending…'}if(err)err.textContent='';
  try{
-  await apiJson(WORKER+'/travel/chat-itinerary/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lead_id:lead.Id,package_id:p.id,days,caption})});
+  await apiJson(WORKER+'/travel/chat-itinerary/send',{askResend:true,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lead_id:lead.Id,package_id:p.id,days,caption})});
   closeAiItin();
   const msg=pushLocal(lead,{role:'assistant',content:caption,attachment:{kind:'document',type:'application/pdf',name:`${p.name} itinerary.pdf`}});setMsgStatus(lead,msg,null);
   toast('✓ Itinerary sent');
@@ -3038,6 +3038,7 @@ if('serviceWorker'in navigator){navigator.serviceWorker.register('sw.js').catch(
 <script src="travellers-chat.js?v=2"></script>
 <script src="lv-ecom-cache.js?v=2"></script>
 <script src="chats-commerce.js?v=2"></script>
-<script src="chats-travel.js?v=8"></script>
+<script src="kmc-docs.js?v=1"></script>
+<script src="chats-travel.js?v=9"></script>
 </body>
 </html>

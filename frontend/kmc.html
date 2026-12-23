@@ -149,6 +149,11 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .empty{text-align:center;color:var(--muted);padding:34px 16px}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chip{border:1px solid var(--line2);background:#fff;border-radius:20px;padding:4px 11px;font-size:12px;font-weight:600}
+.stg{display:inline-block;max-width:100%;border-radius:20px;padding:2px 9px;font-size:11.5px;font-weight:700;color:var(--c);background:color-mix(in srgb,var(--c) 13%,#fff);border:1px solid color-mix(in srgb,var(--c) 35%,#fff);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kv .stg{display:inline-block;font-size:12.5px;color:var(--c)}
+.stgpick{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line2);border-radius:20px;padding:3px 12px 3px 4px;font-size:12px;font-weight:600}.stgpick input{width:26px;height:22px;border:0;padding:0;background:none;cursor:pointer}
+.modal [data-addc],.modal [data-adda]{align-self:flex-start;width:max-content}
+.rl{display:flex;gap:8px;align-items:flex-start;margin-bottom:8px;flex-wrap:wrap}.rl .chips{flex:1;min-width:220px}.rl .chip{display:inline-flex;gap:5px;align-items:center}
 .chip.on{background:var(--pine2);border-color:var(--pine2);color:#fff}
 
 /* Pipeline board */
@@ -298,6 +303,7 @@ td.num,th.num{text-align:right;white-space:nowrap}
         <section class="page" id="page-dashboard"></section>
         <section class="page" id="page-pipeline"></section>
         <section class="page" id="page-followups"></section>
+        <section class="page" id="page-automation"></section>
         <section class="page" id="page-trips"></section>
         <section class="page" id="page-ledger"></section>
         <section class="page" id="page-payments"></section>
@@ -321,7 +327,8 @@ td.num,th.num{text-align:right;white-space:nowrap}
 <div class="toasts" id="toasts"></div>
 <script src="umrah-ops-xlsx.js?v=1"></script>
 <script src="kmc-library.js?v=2"></script>
-<script src="kmc.js?v=3"></script>
+<script src="kmc-auto.js?v=1"></script>
+<script src="kmc.js?v=4"></script>
 <script src="dashboard-skins.js?v=3"></script>
 <script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
 </body>

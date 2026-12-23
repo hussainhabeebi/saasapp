@@ -130,7 +130,8 @@ export function kmcMatches(rule, x){
   const {lead,stage,now}=x, lastIn=ms(lead.LastCustomerMsgAt);
   return rule.conditions.every(({k,v})=>{
     if(k==='stage_in') return v.includes(stage);
-    if(k==='no_reply_hours'){ const from=Math.max(lastIn, ms(lead.LastMsgAt), ms(lead.Date||lead.CreatedAt)); return !!ms(lead.LastMsgAt)&&ms(lead.LastMsgAt)>lastIn&&now-from>=v*H; }
+    // Our last message is newer than the customer's, and that long ago (LastMsgAt = last message either way).
+    if(k==='no_reply_hours'){ const out=Math.max(ms(lead.LastMsgAt), ms(x.followupsDoneAt)); return out>lastIn&&now-out>=v*H; }
     if(k==='in_stage_hours'){ const at=ms(lead.TravelStatusAt)||ms(lead.Date||lead.CreatedAt); return !!at&&now-at>=v*H; }
     if(k==='followups_done'){ const at=ms(x.followupsDoneAt); return !!at&&at>lastIn&&at>=ms(lead.TravelStatusAt); }
     if(k==='message_has'){ const t=lc(x.text); return !!t&&v.split(',').map(lc).filter(Boolean).some(w=>t.includes(w)); }
@@ -266,7 +267,7 @@ export async function kmcOnCustomerMessage(env,c,lead,text,deps,now=Date.now()){
   const cid=Number(c.Id), [settings,held]=await Promise.all([kmcCrmSettings(env,cid),kmcHeld(env,cid,now)]);
   if(settings.rules_paused||held.has(Number(lead.Id))) return [];
   const fresh=await deps.getLead(env,cid,lead.Id).catch(()=>null)||lead;
-  if(fresh.OptOut==='Yes') return [];
+  if(fresh.OptOut==='Yes'||fresh.OffPipeline==='Yes') return [];
   return kmcRunRules(env,c,{...fresh,LastCustomerMsgAt:new Date(now).toISOString()},deps,{trigger:'reply',text,rules:await kmcRules(env,cid),settings,board:chatsV2Board(c),now});
 }
 // Every 15 minutes: timer rules, due callbacks / follow-ups, and messages WhatsApp refused.
@@ -384,7 +385,9 @@ export async function kmcDocClaim(env,cid,{lead_id=0,kind,doc_key,title='',recip
 export const kmcDocDone=(env,id,error='')=>env.DB.prepare(`UPDATE kmc_doc_sends SET status=?, error=? WHERE id=?`).bind(error?'failed':'sent',error?clip(error,300):null,Number(id)).run();
 const DOC_WORD={itinerary:'itinerary',quotation:'quotation',receipt:'receipt'};
 // The refusal a screen turns into "Send again?".
-export function kmcAlreadySent(last){
+export function kmcAlreadySent(row, now=Date.now()){
+  // A send cut off midway never got its result: after 3 minutes it may be sent again like any other.
+  const last=row.status==='sending'&&now-ms(row.at)>18e4?{...row,status:'unknown'}:row;
   return {error:last.status==='sending'?`This ${DOC_WORD[last.kind]||'document'} is being sent right now.`:`This ${DOC_WORD[last.kind]||'document'} was already sent.`, code:'already_sent',
     last:{attempt:Number(last.attempt),at:last.at,sent_by:last.sent_by,recipient:last.recipient,title:last.title,status:last.status}};
 }
@@ -394,6 +397,7 @@ export async function kmcCrmRoute({env,c,cid,path,method,body,url,email,role,jso
   const admin=()=>{ if(role!=='admin') throw err(403,'Only an admin can change automation.'); };
   await kmcCrmSchema(env);
   const board=()=>{ const b=chatsV2Board({...c,industry:'travel'}); return b; };
+  if(path==='/stages'&&method==='GET') return json({stages:board().list.map(s=>({key:s.key,label:s.label,icon:s.icon,color:s.color,outcome:s.outcome}))});
   if(path==='/automation'&&method==='GET'){
     const [rules,held,settings]=await Promise.all([kmcRules(env,cid),kmcHeld(env,cid),kmcCrmSettings(env,cid)]);
     const fails=await env.DB.prepare(`SELECT COUNT(*) AS n FROM kmc_rule_runs WHERE client_id=? AND status='failed'`).bind(cid).first();

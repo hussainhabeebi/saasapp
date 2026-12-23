@@ -90,8 +90,10 @@
     // Merge one queued call into the lead's current call log (no duplicate if it's already there).
     mergeCall: function (currentLog, entry) {
       var calls = parseLog(currentLog);
-      var dup = calls.some(function (c) { return c && c.at === entry.at && c.by === entry.by; });
-      if (!dup) calls.unshift(entry);
+      var i = calls.findIndex(function (c) { return c && c.at === entry.at && c.by === entry.by; });
+      if (i < 0) calls.unshift(entry);
+      // The outcome of a call whose attempt was saved earlier (kmc-phone.js) completes that entry.
+      else if (calls[i].outcome === 'Attempted') calls[i] = Object.assign({}, calls[i], entry);
       return JSON.stringify(calls);
     },
     // Sends everything queued, oldest first. fetchImpl defaults to fetch. Returns {sent, left, failed}.
