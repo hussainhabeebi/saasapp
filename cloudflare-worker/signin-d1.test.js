@@ -91,3 +91,23 @@ test('after a complete sync: the home-page signup works with NocoDB down and nev
   // The same email again: refused from D1.
   assert.equal((await worker.fetch(new Request('https://w.test/signup', {method:'POST', headers:{'Content-Type':'application/json', 'CF-Connecting-IP':'1.2.3.5'}, body:JSON.stringify({email:'shop@x.com'})}), env, {waitUntil(){}})).status, 409);
 });
+
+test('NocoDB down for days (no recent complete sync): sign-in still works from D1 — the reported error', async()=>{
+  // A complete sync ran once, 5 days ago; NocoDB has timed out ever since.
+  await fullSync();
+  env.DB.db.prepare(`UPDATE clients_meta SET v=? WHERE k='full_sync_at'`).run(Math.floor(Date.now()/1000)-5*86400);
+  _resetClientsMirror();
+  assert.equal(await cmTrusted(env), true, 'an old complete sync still counts');
+  assert.equal((await signIn('boss@x.com')).data.client_id, '7');
+  assert.equal((await signIn('brand-new@x.com')).data.isNewSignup, true);
+  assert.equal(ncCalls, 0);
+});
+
+test('a live copy from before the marker existed (20+ clients, no complete-sync record) is trusted', async()=>{
+  for(let i=1; i<=25; i++) await cmPut(env, {Id:100+i, client_name:'C'+i, authentik_email:`c${i}@x.com`});
+  assert.equal(await cmTrusted(env), true);
+  assert.equal((await signIn('c3@x.com')).data.client_id, '103');
+  assert.equal(ncCalls, 0);
+  _resetClientsMirror();
+  assert.equal(await cmTrusted({...env, CLIENTS_D1_ONLY:'0'}), false, 'CLIENTS_D1_ONLY=0 turns it off');
+});
