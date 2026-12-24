@@ -12,15 +12,20 @@ const HEAD=/^[\s*_#•▪➤📅🗓️-]*day\s*[-–:#]?\s*0*(\d{1,2})(?!\d)(?:
 // After the last day: the package's other sections, which are not part of that day.
 const SECTION=/^(?:(?:package|tour|trip|price|cost)\s+)?(?:inclusions?|exclusions?|includes?|included|excludes?|excluded|not included|what'?s (?:not )?included|terms(?: (?:&|and) conditions)?|cancellation(?: policy)?|payment(?: terms| policy)?|important notes?|please note|notes?|things to (?:carry|bring|pack)|what to (?:carry|bring|pack)|price|cost|package (?:cost|price|rate))\s*(?::.*|[-–].*)?$/i;
 
+// "1st Day:", "Day One", "D1 -" at the start of a line are day headings too.
+const WORDS=['one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen'];
+const headed=l=>l.replace(/^([\s*_#•▪➤-]*)(?:(\d{1,2})(?:st|nd|rd|th)\s+day|day\s+([a-z]+)|D[ -]?0*(\d{1,2})(?=\s*[-–—:.)*]|\s+[^\d\s]))(?![\p{L}\d])/iu,
+  (m,pre,ord,word,d)=>{ const n=ord||d||(WORDS.indexOf(String(word).toLowerCase())+1||''); return n?`${pre}Day ${n}`:m; });
 // Two days on one line ("… Fort. DAY 2 - Salar Jung …") → one heading per line; a mention of another
 // day inside a sentence ("as on Day 1") is left alone because the numbers must count up.
 function lines(text){
   const out=[]; let last=-1;
-  for(const raw of String(text).replace(/\r/g,'').slice(0,TA_GIVEN_MAX).split('\n')){
+  for(const line of String(text).replace(/\r/g,'').slice(0,TA_GIVEN_MAX).split('\n')){
+    const raw=headed(line);
     let from=0; const h=HEAD.exec(raw); if(h) last=Math.max(last,Number(h[2]||h[1]));
-    for(const m of raw.matchAll(/day\s*0*(\d{1,2})(?!\d)\s*[-–—:]/gi)){
-      if(m.index<=from||last<0||Number(m[1])!==last+1||/[a-z]$/.test(raw.slice(0,m.index))&&!/^DAY/.test(m[0])) continue;
-      out.push(raw.slice(from,m.index)); from=m.index; last=Number(m[1]);
+    for(const m of raw.matchAll(/day\s*0*(\d{1,2})(?!\d)\s*[-–—:]|(?<=[,;.|]\s*)(?:Day|DAY)\s*0*(\d{1,2})(?!\d)/gi)){
+      if(m.index<=from||last<0||Number(m[1]||m[2])!==last+1||/[a-z]$/.test(raw.slice(0,m.index))&&!/^DAY/.test(m[0])) continue;
+      out.push(raw.slice(from,m.index).replace(/[\s,;|]+$/,'')); from=m.index; last=Number(m[1]||m[2]);
     }
     out.push(raw.slice(from));
   }
