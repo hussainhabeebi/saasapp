@@ -158,3 +158,13 @@ once a minute (`d1load:<UTC hour>:<server>`, kept 2 days); `/admin/d1-load?hours
 Client saves never fall back to NocoDB when D1 is busy: the dashboard passthrough answers 503
 `D1_BUSY` and the dashboard (`whenNotBusy`) saves again after 2 s and 4 s. A client read may use
 NocoDB's copy while NocoDB is healthy (the bot keeps answering).
+
+### D1 heaviest queries fixed (2026-12-24, from Cloudflare D1 → Queries)
+- `UPDATE leads_d1_outbox SET claim…` — 68 % of D1 time, 4.5B of 6B rows read a day (≈2.2M rows per
+  run): a correlated NOT EXISTS over the whole copy queue on every drain. Replaced by `ldPickDue`
+  (due rows from the (status, next_at) index, ≤ 200, per-lead order checked in code) and the drain
+  doesn't run while NocoDB is marked down.
+- `SELECT … FROM ip_msgs WHERE wamid=?` — 224M rows a day: the unique index on wamid is partial
+  (`WHERE wamid<>''`), which SQLite only uses when the query says so; now `AND wamid<>''`.
+  Rule: a query on a column with a partial `<>''` index must repeat that condition.
+Check D1 → Queries (sort by Rows read) after a day: rows read should fall from ~6B to ~1B a day.
