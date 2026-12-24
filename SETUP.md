@@ -9722,6 +9722,15 @@ default — while off nothing on screen changes. Code: `frontend/travel-crm.js`,
   videos, voice notes, files, stickers, locations and contact cards sent from the phone show as
   attachments (files served and cached in R2 by `/inbox-pro/media`, with the number's own token);
   via Chatwoot, phone-app media rows carry the same "📱 WhatsApp Business app" label.
+- **Message guard** (`wa-message-guard.js`, every account, no setup; its D1 table creates itself) — each
+  message sent from the phone app, and each Meta delivery with customer messages on a
+  Leadvyne-direct number, is written to D1 `wa_message_guard` before Meta is answered (503 when that
+  fails, so Meta delivers again). It leaves "wait" only when the message is in Chats; the every-minute
+  cron retries the rest at growing gaps (faults 1 day, files 6 days, "no lead with this number"
+  7 days — added at its original time if a lead appears). Text is wiped once saved or given up.
+  Faults that are given up go to the platform errors. Settings → Inbox Pro → health shows what is
+  waiting and when each phone-app number last sent something. Messages that reach Chatwoot rather
+  than the Worker are not held here.
 
 ## Live Travel Agency
 

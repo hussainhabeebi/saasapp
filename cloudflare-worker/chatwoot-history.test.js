@@ -131,6 +131,14 @@ describe('import and live capture', ()=>{
     assert.equal(await engineRecordStaffReply(env, C, 7, {...body, id:778, content:'We have 3 packages for you'}), false);
   });
 
+  test('a teammate saying "Ok" twice shows twice (each has its own Chatwoot id)', async()=>{
+    const body={id:801, message_type:'outgoing', content:'Ok', conversation:{id:50, meta:{sender:{phone_number:'+971501234567'}}}, sender:{type:'user', name:'Rahul'}};
+    assert.equal(await engineRecordStaffReply(env, C, 7, body), true);
+    await new Promise(r=>setTimeout(r, 5));
+    assert.equal(await engineRecordStaffReply(env, C, 7, {...body, id:802}), true);
+    assert.equal(await engineRecordStaffReply(env, C, 7, {...body, id:802}), false, 'replayed webhook');
+  });
+
   // Real case: the bot's contact reply went out as two WhatsApp messages (split replies on). Their
   // webhooks were handled before the turn wrote its reply, so Chats showed each part under the
   // Chatwoot user's name AND the full reply as "AI Bot".
