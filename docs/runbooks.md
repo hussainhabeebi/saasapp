@@ -148,3 +148,13 @@ seconds." (never D1's raw text). Other errors pass through unchanged.
 Counts (retried / still failed) are kept per UAE day in KV (`d1busy:<day>`, not D1) and appear in the
 08:00 ops WhatsApp report. Frequent "still failed" means the heavy jobs need lightening (backup D1
 stage, duplicate merge, health checks, every-minute jobs) or chat messages need their own database.
+
+### D1 load (Admin → Tools → D1 load)
+`d1-guard.js` also counts every kind of query (numbers and text blanked): runs, rows read / written
+(D1's own meta), time and "overloaded" refusals. Each server keeps its counts and stores them in KV
+once a minute (`d1load:<UTC hour>:<server>`, kept 2 days); `/admin/d1-load?hours=2` adds them up. The
+"Most rows read" list is what to fix first when D1 says overloaded.
+
+Client saves never fall back to NocoDB when D1 is busy: the dashboard passthrough answers 503
+`D1_BUSY` and the dashboard (`whenNotBusy`) saves again after 2 s and 4 s. A client read may use
+NocoDB's copy while NocoDB is healthy (the bot keeps answering).

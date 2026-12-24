@@ -102,3 +102,20 @@ describe('Settings save with NocoDB down', ()=>{
     assert.equal(patches.length, 0);
   });
 });
+
+describe('D1 busy (overloaded even after retries)', ()=>{
+  test('a settings save answers "busy" (the dashboard tries again) and never lands only in NocoDB', async()=>{
+    const { _d1GuardSleep } = await import('./d1-guard.js');
+    _d1GuardSleep(async()=>{});
+    const realPrepare=env.DB.prepare.bind(env.DB);
+    env.DB.prepare=(sql)=>{
+      if(/clients_mirror|clients_pending_writes/.test(sql)) return {bind(){ return this; }, first:async()=>{ throw new Error('D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.'); }, all:async()=>{ throw new Error('D1_ERROR: D1 DB is overloaded. x'); }, run:async()=>{ throw new Error('D1_ERROR: D1 DB is overloaded. x'); }};
+      return realPrepare(sql);
+    };
+    const save=await nc('PATCH', `api/v2/tables/${CLIENTS}/records`, {Id:7, lead_routing:ROUTING});
+    assert.equal(save.status, 503, JSON.stringify(save.data));
+    assert.match(save.data.error, /busy for a moment/);
+    assert.equal(patches.length, 0, 'NocoDB not written');
+    env.DB.prepare=realPrepare;
+  });
+});

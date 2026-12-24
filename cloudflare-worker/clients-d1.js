@@ -109,7 +109,7 @@ export async function cmGet(env, id){
     if(!id || !await cmEnsure(env)) return null;
     const [r]=await read(env, `SELECT ${COLS} FROM clients_mirror WHERE id=?`, Number(id));
     return r?rowOf(r):null;
-  }catch(e){ return null; }
+  }catch(e){ if(e?.d1Overloaded) throw e; return null; }   // D1 busy ≠ "no such client"
 }
 
 // Same matching as getClientByAuthentikEmail: owner email first, then an exact entry of team_emails.

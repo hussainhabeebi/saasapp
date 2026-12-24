@@ -30,14 +30,42 @@ export function d1GuardOnGiveUp(fn){ onGiveUp=fn; }
 let sleep=ms=>new Promise(r=>setTimeout(r, ms));
 export function _d1GuardSleep(fn){ sleep=fn; }
 
+// ── Load per kind of query (Admin → Tools → D1 load) ──
+// Each statement's shape (numbers and strings blanked) → how often it ran, rows read / written (from
+// D1's own meta), time and overload refusals, kept per isolate and handed to worker.js to store.
+const load=new Map();
+const MAX_SHAPES=300;
+export function d1Shape(sql){
+  return String(sql||'').replace(/\s+/g, ' ').replace(/'(?:[^']|'')*'/g, "'?'").replace(/\b\d+(?:\.\d+)?\b/g, '?')
+    .replace(/\(\s*\?(?:\s*,\s*\?)+\s*\)/g, '(?,…)').trim().slice(0, 220);
+}
+function metaOf(out){
+  const one=m=>({rr:Number(m?.rows_read)||0, rw:Number(m?.rows_written)||0});
+  if(Array.isArray(out)) return out.reduce((a, r)=>{ const m=one(r?.meta); return {rr:a.rr+m.rr, rw:a.rw+m.rw}; }, {rr:0, rw:0});
+  return one(out?.meta);
+}
+function track(sql, ms, out, over){
+  let k=d1Shape(sql);
+  if(!load.has(k) && load.size>=MAX_SHAPES) k='(other queries)';
+  const e=load.get(k)||{n:0, rr:0, rw:0, ms:0, over:0, max:0};
+  if(over){ e.over++; } else { const m=metaOf(out); e.n++; e.rr+=m.rr; e.rw+=m.rw; e.ms+=ms; if(ms>e.max) e.max=ms; }
+  load.set(k, e);
+}
+export function d1LoadSize(){ return load.size; }
+// Everything gathered since the last take, as [shape, {n, rr, rw, ms, over, max}] — and cleared.
+export function d1LoadTake(){ const out=[...load.entries()]; load.clear(); return out; }
+
 async function withRetry(fn, sql){
   for(let i=0; ; i++){
+    const t0=Date.now();
     try{
       const out=await fn();
+      track(sql, Date.now()-t0, out, false);
       if(i>0) stats.recovered++;
       return out;
     }catch(e){
       if(!d1IsOverloaded(e)) throw e;
+      track(sql, 0, null, true);
       if(i>=D1_RETRY_DELAYS.length){
         stats.gaveUp++; stats.lastAt=new Date().toISOString(); stats.lastSql=String(sql||'').slice(0, 160);
         console.error('[d1-guard] still overloaded after', i, 'retries:', String(sql||'').slice(0, 120));

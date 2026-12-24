@@ -93,3 +93,43 @@ test('end to end: a request through the Worker carries on when D1 is overloaded 
   assert.ok(d.session_token);
   assert.ok(d1GuardStats().retries>=2, 'the refused queries were tried again');
 });
+
+test('load per kind of query: shapes with numbers / text blanked, rows read from D1\'s meta', async()=>{
+  const { d1Shape, d1LoadTake } = await import('./d1-guard.js');
+  assert.equal(d1Shape("SELECT * FROM leads_d1 WHERE client_id=42 AND phone='9198' AND id IN (1, 2, 3)"), "SELECT * FROM leads_d1 WHERE client_id=? AND phone='?' AND id IN (?,…)");
+  d1LoadTake();
+  const raw=db(), w=d1Wrap(raw);
+  await w.exec('CREATE TABLE t (id INTEGER PRIMARY KEY)');
+  let refuse=0;
+  raw.prepare=(sql)=>({_real:true, bind(){ return this; }, all:async()=>({results:[], meta:{rows_read:500, rows_written:0}}), first:async()=>null,
+    run:async()=>{ if(refuse>0){ refuse--; throw new Error(OVER); } return {meta:{rows_read:1, rows_written:1}}; }});
+  await w.prepare('SELECT * FROM t WHERE id>5').all();
+  await w.prepare('SELECT * FROM t WHERE id>9').all();
+  refuse=1; await w.prepare('UPDATE t SET id=1 WHERE id=2').run();
+  const got=Object.fromEntries(d1LoadTake());
+  assert.equal(got['SELECT * FROM t WHERE id>?'].n, 2);
+  assert.equal(got['SELECT * FROM t WHERE id>?'].rr, 1000);
+  assert.equal(got['UPDATE t SET id=? WHERE id=?'].over, 1, 'the refusal is counted');
+  assert.equal(got['UPDATE t SET id=? WHERE id=?'].rw, 1);
+});
+
+test('Admin → D1 load adds every server\'s counts up', async()=>{
+  const { default: worker } = await import('./worker.js');
+  const kv=new Map();
+  const KV={get:async k=>kv.get(k)??null, put:async(k, v)=>{ kv.set(k, v); }, list:async({prefix})=>({keys:[...kv.keys()].filter(k=>k.startsWith(prefix)).map(name=>({name})), list_complete:true})};
+  const hour=new Date().toISOString().slice(0, 13);
+  kv.set(`d1load:${hour}:a`, JSON.stringify({'SELECT * FROM conversations WHERE client_id=?':{n:10, rr:90000, rw:0, ms:4000, over:3, max:900}}));
+  kv.set(`d1load:${hour}:b`, JSON.stringify({'SELECT * FROM conversations WHERE client_id=?':{n:5, rr:10000, rw:0, ms:1000, over:0, max:300}, 'INSERT INTO x VALUES (?)':{n:2, rr:0, rw:2, ms:5, over:0, max:3}}));
+  const sqlite=new DatabaseSync(':memory:');
+  const st=(sql, args=[])=>({bind:(...a)=>st(sql, a), first:async()=>sqlite.prepare(sql).get(...args)||null, all:async()=>({results:sqlite.prepare(sql).all(...args)}), run:async()=>{ const r=sqlite.prepare(sql).run(...args); return {meta:{changes:Number(r.changes)}}; }});
+  const env={DB:{prepare:s=>st(s), batch:async s=>Promise.all(s.map(x=>x.run()))}, SESSION_SIGNING_KEY:'k', ADMIN_PASSCODE:'master-pass-1', MATRI_CACHE:KV};
+  const call=async(path, opts={})=>{ const r=await worker.fetch(new Request('https://w.test'+path, opts), env, {waitUntil(){}}); return {status:r.status, data:await r.json().catch(()=>null)}; };
+  const token=(await call('/admin/login', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({passcode:'master-pass-1'})})).data.session_token;
+  const r=await call('/admin/d1-load?hours=1', {headers:{Authorization:'Bearer '+token}});
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.by_rows_read[0].sql, 'SELECT * FROM conversations WHERE client_id=?');
+  assert.equal(r.data.by_rows_read[0].rr, 100000);
+  assert.equal(r.data.by_rows_read[0].n, 15);
+  assert.equal(r.data.by_overload[0].over, 3);
+  assert.equal(r.data.isolates>=2, true);
+});
