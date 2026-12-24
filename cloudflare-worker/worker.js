@@ -47,7 +47,8 @@ import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNum
 import {waShopProcessWebhook,waShopHandleRoute,waShopMaybeSendCatalog,waShopDailySync,waShopLoadClient,waShopOnInbound,WA_SHOP_CONFIG_FIELD,waShopConfig,waShopCheckoutGet,waShopCheckoutSave,waShopGuidedSend,waShopGuidedExplore,waShopGuidedConfirm,waShopGuidedCancel,waShopGuidedShipped,waShopButtonsPayload,WA_SHOP_TAKEN_BY} from './wa-commerce.js';
 import {BSHOP_BUTTONS,babyShopDecide,babyShopText,babyShopStepPrompt,babyShopIsOpen,babyShopItemLines,babyShopMoney} from './ecom-babyshop.js';
 import {chatsV2FillIdentity,chatsV2MarkRecovered,chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd,chatsV2Preview} from './chats-v2.js';
-import {ipPushToEmails,ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor,ipNoteSendHealth,ipSendAlert,ipCredsStale} from './inbox-pro.js';
+import {wagHoldEchoes,wagHoldMedia,wagRun,wagWake} from './wa-message-guard.js';
+import {ipKeepMedia,ipReplayDelivery,ipPushToEmails,ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor,ipNoteSendHealth,ipSendAlert,ipCredsStale} from './inbox-pro.js';
 import {waExplain,waSendError,waErrorJson,waStatusErrorText} from './wa-errors.js';
 import {waWindowGuard,waWindowOpenAt} from './wa-window-guard.js';
 // Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
@@ -82,7 +83,7 @@ import {upRunReminders} from './umrah-pro-routes.js';
 import {handlePackagesPro,tppRunDaily,tppRecordEvent,tppPackageAvailability,tppMaybeCaptureReview,tppBotBuild} from './packages-pro-routes.js';
 import {tppOn,tppConfig} from './packages-pro.js';
 import {upOn} from './umrah-pro.js';
-import {TCRM_APP_SENDER,travelCrmIsTravelAccount,travelCrmOn,travelCrmTripsOn,travelCrmNumbers,travelCrmTripStatusProcessClient,travelCrmProcessEchoes,travelCrmSettingsView,travelCrmSettingsPatch,travelCrmDetect,travelCrmMergeDetection,travelCrmDetectHistory,travelCrmParseTrips} from './travel-crm.js';
+import {TCRM_APP_SENDER,travelCrmIsTravelAccount,travelCrmOn,travelCrmTripsOn,travelCrmNumbers,travelCrmTripStatusProcessClient,travelCrmParseEchoes,travelCrmSaveEcho,travelCrmSettingsView,travelCrmSettingsPatch,travelCrmDetect,travelCrmMergeDetection,travelCrmDetectHistory,travelCrmParseTrips} from './travel-crm.js';
 import {taAiItinerary} from './travel-ai-itinerary.js';
 import {taGivenPlan} from './travel-given-plan.js';
 import {hospAiList,HOSP_AI_BROCHURE_MAX,hospAiAgencyPriceHint,hospAiBrochurePhotoList,hospAiBrochurePdfName,hospAiPrice,hospAiPriceLine,hospAiPriceHint,HOSP_AI_PRICE_FOOTNOTE,hospAiParseId,hospAiAgencyProperty,hospAiAgencyRooms,hospAiItinerary,hospAiNights,hospAiDate,hospAiCheckOut,hospAiPhotos,hospAiStayPkg,hospAiStayFacts,hospAiPdfName,HOSP_AI_FOOTNOTE} from './hospitality-ai-itinerary.js';
@@ -4655,6 +4656,7 @@ function leadMessageMeta(msg){
   const meta={};
   if(Array.isArray(msg.options)&&msg.options.length) meta.options=msg.options.map(o=>String(o?.title||o?.text||o||'').slice(0,40)).filter(Boolean).slice(0,10);
   if(msg.inbox_id) meta.inbox=String(msg.inbox_id).slice(0,20);
+  if(msg.wamid) meta.wamid=String(msg.wamid).slice(0,200); // sent from the phone app: its WhatsApp id
   return Object.keys(meta).length?JSON.stringify(meta):'{}';
 }
 function leadMessageStmt(env, leadId, clientId, msg, v2=false){
@@ -4820,6 +4822,33 @@ export async function engineEarlyInbound(env, c, body, parsed, {findLead=(env, c
   }
   return true;
 }
+// lead_messages keeps one row per (lead, ts, role), and WhatsApp times are whole seconds: photos sent
+// together from the phone share one, and every one after the first was silently ignored. A message
+// with its own id (Chatwoot's or WhatsApp's) that clashed with a DIFFERENT message moves on by a
+// millisecond; the same message again still adds nothing. Returns the insert's result, or null.
+async function leadMessageClashInsert(env, leadId, clientId, msg, v2){
+  const m=leadMessageNormalize(msg);
+  const cw=Number(m?.cw_id||m?.attachment?.cw_id)||0, wa=String(m?.wamid||m?.attachment?.wamid||'');
+  const base=Date.parse(m?.ts||'');
+  if(!(cw||wa)||!Number.isFinite(base)) return null;
+  const obj=v=>{ try{ return JSON.parse(v||'{}')||{}; }catch(e){ return {}; } };
+  const files=a=>JSON.stringify([a?.url||'', a?.lat??'', a?.lng??'', a?.phone||'']);
+  let ts=m.ts;
+  for(let k=1;k<=60;k++){
+    const r=await env.DB.prepare('SELECT * FROM lead_messages WHERE lead_id=? AND ts=? AND role=?').bind(Number(leadId), ts, m.role).first();
+    if(r){
+      const a=obj(r.attachment), rcw=Number(r.cw_id||a.cw_id)||0, rwa=String(a.wamid||obj(r.meta).wamid||'');
+      const sameText=String(r.content||'')===String(m.content||''), sameFile=files(a)===files(m.attachment);
+      // Same id: the same message, unless it is another file of it (Chatwoot can hold several).
+      if((cw&&rcw===cw)||(wa&&rwa===wa)){ if(sameFile) return null; }
+      else if(!rcw&&!rwa&&sameText&&sameFile) return null;
+    }
+    ts=new Date(base+k).toISOString();
+    const res=await leadMessageStmt(env, leadId, clientId, {...m, ts}, v2)?.run();
+    if(res?.meta?.changes) return res;
+  }
+  return null;
+}
 export async function d1InsertLeadMessage(env, leadId, clientId, msg){
   // No lead Id (NocoDB didn't create the lead): writing it would file the message under lead 0,
   // where no chat ever shows it. Callers park it with plParkMessage instead.
@@ -4842,6 +4871,7 @@ export async function d1InsertLeadMessage(env, leadId, clientId, msg){
   let res=null;
   try{ res=await leadMessageStmt(env, leadId, clientId, msg, v2)?.run(); }
   catch(e){ if(v2){ try{ await leadMessageStmt(env, leadId, clientId, msg, false)?.run(); }catch(e2){} } }
+  if(res&&!res.meta?.changes) try{ res=await leadMessageClashInsert(env, leadId, clientId, msg, v2)||res; }catch(e){}
   // Chats v2 list row + live delta — only when a row actually landed (not a replayed duplicate).
   if(v2&&res?.meta?.changes){
     try{ await chatsV2AfterInsert(env, leadId, clientId, {...leadMessageNormalize(msg), ts:msg.ts||new Date().toISOString()}, res.meta.last_row_id, {broadcast:engineBroadcastUpdate}); }catch(e){}
@@ -4864,6 +4894,7 @@ export async function d1InsertLeadMessages(env, leadId, clientId, msgs, {seed=fa
     let results=null;
     try{ results=await env.DB.batch(chunk); }
     catch(e){ results=[]; for(const st of chunk){ try{ results.push(await st.run()); }catch(e2){ results.push(null); } } }
+    for(let j=0;j<(results?.length||0);j++) if(results[j]&&!results[j].meta?.changes) try{ results[j]=await leadMessageClashInsert(env, leadId, clientId, kept[i+j], v2)||results[j]; }catch(e){}
     (results||[]).forEach((r, j)=>{
       if(!r?.meta?.changes) return;
       const m=kept[i+j], ts=String(m?.ts||'');
@@ -5992,6 +6023,17 @@ async function engineLeadForChatwootBody(env, clientId, body, fields=''){
 // A reply a teammate typed inside Chatwoot → the Chats thread, with their name (every account; the
 // Leadvyne v2 path also folds it into the bot's history). Skips the bot's own echoes and anything
 // already in the thread (a Chats-page send, a replayed webhook).
+// Thread rows that could be this same outgoing message. A teammate's row with another Chatwoot id, or
+// from more than 10 minutes ago, is a different message: a second "Ok" or "Thank you" is kept.
+function engineStaffCopyRows(rows, cwId){
+  return (rows||[]).filter(r=>{
+    if(r?.sender_type!=='agent') return true;
+    const id=Number(r.cw_id)||0;
+    if(id&&cwId) return id===cwId;
+    const t=Date.parse(r.ts||'');
+    return !Number.isFinite(t)||Date.now()-t<10*60*1000;
+  });
+}
 export async function engineRecordStaffReply(env, c, clientId, body){
   const lead=await engineLeadForChatwootBody(env, clientId, body, 'Id,ConvHistory');
   if(!lead?.Id) return false;
@@ -6000,10 +6042,10 @@ export async function engineRecordStaffReply(env, c, clientId, body){
     const seen=await env.DB.prepare('SELECT 1 AS x FROM lead_messages WHERE lead_id=? AND cw_id=? LIMIT 1').bind(Number(lead.Id), cwId).first().catch(()=>null);
     if(seen) return false;
   }
-  const {results}=await env.DB.prepare(`SELECT content, sender_type FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 6`)
+  const {results}=await env.DB.prepare(`SELECT * FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 6`)
     .bind(Number(lead.Id)).all().catch(()=>({results:[]}));
   const n=engineNormText(body.content);
-  const inThread=(results||[]).some(r=>{ const x=engineNormText(r.content); return x && (x===n || (n.length>=20 && x.includes(n)) || n.endsWith(x)); });
+  const inThread=engineStaffCopyRows(results, cwId).some(r=>{ const x=engineNormText(r.content); return x && (x===n || (n.length>=20 && x.includes(n)) || n.endsWith(x)); });
   // The bot's own message (one part of a split reply, the contact card after an answer) whose turn
   // hasn't written the thread yet: shown as the bot, never as a teammate. engineDropBotPartRows
   // removes it again if the turn's full reply (which contains it) is written afterwards.
@@ -6074,7 +6116,11 @@ async function engineRecordOutgoingChatwootMedia(env, clientId, body){
   // A Chats-page upload is already saved (with this cw_id) by chatsRecordOutgoing.
   if(await d1HasChatwootMessage(env, leadId, rows[0].attachment.cw_id)) return;
   // No Chatwoot sender: sent from the WhatsApp Business app on the phone (coexistence).
-  if(!body.sender) for(const r of rows){ r.sender_type='agent'; r.sender_name=TCRM_APP_SENDER; }
+  // Its caption is what the person typed, and no bot turn writes it, so it goes with the photo.
+  if(!body.sender){
+    for(const r of rows){ r.sender_type='agent'; r.sender_name=TCRM_APP_SENDER; }
+    if(!rows[0].content) rows[0].content=String(body.content||'').trim();
+  }
   await d1InsertLeadMessages(env, leadId, clientId, rows);
 }
 
@@ -26316,10 +26362,30 @@ async function handleTravelCrmEchoWebhook(request, env, ctx){
   const raw=await request.text();
   if(!await verifyWebhookSignature(env.META_APP_SECRET, raw, request.headers.get('x-hub-signature-256'))) return json({error:'Invalid signature'}, 403);
   let body; try{ body=JSON.parse(raw); }catch(e){ return json({error:'Invalid JSON'}, 400); }
-  const work=travelCrmProcessEchoes(body, travelCrmEchoDeps(env)).catch(e=>{ console.error('[travel-crm] echoes', e.message); return {error:e.message}; });
+  // Written down before Meta is told "OK" (wa-message-guard.js); if that fails Meta delivers again.
+  let keys;
+  try{ keys=await wagHoldEchoes(env, travelCrmParseEchoes(body)); }
+  catch(e){ console.error('[travel-crm] echoes hold', e?.message||e); return json({error:'Try again'}, 503); }
+  const work=wagRun(env, waGuardHandlers(env, ctx), {keys}).catch(e=>{ console.error('[travel-crm] echoes', e.message); return {error:e.message}; });
   // Meta retries anything that doesn't answer 200 quickly — acknowledge first, work in background.
   if(ctx?.waitUntil){ ctx.waitUntil(work); return json({ok:true}); }
   return json({ok:true, ...(await work)});
+}
+// How each kind of message held by the guard is saved (wa-message-guard.js wagRun).
+function waGuardHandlers(env, ctx=null){
+  const deps=travelCrmEchoDeps(env), clients=new Map();
+  return {
+    echo:e=>travelCrmSaveEcho(e, deps, clients),
+    delivery:p=>ipReplayDelivery(env, IP_DEPS, p, ctx),
+    media:async p=>await ipKeepMedia(env, IP_DEPS, p.url)?{ok:true}:{reason:'media'},
+  };
+}
+async function waGuardEchoes(env, body){
+  return wagRun(env, waGuardHandlers(env), {keys:await wagHoldEchoes(env, travelCrmParseEchoes(body))});
+}
+// Every minute: whatever has not reached its chat yet.
+async function waGuardCron(env, ctx){
+  return wagRun(env, waGuardHandlers(env, ctx), {onLost:x=>reportOpsError(env, 'a WhatsApp message could not be saved to Chats', new Error(`${x.kind}: ${x.reason}`), {clientId:x.client_id})});
 }
 export function travelCrmEchoDeps(env){
   return {
@@ -26351,16 +26417,28 @@ export function travelCrmEchoDeps(env){
       const d1=await engineLeadFromD1Chats(env, clientId, digits).catch(()=>null);
       return d1?.lead?.Id?{Id:d1.lead.Id}:null;
     },
-    recentAssistant:async leadId=>(await env.DB.prepare(`SELECT content, attachment FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 8`).bind(Number(leadId)).all().catch(()=>({results:[]})))?.results||[],
+    recentAssistant:async (leadId, ts)=>{
+      const at=Date.parse(ts||'')||Date.now(), iso=ms=>new Date(ms).toISOString();
+      return (await env.DB.prepare(`SELECT * FROM lead_messages WHERE lead_id=? AND role='assistant' AND ts>=? AND ts<=? ORDER BY ts DESC LIMIT 200`).bind(Number(leadId), iso(at-10*60000), iso(at+10*60000)).all().catch(()=>({results:[]})))?.results||[];
+    },
     // Served (and cached in R2) by /inbox-pro/media with the number's own WhatsApp token.
     mediaUrl:async (c, pid, mediaId)=>{
       const ch=await env.DB.prepare('SELECT inbox_id FROM ip_channels WHERE client_id=? AND wa_phone_id=? LIMIT 1').bind(Number(c.Id), String(pid)).first().catch(()=>null);
       return ipMediaUrl(env, env.INBOX_PRO_PUBLIC_URL||env.PUBLIC_WORKER_URL||'https://leadvyne-api-proxy.leadvyne.workers.dev', c.Id, mediaId, ch?.inbox_id||'');
     },
-    insert:(leadId, clientId, msg)=>d1InsertLeadMessage(env, leadId, clientId, msg),
+    // false when the row is not there afterwards. Saved late: filed at its own time without
+    // reopening the chat or moving it to the top.
+    insert:async (leadId, clientId, msg)=>{
+      const at=Date.parse(msg.ts);
+      if(Date.now()-at>10*60*1000) await d1InsertLeadMessages(env, leadId, clientId, [msg], {seed:true});
+      else await d1InsertLeadMessage(env, leadId, clientId, msg);
+      return !!await env.DB.prepare(`SELECT 1 AS x FROM lead_messages WHERE lead_id=? AND role='assistant' AND ts>=? AND ts<=? AND content=? AND attachment=? LIMIT 1`)
+        .bind(Number(leadId), msg.ts, new Date(at+100).toISOString(), msg.content||'', msg.attachment?JSON.stringify(msg.attachment):'{}').first().catch(()=>null);
+    },
+    keepMedia:async (url, {id, client_id})=>{ if(!await ipKeepMedia(env, IP_DEPS, url)) await wagHoldMedia(env, {id, url, client_id}); },
     markAgentReply:async (leadId, ts)=>{
       await ensureLeadsColumns(env, ['LastAgentMsgAt']).catch(()=>{});
-      await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(leadId), LastAgentMsgAt:ts, LastMsgAt:ts}});
+      await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(leadId), LastAgentMsgAt:ts, ...(Date.now()-Date.parse(ts)>10*60*1000?{}:{LastMsgAt:ts})}});
     },
   };
 }
@@ -41112,6 +41190,7 @@ export async function engineCreateLeadOnce(env, clientId, phone, createBody){
   const post=async()=>{
     const r=await ncCreateLead(env, createBody);
     const d=await r.json().catch(()=>null);
+    if(d?.Id) await wagWake(env, phone); // what the phone app sent this number before it was a lead
     return d?.Id||null;
   };
   if(!env.DB||!phone) return post();
@@ -41416,13 +41495,15 @@ export function engineAppendAgentReply(convHistory, body, ts, {minEchoChars=20, 
   try{ history=Array.isArray(convHistory)?convHistory.slice():JSON.parse(convHistory||'[]'); }catch(e){}
   if(!Array.isArray(history)) history=[];
   const n=engineNormText(text);
-  const recent=history.filter(m=>m?.role==='assistant').slice(-6).map(m=>engineNormText(m.content));
+  // A teammate's earlier message with its own Chatwoot id is a different one, even with the same words.
+  const cw=Number(body?.id)||0;
+  const recent=history.filter(m=>m?.role==='assistant').slice(-6).filter(m=>!(m.by==='agent'&&m.cw&&cw&&m.cw!==cw)).map(m=>engineNormText(m.content));
   if(recent.some(r=>r===n || (n.length>=minEchoChars && r.includes(n)))) return null;
   // One part of the bot's own split reply (🧠 Understand previous answers remembers each one sent).
   if((sentTexts||[]).some(t=>engineNormText(t)===n)) return null;
   const isTemplate=engineIsTemplateMessage(body);
   const agent=!isTemplate && body?.sender?.name ? String(body.sender.name).slice(0,60) : '';
-  history.push({role:'assistant', by:isTemplate?'template':'agent', ...(agent?{agent}:{}), content:text, ts});
+  history.push({role:'assistant', by:isTemplate?'template':'agent', ...(agent?{agent}:{}), ...(cw?{cw}:{}), content:text, ts});
   return history;
 }
 function engineNormText(t){ return String(t||'').replace(/\s+/g,' ').trim().toLowerCase(); }
@@ -41640,9 +41721,9 @@ async function engineV2HandleStaffMessage(env, c, clientId, body){
   if(!hist) return;
   const text=hist[hist.length-1].content;
   // Already in the Chats thread? (a Chats-page send, or the bot's own reply racing this check)
-  const dup=await env.DB.prepare(`SELECT content FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 6`)
+  const dup=await env.DB.prepare(`SELECT * FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 6`)
     .bind(Number(lead.Id)).all().catch(()=>({results:[]}));
-  const d1Recent=(dup.results||[]).map(x=>engineNormText(x.content));
+  const d1Recent=engineStaffCopyRows(dup.results, Number(body?.id)||0).map(x=>engineNormText(x.content));
   const n=engineNormText(text);
   if(d1Recent.some(x=>x && (x===n || (n.length>=20 && x.includes(n)) || n.endsWith(x)))){
     // In D1 but not in ConvHistory → a Chats-page send: history only, no second bubble.
@@ -53572,7 +53653,7 @@ export const IP_DEPS={
   },
   status:(env, cid, info)=>chatsV2MessageStatus(env, cid, info, {broadcast:engineBroadcastUpdate}),
   followupStatus:(env, body)=>fv3DeliveryStatus(env, body),
-  echoes:(env, body)=>travelCrmProcessEchoes(body, travelCrmEchoDeps(env)),
+  echoes:(env, body)=>waGuardEchoes(env, body),
   // Automation and auto-assign act through Chats v2 (so NocoDB, the timeline and open tabs stay in
   // step) as the account owner, named in the timeline.
   act:(env, c, ids, op, args, actorName)=>chatsV2Act(env, CHATS_V2_DEPS, {cid:c.Id, email:c.authentik_email}, c, chatsV2Access(c, c.authentik_email), {op, ids, args}, {actorName, automated:true}),
@@ -61262,6 +61343,8 @@ export default {
       ctx.waitUntil(esaRunCron(env, ECOM_SHEET_DEPS).catch(e=>reportOpsError(env, 'ecom sheets', e)));
       // Inbox Pro: queued reply echoes, auto-assign for chats handed over mid-turn, push cleanup.
       ctx.waitUntil(ipCron(env, IP_DEPS, ctx).catch(e=>reportOpsError(env, 'inbox pro cron', e)));
+      // WhatsApp messages that have not reached their chat yet (wa-message-guard.js).
+      ctx.waitUntil(waGuardCron(env, ctx).catch(e=>reportOpsError(env, 'whatsapp message guard', e)));
       // New leads NocoDB couldn't take — created as soon as it answers again (pending-leads.js).
       ctx.waitUntil(runPendingLeadsDrain(env).catch(e=>reportOpsError(env, 'pending leads drain', e)));
       // New clients made in D1 (signup) → NocoDB with the same number, as soon as it answers.

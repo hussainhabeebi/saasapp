@@ -8,7 +8,7 @@ import {
   IP_CONV_BASE, IP_MSG_BASE, ipConfig, ipSanitizeConfig, ipInterceptTarget, ipChatwootToGraph, ipMetaToChatwootBody, ipMetaMessageText,
   ipInHours, ipRuleMatches, ipPickAgent, ipCsatScore, ipNextStatus, ipReportCompute, ipVapidJwt, b64url, ipSanitizeRule,
   ipInstallFetch, ipBind, ipEnsure, ipState, ipStateForget, ipConvFor, ipProcessWebhook, ipHandleRoute, ipAfterMessage, ipBeforeEngine, ipAfterAct,
-  ipIsDirectConvId, ipReadiness, ipCron, ipPrimaryChanging, ipDirectConvFor, ipAppSecrets, ipCredsForget, ipNoteChatwootDelivery, ipChannels, IP_OVERRIDE_RETRY, ipDrainMirror, IP_MIRROR_DELAY_MS, ipDirectRecent,
+  ipIsDirectConvId, ipReadiness, ipCron, ipPrimaryChanging, ipDirectConvFor, ipAppSecrets, ipCredsForget, ipNoteChatwootDelivery, ipChannels, IP_OVERRIDE_RETRY, ipDrainMirror, ipReplayDelivery, IP_MIRROR_DELAY_MS, ipDirectRecent,
   ipNoteSendHealth, ipSendAlert, ipSendFailSweep, ipCredsStale, IP_SENDFAIL_RECHECK_MS,
 } from './inbox-pro.js';
 import { engineParseChatwootPayload } from './worker.js';
@@ -289,6 +289,45 @@ describe('direct messages reach the Chats thread', ()=>{
     await ipProcessWebhook(env, deps, body, JSON.stringify(body), '', 'https://api.example.com', null);
     assert.ok(stored.has(`inbox-pro/${CID}/MEDIA1`));
     delete env.INBOX_PRO_MEDIA;
+  });
+  test('a message that could not be put in the thread is tried again, not dropped', async ()=>{
+    await enable();
+    let ok=false, n=0;
+    deps.mirrorMessage=async ()=>{ n++; return ok?{lead_id:5, seen:false, added:true}:{lead_id:null, seen:false, added:false, error:'No lead with this phone number yet'}; };
+    const body=metaBody([{from:'919999988888', id:'wamid.R1', type:'text', text:{body:'Hi'}, timestamp:String(Math.floor(Date.now()/1000))}]);
+    await ipProcessWebhook(env, deps, body, JSON.stringify(body), '', 'https://api.example.com', null);
+    const at=Date.now()+IP_MIRROR_DELAY_MS+1000;
+    assert.equal(await ipDrainMirror(env, deps, {now:at}), 0);
+    ok=true;
+    assert.equal(await ipDrainMirror(env, deps, {now:at+IP_MIRROR_DELAY_MS+1000}), 1);
+    assert.equal(await ipDrainMirror(env, deps, {now:at+10*IP_MIRROR_DELAY_MS}), 0);
+    assert.equal(n, 2);
+  });
+  test('a type WhatsApp does not share is shown to the team but not sent to the bot', async ()=>{
+    await enable();
+    const mirrored=[];
+    deps.mirrorMessage=async (env, c, m)=>{ mirrored.push(m.content); return {lead_id:5, seen:false, added:true}; };
+    const body=metaBody([{from:'919999988888', id:'wamid.U1', type:'unsupported', errors:[{code:131051}], timestamp:String(Math.floor(Date.now()/1000))}]);
+    await ipProcessWebhook(env, deps, body, JSON.stringify(body), '', 'https://api.example.com', null);
+    assert.equal(delivered.length, 0);
+    await ipDrainMirror(env, deps, {now:Date.now()+IP_MIRROR_DELAY_MS+1000});
+    assert.match(mirrored[0], /Open WhatsApp on the phone/);
+  });
+  test('a delivery that fails half-way is held and gets through on the replay', async ()=>{
+    await enable();
+    const body=metaBody([{from:'919999988888', id:'wamid.H1', type:'text', text:{body:'Hi'}, timestamp:String(Math.floor(Date.now()/1000))}]);
+    const post=()=>ipHandleRoute(new Request('https://api.example.com/inbox-pro/wa/webhook/HOOK', {method:'POST', body:JSON.stringify(body)}), env, deps, new URL('https://api.example.com/inbox-pro/wa/webhook/HOOK'), null);
+    const prepare=env.DB.prepare; // storing the message fails once
+    env.DB.prepare=sql=>{ if(sql.includes('INTO ip_msgs')) throw new Error('D1 busy'); return prepare(sql); };
+    assert.equal((await post()).status, 200);
+    assert.equal(delivered.length, 0);
+    env.DB.prepare=prepare;
+    const held=db.prepare('SELECT * FROM wa_message_guard').get();
+    assert.match(held.reason, /D1 busy/);
+    assert.deepEqual(await ipReplayDelivery(env, deps, JSON.parse(held.payload), null), {ok:true});
+    assert.equal(delivered[0].content, 'Hi');
+    await ipReplayDelivery(env, deps, JSON.parse(held.payload), null);
+    assert.equal(delivered.length, 1, 'the bot is asked once');
   });
   test('"Add missing to Chats" adds messages the queue never covered', async ()=>{
     await enable();

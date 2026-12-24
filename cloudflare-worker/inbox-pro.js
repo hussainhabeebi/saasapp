@@ -20,6 +20,7 @@ import {onceForKey, schemaMarked} from './isolate-once.js';
 // Imports nothing from worker.js; worker.js passes helpers in as `deps` (IP_DEPS).
 
 import {waExplain,waStatusErrorText} from './wa-errors.js';
+import {wagHoldDelivery,wagFinishDelivery,wagHoldMedia,wagStatus,wagLastEcho} from './wa-message-guard.js';
 
 export const IP_CONV_BASE=800000000000;   // Leadvyne-direct conversation ids: IP_CONV_BASE + row id
 export const IP_MSG_BASE=900000000000;    // Leadvyne-direct message ids:      IP_MSG_BASE + row id
@@ -319,6 +320,13 @@ async function ipServeMedia(env, deps, token, {internal=false}={}){
   const ct=info.data.mime_type||r.headers.get('content-type')||'application/octet-stream';
   if(bucket) await bucket.put(key, buf, {httpMetadata:{contentType:ct}}).catch(()=>{});
   return new Response(buf, {headers:headers(ct)});
+}
+// Copies one file (by its /inbox-pro/media link) into storage. true = kept (or no storage bound).
+export async function ipKeepMedia(env, deps, url){
+  if(!mediaBucket(env)) return true;
+  const r=await ipServeMedia(env, deps, String(url||'').split('/inbox-pro/media/')[1]||'', {internal:true}).catch(()=>null);
+  await r?.body?.cancel?.().catch?.(()=>{});
+  return !!r?.ok;
 }
 async function uploadMedia(cr, blob, filename, mime){
   const fd=new FormData();
@@ -651,6 +659,7 @@ export async function ipSendFailSweep(env, deps, probe, {now=Date.now(), limit=5
 // conversation has no Chatwoot copy, so every direct message is checked once the bot's turn is
 // done and added to the lead's thread if it isn't there yet (deps.mirrorMessage dedupes).
 export const IP_MIRROR_DELAY_MS=75*1000;
+export const IP_MIRROR_GIVE_UP_MS=24*60*60*1000;
 async function mirrorLater(env, cid, msgId){
   if(!msgId) return;
   await env.DB.prepare('INSERT OR IGNORE INTO ip_mirror_queue (msg_id, client_id, due_at) VALUES (?,?,?)').bind(msgId, cid, Date.now()+IP_MIRROR_DELAY_MS).run().catch(()=>{});
@@ -664,14 +673,20 @@ export async function ipDrainMirror(env, deps, {limit=50, now=Date.now()}={}){
   for(const row of results||[]){
     const claimed=await env.DB.prepare('DELETE FROM ip_mirror_queue WHERE msg_id=?').bind(row.msg_id).run().catch(()=>null);
     if(!claimed?.meta?.changes) continue;
+    // Not in the chat yet (no lead so far, NocoDB or D1 busy): checked again, at growing gaps, for a day.
+    const again=async()=>{
+      const age=now-Number(row.created_at)*1000;
+      if(age<IP_MIRROR_GIVE_UP_MS) await env.DB.prepare('INSERT OR IGNORE INTO ip_mirror_queue (msg_id, client_id, due_at) VALUES (?,?,?)').bind(row.msg_id, row.client_id, now+Math.max(IP_MIRROR_DELAY_MS, Math.round(age/2))).run().catch(()=>{});
+    };
     try{
       if(!clients.has(row.client_id)) clients.set(row.client_id, await deps.getClientById(env, row.client_id).catch(()=>null));
       const c=clients.get(row.client_id);
-      if(!c) continue;
+      if(!c){ await again(); continue; }
       const out=await mirrorRow(env, deps, c, row, {leads});
+      if(out?.error){ await again(); continue; }
       if(out?.added) n++;
       if(row.dir==='in'&&out?.conv) await logReplyTime(env, deps, c, out.conv, row);
-    }catch(e){ console.error('[inbox-pro] mirror', e?.message||e); }
+    }catch(e){ console.error('[inbox-pro] mirror', e?.message||e); await again(); }
   }
   return n;
 }
@@ -852,14 +867,30 @@ async function ipWebhook(request, env, deps, url, ctx, key){
   body.__ip_signed=signed;
   body.__ip_received=receivedAt;
   const origin=env.INBOX_PRO_PUBLIC_URL||env.PUBLIC_WORKER_URL||url.origin;
-  const work=ipProcessWebhook(env, deps, body, raw, request.headers.get('x-hub-signature-256')||'', origin, ctx)
-    .catch(e=>console.error('[inbox-pro] webhook', e?.message||e));
+  // Written down before Meta is told "OK" (wa-message-guard.js): after that Meta never sends it
+  // again. If even that fails, say so — Meta then delivers it again itself.
+  let held='';
+  try{ held=await wagHoldDelivery(env, body, {raw, sig:sigHeader, origin, signed, received:receivedAt}); }
+  catch(e){ console.error('[inbox-pro] hold', e?.message||e); return jres({error:'Try again'}, 503); }
+  const work=ipProcessWebhook(env, deps, body, raw, sigHeader, origin, ctx)
+    .catch(e=>{ console.error('[inbox-pro] webhook', e?.message||e); return {failed:e?.message||'error'}; })
+    .then(r=>wagFinishDelivery(env, held, r?.failed||''));
   // Meta retries anything that doesn't answer 200 quickly — acknowledge first, work in background.
   if(ctx?.waitUntil){ ctx.waitUntil(work); return jres({ok:true}); }
   await work; return jres({ok:true});
 }
+// A held delivery that didn't get through, again. Messages already stored are skipped by their id.
+export async function ipReplayDelivery(env, deps, p, ctx){
+  if(!await ipEnsure(env)) return {reason:'no database'};
+  const body=JSON.parse(p.raw);
+  body.__ip_signed=p.signed; body.__ip_received=p.received;
+  const r=await ipProcessWebhook(env, deps, body, p.raw, p.sig, p.origin, ctx);
+  return r?.failed?{reason:r.failed}:{ok:true};
+}
+// Returns {failed:''} or {failed:<why>} when a message in it was not stored or passed on.
 export async function ipProcessWebhook(env, deps, body, raw, sig, origin, ctx){
-  if(body?.object!=='whatsapp_business_account') return;
+  let failed='';
+  if(body?.object!=='whatsapp_business_account') return {failed};
   for(const entry of body.entry||[]){
     for(const change of entry.changes||[]){
       const v=change.value||{};
@@ -867,14 +898,15 @@ export async function ipProcessWebhook(env, deps, body, raw, sig, origin, ctx){
       if(!pid) continue;
       const found=await channelForPhoneId(env, deps, pid);
       const c=found?.c||null, inbox=found?.inbox||null;
-      if(change.field==='smb_message_echoes'){ if(deps.echoes) await deps.echoes(env, {object:body.object, entry:[{...entry, changes:[change]}]}).catch(()=>{}); continue; }
+      if(change.field==='smb_message_echoes'){ if(deps.echoes) await deps.echoes(env, {object:body.object, entry:[{...entry, changes:[change]}]}).catch(e=>{ failed='echo: '+(e?.message||e); }); continue; }
       if(change.field!=='messages') continue;
       const st=c?await ipState(env, c.Id):null;
       const ch=c&&inbox!=null?await channelRow(env, c.Id, inbox):null;
       // Not (or no longer) a Leadvyne-direct number — e.g. reverted while Meta still points here:
       // hand the delivery to the client's Chatwoot WhatsApp inbox unchanged so nothing is lost.
       if(!c||!st?.enabled||!st.config.wa_direct||!ch||!ch.want||ch.status==='off'){
-        if(c?.chatwoot_base) await forwardToChatwoot(c, v, raw, sig).catch(e=>console.error('[inbox-pro] forward', e?.message||e));
+        if(c?.chatwoot_base) await forwardToChatwoot(c, v, raw, sig).catch(e=>{ failed='chatwoot: '+(e?.message||e); console.error('[inbox-pro] forward', e?.message||e); });
+        else if(!c&&v.messages?.length) failed='no_account';
         continue;
       }
       const seen=JSON.stringify({at:Date.now(), signed:body.__ip_signed!==false});
@@ -891,7 +923,7 @@ export async function ipProcessWebhook(env, deps, body, raw, sig, origin, ctx){
         await ipStatuses(env, deps, c, v.statuses);
         if(deps.followupStatus) await deps.followupStatus(env, {object:body.object, entry:[{...entry, changes:[change]}]}).catch(()=>{});
       }
-      for(const m of v.messages||[]) await ipInbound(env, deps, c, {...m, __received:Number(body.__ip_received)||Date.now()}, v.contacts||[], origin, ctx, inbox).catch(e=>console.error('[inbox-pro] inbound', e?.message||e));
+      for(const m of v.messages||[]) await ipInbound(env, deps, c, {...m, __received:Number(body.__ip_received)||Date.now()}, v.contacts||[], origin, ctx, inbox).catch(e=>{ failed='inbound: '+(e?.message||e); console.error('[inbox-pro] inbound', e?.message||e); });
       // WhatsApp Shop: carts and payment statuses (Chatwoot numbers get these through the shop relay).
       const shop=(v.messages||[]).some(m=>m?.type==='order')||(v.statuses||[]).some(x=>x?.type==='payment');
       if(shop&&deps.waShop) await deps.waShop(env, c, {object:body.object, entry:[{...entry, changes:[change]}]}).catch(e=>console.error('[inbox-pro] shop', e?.message||e));
@@ -899,12 +931,14 @@ export async function ipProcessWebhook(env, deps, body, raw, sig, origin, ctx){
   }
   // A reply sent by the bot during this turn shows up for the engine's agent-reply tracking.
   if(ctx?.waitUntil) ctx.waitUntil(new Promise(r=>setTimeout(r, 15000)).then(()=>ipDrainEchoes(env, deps, {ctx})).catch(()=>{}));
+  return {failed};
 }
 async function forwardToChatwoot(c, value, raw, sig){
   const display=digits(value?.metadata?.display_phone_number);
   if(!display) return;
-  await rawFetch()(`${String(c.chatwoot_base).replace(/\/+$/,'')}/webhooks/whatsapp/+${display}`, {method:'POST',
+  const r=await rawFetch()(`${String(c.chatwoot_base).replace(/\/+$/,'')}/webhooks/whatsapp/+${display}`, {method:'POST',
     headers:{'Content-Type':'application/json', ...(sig?{'X-Hub-Signature-256':sig}:{})}, body:raw});
+  if(r?.status>=500||r?.status===429) throw new Error(`HTTP ${r.status}`); // down for a moment: tried again
 }
 // Status only moves forward (sent → delivered → read); failed never overwrites delivered/read.
 const STATUS_RANK={'':0, sent:1, delivered:2, read:3};
@@ -929,11 +963,12 @@ async function ipStatuses(env, deps, c, statuses){
     if(deps.status) await deps.status(env, c.Id, {cwId:IP_MSG_BASE+Number(row.id), convId:row.conv_id, content:row.content, status, error:err}).catch(()=>{});
   }
 }
+export const IP_UNSUPPORTED_TEXT='⚠️ The customer sent something WhatsApp does not share with Leadvyne (for example a poll or a view-once photo). Open WhatsApp on the phone to see it.';
 async function ipInbound(env, deps, c, m, contacts, origin, ctx, inbox=''){
   const cid=Number(c.Id);
   const phone=digits(m.from);
   if(!phone||!m.id) return;
-  if(m.type==='reaction'||m.type==='unsupported'||m.type==='system'||m.type==='request_welcome') return;
+  if(m.type==='reaction'||m.type==='system'||m.type==='request_welcome') return;
   const contactName=String((contacts||[]).find(x=>digits(x.wa_id)===phone)?.profile?.name||'');
   // Every conversation is kept under the number the customer wrote to, so replies go out from that
   // number even after the account's main number changes. Conversations stored before under the
@@ -942,26 +977,31 @@ async function ipInbound(env, deps, c, m, contacts, origin, ctx, inbox=''){
   if(inbox&&inbox===mainInbox(c)) await env.DB.prepare(`UPDATE ip_convs SET inbox_id=? WHERE client_id=? AND inbox_id='' AND phone=?
     AND NOT EXISTS (SELECT 1 FROM ip_convs x WHERE x.client_id=? AND x.inbox_id=? AND x.phone=?)`).bind(inbox, cid, phone, cid, inbox, phone).run().catch(()=>{});
   const conv=await ipConvFor(env, cid, phone, contactName, inbox);
-  if(!conv) return;
+  if(!conv) throw new Error('conversation not stored');
   const mediaObj=m[m.type]&&m[m.type].id?m[m.type]:null;
   const media=mediaObj?{id:String(mediaObj.id), type:m.type==='sticker'?'image':m.type, mime:mediaObj.mime_type||'', filename:mediaObj.filename||''}:null;
-  const text=ipMetaMessageText(m);
+  // Meta sends no content for some types (polls, view-once photos…). The team still sees that
+  // something came in; the bot is not asked to answer it.
+  const unsupported=m.type==='unsupported';
+  const text=unsupported?IP_UNSUPPORTED_TEXT:ipMetaMessageText(m);
   const at=(Number(m.timestamp)||Math.floor(Date.now()/1000))*1000;
   const msgId=await msgInsert(env, {client_id:cid, conv_id:conv.conv_id, dir:'in', wamid:m.id, kind:media?media.type:m.type, content:text, media, status:'', at});
   if(!msgId) return; // Meta redelivered a message we already have
+  // Queued first: whatever stops the steps below, the message is still checked into the Chats thread.
+  await mirrorLater(env, cid, msgId);
   // A text shows in the CRM chat now: nothing slow (client lookups, the bot's turn) runs before it.
   if(m.type==='text'&&text&&deps.earlyInbound){
     const early=Promise.resolve().then(()=>deps.earlyInbound(env, c, {convId:conv.conv_id, phone, text, inboxId:conv.inbox_id||'', name:contactName})).catch(e=>console.error('[inbox-pro] early', e?.message||e));
     if(ctx?.waitUntil) ctx.waitUntil(early); else await early;
   }
   await env.DB.prepare('UPDATE ip_convs SET last_in_wamid=?, last_in_at=? WHERE id=?').bind(m.id, Date.now(), conv.id).run().catch(()=>{});
-  await mirrorLater(env, cid, msgId);
+  if(unsupported) return;
   await env.DB.prepare('INSERT OR IGNORE INTO ip_timing (msg_id, received_ms) VALUES (?,?)').bind(msgId, Number(m.__received)||Date.now()).run().catch(()=>{});
   const mediaUrl=media?await ipMediaUrl(env, origin, cid, media.id, conv.inbox_id):'';
   // Meta keeps a customer's photo / file only for a while: copy it to storage now, so it opens in
   // the CRM later too (not only if someone happened to open it in time).
   if(media&&mediaBucket(env)){
-    const keep=ipServeMedia(env, deps, mediaUrl.split('/inbox-pro/media/')[1]||'', {internal:true}).catch(()=>null);
+    const keep=ipKeepMedia(env, deps, mediaUrl).then(ok=>ok?null:wagHoldMedia(env, {id:m.id, url:mediaUrl, client_id:cid})).catch(()=>null);
     if(ctx?.waitUntil) ctx.waitUntil(keep); else await keep;
   }
   const body=ipMetaToChatwootBody({c, conv, msg:m, msgId, contactName, mediaUrl, mediaMime:media?.mime||''});
@@ -1289,6 +1329,15 @@ export async function ipReadiness(env, deps, c, origin, {repair=false}={}){
     }else if(chWant&&ch.status==='off') addc('webhook', 'Webhook', 'warn', 'Not switched over yet', 'Press Reconnect on this number.');
     else addc('webhook', 'Webhook', 'ok', ours?'Still pointing at Leadvyne — every delivery is passed on to Chatwoot':'Through Chatwoot (classic route)');
 
+    // A number that also runs on the WhatsApp Business app: are messages sent from the phone coming in?
+    // Asked on its own, so a token without this field never breaks the checks above.
+    const app=await graphJson(`${cr.wa_phone_id}?fields=is_on_biz_app`, cr.wa_token).catch(()=>null);
+    if(app?.ok&&app.data?.is_on_biz_app===true){
+      const at=await wagLastEcho(env, cr.wa_phone_id).catch(()=>0);
+      addc('phone_app', 'Messages sent from the phone', at?'ok':'warn', at?`Coming in — last one ${ago(at)}`:'None received in the last 8 days',
+        at?'':'If the team does reply from the WhatsApp Business app, open the Meta app → WhatsApp → Configuration → Webhook fields and subscribe “smb_message_echoes”, then send a test message from the phone.');
+    }
+
     // Deliveries actually arriving, and by which road.
     if(chWant){
       const last=parse((await kvGet(env, `hook:${cid}:${inbox}`))?.v, null);
@@ -1299,6 +1348,11 @@ export async function ipReadiness(env, deps, c, origin, {repair=false}={}){
     }
   }
   if(repair) await refreshSummary(env, cid).catch(()=>{});
+
+  const g=await wagStatus(env, cid).catch(()=>null);
+  if(g) add('message_guard', 'Messages not in Chats yet', g.lost||g.retrying?'warn':'ok',
+    [g.retrying?`${g.retrying} being tried again`:'', g.lost?`${g.lost} could not be saved in the last 30 days`:'', g.no_lead?`${g.no_lead} sent from the phone to numbers that are not leads (added if they become one within 7 days)`:''].filter(Boolean).join(' · ')||'None — every WhatsApp message received is in Chats',
+    g.lost?'Open the chat and use restore, or check WhatsApp on the phone.':'');
 
   add('media', 'Media storage', mediaBucket(env)?'ok':'warn', mediaBucket(env)?'Photos and files are kept in Leadvyne storage':'Media is fetched from Meta each time (Meta keeps it for 30 days)', mediaBucket(env)?'':'Bind an R2 bucket as INBOX_PRO_MEDIA.');
   try{ await vapidKeys(env); add('push', 'Push alerts', 'ok', 'Ready'); }catch(e){ add('push', 'Push alerts', 'warn', 'Could not create push keys'); }
