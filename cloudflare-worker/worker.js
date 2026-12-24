@@ -1,3 +1,4 @@
+import {d1Guard,d1GuardStats,d1GuardOnGiveUp,d1IsOverloaded,D1_BUSY_MESSAGE} from './d1-guard.js';
 import {isolateOnce,onceForKey} from './isolate-once.js';
 import {esoParseCsv,esoHeaders,esoNotifyKind,esoTemplateConfig,esoTemplateVars,esoPhone} from './ecom-sheet-orders.js';
 import {cmOwn,cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning,cmCreateLocal,cmIsPendingCreate,cmPendingCreates,cmCreateDone,cmCreateFailed,cmMetaGet,cmMetaSet,cmTrusted} from './clients-d1.js';
@@ -792,7 +793,7 @@ async function opsMorningReports(env, {force=false}={}){
   }
   const since=new Date(Date.now()-86400000).toISOString();
   const pf=await env.DB.prepare(`SELECT COUNT(*) AS n FROM ops_events WHERE client_id=0 AND created_at>=?`).bind(since).first().catch(()=>null);
-  const summary=opsDigestText({platformErrors:Number(pf?.n)||0, extraLines:[await cronSummaryLine(env).catch(()=>'')].filter(Boolean), clients:reports.map(x=>({id:x.c.Id, name:x.c.client_name||x.c.business_name||'', status:x.report?.status||'',
+  const summary=opsDigestText({platformErrors:Number(pf?.n)||0, extraLines:[await cronSummaryLine(env).catch(()=>''), await d1BusySummaryLine(env).catch(()=>'')].filter(Boolean), clients:reports.map(x=>({id:x.c.Id, name:x.c.client_name||x.c.business_name||'', status:x.report?.status||'',
     failed:x.report?.totals?.failed||0, warnings:x.report?.totals?.warnings||0, errors:x.errs.length}))});
   await opsSendWhatsapp(env, summary);
   let sent=0;
@@ -53705,7 +53706,7 @@ async function fv3OrderPhones(env, c, {fresh=false}={}){
 }
 // Per-account alarm ownership prevents the global cron from doing every tenant's work serially.
 export class FollowupV3Scheduler {
-  constructor(state,env){this.state=state;this.env=env;}
+  constructor(state,env){d1Guard(env);this.state=state;this.env=env;}
   async fetch(request){
     const {cid}=await request.json();
     if(!Number.isInteger(cid)||cid<=0) return new Response('Invalid tenant',{status:400});
@@ -59373,7 +59374,7 @@ export function ltPoomasEnabledAfterSettingsSave(body={},existing=null){
 // customer reply, and respects the client's quiet-hours window — replacing the 15-min cron sweep
 // entirely for opted-in clients. The cron skips these clients at its own gate (below).
 export class LeadFollowupAgent{
-  constructor(state, env){ this.state=state; this.env=env; ipBind(env, IP_DEPS); }
+  constructor(state, env){ d1Guard(env); this.state=state; this.env=env; ipBind(env, IP_DEPS); }
 
   async fetch(request){
     const url=new URL(request.url);
@@ -60037,7 +60038,7 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
 }
 
 export class ClientUpdatesHub{
-  constructor(state, env){ this.state=state; this.env=env; this.running=new Map(); ipBind(env, IP_DEPS);
+  constructor(state, env){ d1Guard(env); this.state=state; this.env=env; this.running=new Map(); ipBind(env, IP_DEPS);
     // Chats asks "ping" every 10-20 s to notice a connection that died silently; answered by
     // Cloudflare itself, without waking this object.
     try{ state.setWebSocketAutoResponse?.(new WebSocketRequestResponsePair('ping', 'pong')); }catch(e){}
@@ -60222,8 +60223,44 @@ async function engineBroadcastUpdate(env, clientId, eventObj){
   }catch(e){}
 }
 
+/* ── D1 overload guard (d1-guard.js) ──
+   Every D1 binding is wrapped at each entry point: a query D1 refuses for load ("D1 DB is
+   overloaded…") waits and is tried again, so pages, the bot and jobs carry on. How often that
+   happens is counted per UAE day in KV (not D1 — that would add load at the worst moment), at
+   most one KV write a minute per isolate, and shown in the 08:00 ops report. */
+let _d1Env=null, _d1FlushedAt=0, _d1Sent={retries:0, gaveUp:0};
+function d1GuardInstall(env){
+  d1Guard(env); _d1Env=env;
+  d1GuardFlush(env);
+}
+function d1GuardFlush(env){
+  const st=d1GuardStats();
+  const add={retries:st.retries-_d1Sent.retries, gaveUp:st.gaveUp-_d1Sent.gaveUp};
+  if((!add.retries && !add.gaveUp) || !env?.MATRI_CACHE || Date.now()-_d1FlushedAt<60000) return;
+  _d1FlushedAt=Date.now(); _d1Sent={retries:st.retries, gaveUp:st.gaveUp};
+  const key=`d1busy:${new Date(Date.now()+4*3600e3).toISOString().slice(0, 10)}`;
+  (async()=>{
+    const cur=JSON.parse(await env.MATRI_CACHE.get(key).catch(()=>null)||'{}');
+    const next={retries:(cur.retries||0)+add.retries, gaveUp:(cur.gaveUp||0)+add.gaveUp, last:st.lastAt||cur.last||null, lastSql:st.lastSql||cur.lastSql||''};
+    await env.MATRI_CACHE.put(key, JSON.stringify(next), {expirationTtl:7*86400});
+  })().catch(()=>{});
+}
+// A request that stayed refused after the retries: counted at once (the next flush sends it).
+d1GuardOnGiveUp(()=>{ _d1FlushedAt=0; if(_d1Env) d1GuardFlush(_d1Env); });
+// The 08:00 ops report line: yesterday's and today's D1 busy counts (UAE days).
+async function d1BusySummaryLine(env){
+  if(!env?.MATRI_CACHE) return '';
+  const day=ms=>new Date(ms+4*3600e3).toISOString().slice(0, 10);
+  const read=async d=>JSON.parse(await env.MATRI_CACHE.get(`d1busy:${d}`).catch(()=>null)||'{}');
+  const [y, t]=await Promise.all([read(day(Date.now()-86400e3)), read(day(Date.now()))]);
+  const r=(y.retries||0)+(t.retries||0), g=(y.gaveUp||0)+(t.gaveUp||0);
+  if(!r && !g) return '';
+  return `D1 busy (overloaded) since yesterday: ${r} quer${r===1?'y':'ies'} retried automatically${g?`, ${g} still failed after retries (last: ${String(t.lastSql||y.lastSql||'').slice(0, 60)})`:', none failed'}.`;
+}
+
 export default {
   async fetch(request, env, ctx){
+    d1GuardInstall(env);
     ipBind(env, IP_DEPS);
     const url=new URL(request.url);
     const origin=request.headers.get('Origin');
@@ -61170,6 +61207,7 @@ export default {
   // Healthcare and Projects use separate queues and DLQs, but share the Worker's Queue entrypoint.
   // Each handler retries messages independently and persists exhausted jobs for dashboard health.
   async queue(batch,env,ctx){
+    d1GuardInstall(env);
     ipBind(env, IP_DEPS);
     const isProjectQueue=String(batch.queue||'').startsWith('leadvyne-project-');
     ctx.waitUntil(isProjectQueue?pmHandleQueueBatch(batch,env):hcHandleQueueBatch(batch,env));
@@ -61186,6 +61224,7 @@ export default {
   // Shopify abandoned-cart sweep (the trailing `else`, since it's the only schedule left once the
   // other three are matched explicitly).
   async scheduled(event, env, ctxIn){
+    d1GuardInstall(env);
     // Phase 2: every run is recorded in cron_runs once its tasks settle (cronRecordRun).
     const tracked=cronTrackCtx(ctxIn), ctx=tracked.ctx, cronStartedAt=Date.now();
     ctxIn.waitUntil(cronRecordRun(env, event.cron, cronStartedAt, tracked.tasks).catch(()=>{}));

@@ -2,9 +2,10 @@
 // column, and handed to dashboard.html on the client record so it opens flight-crm.html.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker from './worker.js';
-import { cmPut, _resetClientsMirror } from './clients-d1.js';
+import { cmAll, cmByEmail, cmGet, cmPut, _resetClientsMirror } from './clients-d1.js';
 
 const CLIENTS='mxl33bg4wi70fqj';
 function d1(db){
@@ -107,5 +108,37 @@ test('the account owner / an admin picks the dashboard skin from the app; staff 
     assert.equal((await call('/dashboard-skin', {method:'POST', token:await as('mgr@x.com'), body:{skin:''}})).status, 200);
     const row=db.prepare(`SELECT custom_dashboard, updated_by FROM client_dashboards WHERE client_id=205`).get();
     assert.equal(row.custom_dashboard, ''); assert.equal(row.updated_by, 'mgr@x.com');
+  });
+});
+
+test('KMC picked as the dashboard: the server knows the account is KMC, and the Inbox follows its stages', async ()=>{
+  const rec={Id:206, client_name:'KMC', industry:'other', authentik_email:'boss@x.com'};
+  await run({206:rec}, async ({env, db, call, admin})=>{
+    _resetClientsMirror();
+    db.exec(readFileSync(new URL('./migrations/0076_lead_messages.sql', import.meta.url), 'utf8'));
+    await cmPut(env, rec);
+    const tok=await sign(env.SESSION_SIGNING_KEY, {cid:206, email:'boss@x.com'});
+    const plain=await call('/chats/v2/bootstrap', {token:tok});
+    assert.equal(plain.status, 200, JSON.stringify(plain.data)); assert.equal(plain.data.board_stages, null);
+    assert.equal((await call('/admin/custom-dashboard', {method:'POST', token:admin, body:{client_id:206, custom_dashboard:'kmc'}})).status, 200);
+    for(const c of [await cmGet(env, 206), (await cmAll(env)).find(x=>x.Id===206), await cmByEmail(env, 'boss@x.com')]) assert.equal(c.custom_dashboard, 'kmc');
+    // NocoDB's row (no such column) arriving again does not lose the choice.
+    await cmPut(env, rec);
+    assert.equal((await cmGet(env, 206)).custom_dashboard, 'kmc');
+    const boot=await call('/chats/v2/bootstrap', {token:tok});
+    assert.equal(boot.status, 200, JSON.stringify(boot.data));
+    assert.ok(boot.data.board_stages?.some(x=>x.key==='c_qualified'&&x.label==='Qualified'));
+    // Marked Qualified on the KMC board while the general Stage is still "new".
+    db.prepare(`INSERT INTO conversations (lead_id, client_id, name, stage, travel_status, synced, last_message_at, updated_at) VALUES (9,206,'Customer','new','c_qualified',1,?,?)`).run(new Date().toISOString(), new Date().toISOString());
+    const row=(await call('/chats/v2/list', {token:tok})).data.rows.find(r=>r.lead_id===9);
+    assert.equal(row.board_stage, 'c_qualified'); assert.equal(row.board_stage_label, 'Qualified');
+    // The dashboard table unreadable: the client is still found, never "no clients".
+    db.exec('ALTER TABLE client_dashboards RENAME TO gone');
+    assert.equal((await cmGet(env, 206)).client_name, 'KMC'); assert.equal((await cmAll(env)).length, 1);
+    db.exec('ALTER TABLE gone RENAME TO client_dashboards');
+    // Switched back to the standard dashboard: general stages again.
+    await call('/admin/custom-dashboard', {method:'POST', token:admin, body:{client_id:206, custom_dashboard:''}});
+    assert.equal((await cmGet(env, 206)).custom_dashboard, '');
+    assert.equal((await call('/chats/v2/bootstrap', {token:tok})).data.board_stages, null);
   });
 });

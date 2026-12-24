@@ -135,3 +135,16 @@ Once the D1 copy of the clients has had a **complete** 20-minute sync in the las
   a brand-new account from being made (so nobody gets a duplicate).
 - `CLIENTS_D1_ONLY=0` in wrangler.toml turns this off.
 - A client edited straight in the NocoDB screen reaches D1 at the next 20-minute sync.
+
+## D1 "overloaded" errors (d1-guard.js)
+
+D1 limits the work one database does in any 10-second window; past it, queries fail with "D1 DB is
+overloaded. Too many resources consumed within a 10 second window". Such a query was refused before
+it ran, so retrying is safe. `d1Guard(env)` wraps every D1 binding at each entry point (fetch, queue,
+scheduled, Durable Objects): an overloaded query waits 0.3 s, 1 s, 2 s and tries again. Still refused
+after that → the error reads "The database is busy for a moment — please try again in a few
+seconds." (never D1's raw text). Other errors pass through unchanged.
+
+Counts (retried / still failed) are kept per UAE day in KV (`d1busy:<day>`, not D1) and appear in the
+08:00 ops WhatsApp report. Frequent "still failed" means the heavy jobs need lightening (backup D1
+stage, duplicate merge, health checks, every-minute jobs) or chat messages need their own database.
