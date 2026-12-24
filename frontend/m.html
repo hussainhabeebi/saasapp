@@ -495,7 +495,7 @@ function moreGroups(){
  let classic=false;try{classic=localStorage.getItem('lv_travel_view_'+clientId)==='classic'}catch{}
  const travel=ind==='travel'&&!classic;
  const general=!ind||!['insurance','real_estate','healthcare','education','automotive','travel','ecommerce','consultancy','b2b','hospitality','saas_digital_marketing','business_services','matrimonial','ev_charging'].includes(ind);
- const kmc=lc('custom_dashboard')==='kmc';
+ const kmc=isKmc();
  return [
   // KMC (custom dashboard 'kmc'): its own pages, opened from the phone app.
   ['KMC',kmc?[
@@ -915,7 +915,7 @@ let callOutcome='',callStart=0,callLeadId='';
 // KMC's own call sheet. Its script may not have arrived (weak signal): it is asked for again when a
 // call is logged, and the plain sheet below has KMC's Interested / Not interested too if it still can't.
 let kmcLoading=null;
-function loadKmc(){return window.KmcPhone?Promise.resolve():kmcLoading||=loadScript('kmc-phone.js?v=3').catch(()=>{}).then(()=>{kmcLoading=null;if(window.KmcPhone)renderAttention()})}
+function loadKmc(){return window.KmcPhone?Promise.resolve():kmcLoading||=loadScript('kmc-phone.js?v=4').catch(()=>{}).then(()=>{kmcLoading=null;if(window.KmcPhone)renderAttention()})}
 async function openCallSheet(id,start){
  if(isKmc()&&!window.KmcPhone)await Promise.race([loadKmc(),new Promise(r=>setTimeout(r,2500))]);
  if(window.KmcPhone)return KmcPhone.sheet(id,start);
@@ -923,7 +923,7 @@ async function openCallSheet(id,start){
  const mins=start?Math.max(0,Math.round((Date.now()-start)/60000)):'';
  $id('callSheet').innerHTML=`<div class="grab"></div>
   <div class="ls-head"><span class="av" style="${avStyle(l.Name||l.Phone)}">${esc((String(l.Name||l.Phone||'?').trim()[0]||'?').toUpperCase())}</span><div style="min-width:0"><h2>How did the call go?</h2><small>${esc(l.Name||'')} · ${esc(l.Phone||'')}</small></div><button class="icon ls-x" title="Close" onclick="dismissCall()">✕</button></div>
-  <div class="oc">${['Answered','No Answer','Voicemail','Callback Requested',...(isKmc()?['Interested','Not Interested']:[])].map(o=>`<button data-o="${o}" onclick="pickOutcome(this)">${OUTCOME_ICON[o]} ${o==='Callback Requested'?'Call back':o}</button>`).join('')}</div>
+  <div class="oc">${[...(isKmc()?['Interested','Not Interested']:[]),'Answered','No Answer','Voicemail','Callback Requested'].map(o=>`<button data-o="${o}" onclick="pickOutcome(this)">${OUTCOME_ICON[o]} ${o==='Callback Requested'?'Call back':o}</button>`).join('')}</div>
   <div class="kv" style="border:0"><span>Duration (minutes)</span><input id="csDur" type="number" min="0" inputmode="numeric" style="width:90px" value="${mins}"></div>
   <textarea class="cs-notes" id="csNotes" placeholder="Notes (optional)"></textarea>
   <button class="cs-save" id="csSave" disabled onclick="saveCall()">Save call</button>`;
@@ -974,7 +974,9 @@ function attnLists(){
   unans:base.filter(isUnanswered).sort((a,b)=>hot(b)-hot(a)||t(lastCall(a)?.at)-t(lastCall(b)?.at))};
 }
 function setAttnTab(k){attnTab=k;renderAttention()}
-const isKmc=()=>String(clientRecord?.custom_dashboard||'').trim().toLowerCase()==='kmc',ATTN_HTML=$id('attn').innerHTML;
+// KMC is remembered on this phone (its saved stages, kmc-phone.js): a sign-in reply without the setting
+// (busy server) must not bring back the plain call sheet. An explicit other choice, '' included, wins.
+const isKmc=()=>{const v=clientRecord?.custom_dashboard;if(v!=null)return String(v).trim().toLowerCase()==='kmc';try{return!!localStorage.getItem('lv_m_kmc_stages_'+clientId)}catch{return false}},ATTN_HTML=$id('attn').innerHTML;
 function renderAttention(){
  if(!allLeads.length)return;
  if(isKmc()){if(window.KmcPhone)KmcPhone.render();return}
@@ -1051,7 +1053,7 @@ async function loadMe(){
   // Leadvyne Admin → Edit client → "Custom dashboard": this client works in its own page (same as dashboard.html).
   // KMC works in this phone app (its own pages are in More → KMC).
   {const sk={'flight-crm':'flight-crm.html','scallops':'scallops.html'}[String(c.custom_dashboard||'').trim()];if(sk&&!LV_CLASSIC){location.replace(sk);return true}}
-  if(isKmc())await loadKmc();
+  if(isKmc())await loadKmc();else if(c.custom_dashboard!=null)try{localStorage.removeItem('lv_m_kmc_stages_'+clientId)}catch{}
   try{if(myEmail)localStorage.setItem('lv_me_email',myEmail)}catch{}
   try{$('recoverBtn').classList.toggle('hidden',!seesAllLeads())}catch{}
   const mine=getTeamMembers().find(m=>sameEmail(m.email,myEmail));

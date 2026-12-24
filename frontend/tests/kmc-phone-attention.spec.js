@@ -73,7 +73,7 @@ test('a Call tap is only an attempt; the outcome completes the same entry', asyn
   await expect.poll(() => wa.length).toBe(1); expect(wa[0].lead_id).toBe(1);   // the Worker checks opt-out and the 24-hour window
 });
 
-test('call back needs a future time; interested → Qualified and the due callback is done; not interested → chosen status', async ({ page }) => {
+test('call back needs a future time; interested → Qualified and the due callback is done; not interested → Lost, in two taps', async ({ page }) => {
   const { data } = await open(page);
   const sheet = id => page.evaluate(i => openCallSheet(i, 0), id);
   await sheet(2); await page.locator('#callSheet [data-o="Callback Requested"]').click();
@@ -84,8 +84,6 @@ test('call back needs a future time; interested → Qualified and the due callba
   await expect.poll(() => data[3].TravelStatus).toBe('c_qualified');
   expect(data[3].ReminderDate).toBe(''); expect(data[3].TravelStatusBy).toBe(ME); await expect(tab(page, 'cb').locator('b')).toHaveText('2');
   await sheet(3); await page.locator('#callSheet [data-o="Not Interested"]').click(); await page.locator('#csSave').click();
-  await expect(page.locator('#kpErr')).toContainText('Choose the new status');
-  await page.locator('#kpNo').selectOption('lost'); await page.locator('#csSave').click();
   await expect.poll(() => data[2].Stage).toBe('lost'); await expect(tab(page, 'noans').locator('b')).toHaveText('0');
 });
 
@@ -95,7 +93,7 @@ test('filters: stage, agent, date; other accounts keep the two-tab card', async 
   expect(await page.locator('#attn .kp-tabs b').allTextContents()).toEqual(['0', '0', '0', '0', '1', '1']);
   await page.locator('#attn .kp-flt .kp-f').click(); await page.locator('#attn [data-f="from"]').fill(at(-10).slice(0, 10));
   await expect(tab(page, 'noans').locator('b')).toHaveText('0');
-  const other = await page.context().newPage(); await open(other, { kmc: false });
+  const other = await page.context().browser().newPage(); await open(other, { kmc: false });   // another phone
   await expect(other.locator('#attnNew')).toHaveText(/\d/); await expect(other.locator('.kp-tabs')).toHaveCount(0);
 });
 
@@ -155,6 +153,16 @@ test('Interested and Not Interested are always there: the KMC script arriving la
   await expect(page.locator('#callSheet h2')).toHaveText('What happened?');
   expect(await OUTCOMES(page)).toEqual(expect.arrayContaining(['Interested', 'Not Interested']));
   await expect(page.locator('.kp-tabs')).toBeVisible();
+});
+test('a sign-in reply without the KMC setting keeps the KMC call sheet; another choice removes it', async ({ page }) => {
+  let client = { custom_dashboard: 'kmc' };
+  await open(page, { mock: (r, url) => { if (url.pathname !== '/session/me') return false; r.fulfill({ json: { email: ME, client: { authentik_email: ME, client_name: 'KMC', industry: 'travel', ...client } } }); return true; } });
+  const again = async c => { client = c; await page.reload(); await expect.poll(() => page.evaluate(() => meLoaded && allLeads.length)).toBe(8); await page.evaluate(() => openCallSheet(1, 0)); };
+  await again({});
+  await expect(page.locator('#callSheet h2')).toHaveText('What happened?');
+  expect(await OUTCOMES(page)).toEqual(['Interested', 'Not Interested', 'No Answer', 'Callback Requested', 'Answered']);
+  await again({ custom_dashboard: '' });
+  expect(await OUTCOMES(page)).toEqual(['Answered', 'No Answer', 'Voicemail', 'Callback Requested']);
 });
 test('other accounts keep the four call outcomes', async ({ page }) => {
   await open(page, { kmc: false }); await page.evaluate(() => openCallSheet(1, 0));
