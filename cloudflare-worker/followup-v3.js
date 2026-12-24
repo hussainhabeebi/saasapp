@@ -839,6 +839,8 @@ export function fv3TemplatePreset(kind, {industry='', businessName='Our team'}={
 export const FV3_CUSTOM_MAX=30;
 export const FV3_PARAM_VALUES=['name', 'business', 'interest', 'proposal'];
 export const FV3_PENDING_STATUSES=new Set(['PENDING', 'IN_APPEAL', 'NOT_FOUND', 'UNKNOWN']);
+// KMC's Message Library messages (kmc-templates.js) don't count towards the limit.
+const isLibraryKind=k=>/^custom_kmc_[a-z_]+_\d+_(en|ml)$/.test(k);
 export const fv3IsCustomKind=k=>/^custom_[a-z0-9_]+$/.test(String(k||''));
 export function fv3CustomTemplate(input, {industry='', businessName='Our team'}={}){
   const label=String(input?.label||'').replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -1078,6 +1080,7 @@ async function graph(url, opts){
   const data=await r.json().catch(()=>({}));
   return {ok:r.ok, status:r.status, data};
 }
+export {submitTemplate as fv3SubmitTemplate, templateRows as fv3TemplateRows};
 async function submitTemplate(env, creds, clientId, kind, preset, attempt){
   const name=preset.name?(attempt>1?`${preset.name}_v${attempt}`:preset.name):fv3TemplateName(kind, attempt);
   const now=new Date().toISOString();
@@ -2281,7 +2284,7 @@ export async function fv3TemplatesRoute(env, deps, c, path, method, body){
     // Same name again: only a rejected / failed one can be fixed and sent again (as name_v2, _v3 …,
     // because WhatsApp keeps a rejected name). An approved or pending one can't be changed.
     if(cur && !['REJECTED', 'ERROR'].includes(cur.status)) return {error:`You already have a template called "${cur.label||cur.name}" (${String(cur.status).toLowerCase()}). Pick another name.`, status:409};
-    if(!cur && rows.filter(x=>fv3IsCustomKind(x.kind)).length>=FV3_CUSTOM_MAX) return {error:`You can keep up to ${FV3_CUSTOM_MAX} templates of your own. Delete one you no longer use first.`, status:400};
+    if(!cur && rows.filter(x=>fv3IsCustomKind(x.kind)&&!isLibraryKind(x.kind)).length>=FV3_CUSTOM_MAX) return {error:`You can keep up to ${FV3_CUSTOM_MAX} templates of your own. Delete one you no longer use first.`, status:400};
     const attempt=cur?(cur.attempt||1)+(cur.status==='REJECTED'?1:0):1;
     const res=await submitTemplate(env, creds, cid, preset.kind, preset, attempt);
     const out=await listOut();

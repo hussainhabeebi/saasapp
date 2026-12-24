@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sqliteD1 } from '../../cloudflare-worker/umrah-test-env.js';
 import { handleKmc } from '../../cloudflare-worker/kmc-trips.js';
+import { fakeMeta } from '../../cloudflare-worker/kmc-templates-fake.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pageUrl = 'file://' + path.resolve(__dirname, '../kmc.html');
@@ -25,7 +26,7 @@ const LEADS = () => [
   { Id: 33, Name: 'Old Customer', Phone: '919847000033', Owner: '', Date: now, Stage: 'won', TravelStatus: 'booking_closed' },
 ];
 
-async function boot(page, { me = OWNER, clientExtra = {}, hash = '', db, leadPatch = {}, query = '' } = {}) {
+async function boot(page, { me = OWNER, clientExtra = {}, hash = '', db, leadPatch = {}, query = '', crm } = {}) {
   const env = { DB: db || sqliteD1() };
   const clientState = client(clientExtra);
   const leads = LEADS();
@@ -33,7 +34,7 @@ async function boot(page, { me = OWNER, clientExtra = {}, hash = '', db, leadPat
   const calls = [];
   const deps = {
     requireSession: async req => ({ cid: '9', email: (req.headers.get('Authorization') || '').slice(7) }),
-    getClient: async () => clientState,
+    getClient: async () => clientState, crm,
     json: (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json' } }),
   };
   await page.addInitScript(({ me }) => { localStorage.setItem('lv_session', me); localStorage.setItem('lv_me_email', me); window.print = () => { window.__printed = (window.__printed || 0) + 1; }; }, { me });
@@ -202,7 +203,7 @@ test('coordinator: only their batch, no money, no payments / reports pages', asy
 test('message library and settings (instalment labels, roles)', async ({ page }) => {
   page.on('dialog', d => d.accept());
   const { env } = await boot(page, { hash: 'library' });
-  await expect(page.locator('#page-library .lib-st')).toHaveCount(11);
+  await expect(page.locator('#page-library .lib-st:not(.lib-wa)')).toHaveCount(11);
   await page.locator('#libQ').fill('balance');
   await expect(page.locator('#page-library .lib-st[open]').first()).toContainText('Balance Payment Pending');
   await page.locator('#sideNav [data-page="settings"]').click();
@@ -215,6 +216,38 @@ test('message library and settings (instalment labels, roles)', async ({ page })
   const row = await env.DB.prepare('SELECT json FROM kmc_settings WHERE client_id=9').first();
   const s = JSON.parse(row.json);
   expect(s.instalments[0].label).toBe('Booking amount'); expect(s.roles[ACC]).toBe('accounts');
+});
+
+test('message library: templates with their status, fix a rejected one, edit and send a message', async ({ page }) => {
+  const meta = fakeMeta([
+    { id: '1', name: 'welcome_kmc', language: 'en', status: 'APPROVED', category: 'MARKETING', components: [{ type: 'BODY', text: 'Welcome to KMC, how can we help?' }] },
+    { id: '2', name: 'old_offer', language: 'en', status: 'REJECTED', rejected_reason: 'INVALID_FORMAT', category: 'MARKETING', components: [{ type: 'BODY', text: 'Offer offer offer now' }] },
+  ]);
+  const real = globalThis.fetch; globalThis.fetch = meta.fetch;
+  try {
+    await boot(page, { hash: 'library', crm: { templateCreds: async () => meta.creds } });
+    const wa = page.locator('.lib-wa');
+    await expect(wa.locator('summary')).toContainText('1 to fix');
+    await wa.locator('summary').click();
+    await expect(wa.locator('.wt').first()).toContainText('invalid format');
+    await wa.locator('.wt').first().getByText('Fix & resubmit').click();
+    await fill(page, 'body', 'Our new Kashmir trip is open for booking.'); await save(page);
+    await expect(wa.locator('summary')).toContainText('1 in review');
+    await expect(wa).toHaveAttribute('open', '');
+    expect(meta.list[1].components[0].text).toBe('Our new Kashmir trip is open for booking.');
+    await page.locator('.lib-st summary', { hasText: '4.1 New Enquiry' }).click();
+    const first = page.locator('[data-sec="4.1"] .drip').first();
+    await first.locator('[data-lt="new:0:en"]').click();
+    await fill(page, 'body', 'Hello! Are you still planning a trip with KMC?'); await save(page);
+    await expect(first).toContainText('In review'); await expect(first).toContainText('still planning a trip with KMC');
+    await expect(first.locator('[data-lt="new:0:en"]')).toHaveCount(0);
+    expect(meta.list[2].name).toBe('lv_kmc_new_1_en');
+    for (const [w, h] of [[1280, 900], [390, 844]]) {
+      await page.setViewportSize({ width: w, height: h });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+      if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/lib-${w}.png`, fullPage: true });
+    }
+  } finally { globalThis.fetch = real; }
 });
 
 test('another skin → back to the dashboard', async ({ page }) => {

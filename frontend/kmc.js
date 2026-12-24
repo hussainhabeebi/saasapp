@@ -1164,20 +1164,70 @@ function renderReports(){
 }
 
 /* ═════════ 📖 Message library ═════════ */
+// The account's WhatsApp templates and their approval (Worker kmc-templates.js). null = not loaded.
+let WT=null, wtErr='', wtBusy=false; const libOpen=new Set();
+const WT_ST={APPROVED:['green','✓ Approved'],REJECTED:['red','✕ Rejected'],ERROR:['red','✕ Not accepted'],PAUSED:['amber','Paused'],DISABLED:['red','Disabled']};
+const wtPill=t=>{ const [c,l]=WT_ST[t.status]||(/PENDING|APPEAL/.test(t.status)?['amber','⏳ In review']:['gray',t.status.toLowerCase()]); return `<span class="pill ${c}">${l}</span>`; };
+const wtBad=t=>['REJECTED','ERROR'].includes(t.status);
+const wtText=s=>String(s||'').replace(/\s+/g,' ').trim();
+const libKey=(s,i,lg)=>`kmc_${s.stage}_${i+1}_${lg}`;
+// A message's template: the one sent from here, else one with the same words.
+function libTpl(s,i,lg){
+  const re=new RegExp(`^lv_${libKey(s,i,lg)}(_v(\\d+))?$`), v=t=>Number(t.name.match(re)[2]||1);
+  return (WT||[]).filter(t=>re.test(t.name)).sort((a,b)=>v(b)-v(a))[0]||(WT||[]).find(t=>t.body&&wtText(t.body)===wtText(s.drips[i][lg]))||null;
+}
+async function loadWT(){
+  if(wtBusy) return; wtBusy=true;
+  try{ const d=await kmc('/templates'); WT=d.list||[]; wtErr=d.error||''; }
+  catch(e){ WT=WT||[]; wtErr=e.message; }
+  wtBusy=false; if(page!=='library') return;
+  const at=document.activeElement?.id==='libQ'?document.activeElement.selectionStart:null; if(at!=null) libQ=$('libQ').value;
+  renderLibrary(); if(at!=null){ $('libQ').focus(); $('libQ').setSelectionRange(at,at); }
+}
+function editTemplate(t,m){
+  const live=t&&['APPROVED','PAUSED'].includes(t.status), ml=(t?t.language:m.lg)==='ml';
+  const cat=t?.category||(['payment_pending','booking_closed','c_balance_pending'].includes(m?.s.stage)?'UTILITY':'MARKETING');
+  formModal({title:t?(wtBad(t)?'Fix & resubmit':'Edit template'):'Send to WhatsApp for approval', wide:true, saveLabel:t?'Resubmit to WhatsApp':'Send to WhatsApp',
+    values:{body:t?t.body:m.s.drips[m.i][m.lg], category:cat},
+    note:(t?.error?`<b>WhatsApp said:</b> ${esc(t.error)}<br>`:'')+(live?'WhatsApp reviews the new wording again. Until it is approved, campaigns that use this template may wait. WhatsApp allows about one change a day to an approved template.':'WhatsApp reviews it, usually within a day. Once approved, you can pick it in the Drip Builder.')
+      +(ml&&!t?'<br><b>Check the Malayalam:</b> the manual has no spaces between the words.':''),
+    fields:[{k:'body',label:'Message',type:'textarea',req:true,span:true,hint:live?'Keep any {{1}}, {{2}} … as they are.':'Optional: {{1}} customer\'s first name, {{2}} your business name, {{3}} what they asked about. A message can\'t start or end with one.'},
+      ...(live?[]:[{k:'category',label:'Type',type:'select',blank:false,options:[['MARKETING','Marketing (offers, follow-ups)'],['UTILITY','Utility (an existing booking or payment)']]}])],
+    onSave:async v=>{
+      await (t?.id?kmc('/templates/edit',{id:t.id,name:t.name,...v}):kmc('/templates/submit',t?{kind:t.kind,...v}:{key:libKey(m.s,m.i,m.lg),label:`${m.s.title} ${m.i+1} (${m.lg==='ml'?'Malayalam':'English'})`,...v}));
+      toast('✓ Sent to WhatsApp for approval'); loadWT();
+    }}).querySelector('textarea').rows=8;
+}
+function wtBtn(t,attr){ return !can('settings')||(t&&t.locked)?'':`<button class="btn sm ${t&&wtBad(t)?'primary':''}" ${attr}>${!t?'✏️ Edit & send':wtBad(t)?'✏️ Fix & resubmit':'✏️ Edit'}</button>`; }
+function libTx(s,i,lg){
+  const t=libTpl(s,i,lg), text=t?.body||s.drips[i][lg];
+  return dripTx(lg==='ml'?'മലയാളം':'EN',text,`<span class="tx-a">${t?wtPill(t):''}${WT&&s.stage?wtBtn(t,`data-lt="${esc(s.stage)}:${i}:${lg}"`):''}<button class="btn sm" data-cp="${esc(text)}">Copy</button></span>`)
+    .replace(/<\/div>$/,t?.error?`<div class="small red">WhatsApp: ${esc(t.error)}</div></div>`:'</div>');
+}
 function renderLibrary(){
   const el=$('page-library'), q=lc(libQ), lib=window.KMC_LIBRARY||[];
-  const match=s=>!q||`${s.title} ${s.purpose} ${s.drips.map(d=>d.en+' '+d.ml).join(' ')}`.toLowerCase().includes(q);
+  const match=s=>!q||`${s.title} ${s.purpose} ${s.drips.map((d,i)=>[d.en,d.ml,libTpl(s,i,'en')?.body,libTpl(s,i,'ml')?.body].join(' ')).join(' ')}`.toLowerCase().includes(q);
+  const rank=t=>wtBad(t)?0:/PENDING|APPEAL/.test(t.status)?1:2;
+  const tpl=(WT||[]).filter(t=>!q||`${t.name} ${t.label||''} ${t.body}`.toLowerCase().includes(q)).sort((a,b)=>rank(a)-rank(b)||a.name.localeCompare(b.name)), n=r=>tpl.filter(t=>rank(t)===r).length;
   el.innerHTML=`
-    <div class="phead"><div class="tile">📖</div><div><h1>Message Library</h1><div class="sub">Stage-wise bilingual WhatsApp drips from the KMC automation manual (v1.3). Copy them into approved templates and set the timing in Drip Builder.</div></div><div class="grow"></div>
-      <input class="inp" type="search" id="libQ" placeholder="Search messages" value="${esc(libQ)}" style="width:200px">${moduleOn('drips')?'<button class="btn primary" data-go="drips">💧 Open Drip Builder</button>':''}</div>
+    <div class="phead"><div class="tile">📖</div><div><h1>Message Library</h1><div class="sub">Stage-wise bilingual WhatsApp drips from the KMC automation manual (v1.3). ${can('settings')?'Edit a message and send it to WhatsApp for approval here':'An admin sends them to WhatsApp for approval'}, then set the timing in Drip Builder.</div></div><div class="grow"></div>
+      <input class="inp" type="search" id="libQ" placeholder="Search messages" value="${esc(libQ)}" style="width:200px"><button class="btn" id="wtCheck" ${wtBusy?'disabled':''}>↻ Check approval</button>${moduleOn('drips')?'<button class="btn primary" data-go="drips">💧 Open Drip Builder</button>':''}</div>
     <div class="notice">The timings are suggested <b>maximum</b> sequences, not mandatory sends: don't send the next drip if the customer replied, the lead moved stage, or the message no longer fits. Use the customer's language. The Malayalam text is copied from the manual as written — it has no spaces between words there, so have it checked before submitting templates to Meta.</div>
-    ${lib.filter(match).map(s=>{ const st=KST[s.stage]; return `<details class="lib-st" style="--c:${st?.c||'#94A3B8'}" ${q?'open':''}><summary>${st?.icon||'📣'} ${esc(s.sec)} ${esc(s.title)}<span class="grow"></span><span class="small muted">${s.drips.length} message${s.drips.length===1?'':'s'}</span></summary>
+    ${wtErr?`<div class="err-box">WhatsApp templates: ${esc(wtErr)}</div>`:''}
+    <details class="lib-st lib-wa" data-sec="wa" ${libOpen.has('wa')?'open':''}><summary>📋 Your WhatsApp templates<span class="grow"></span>${WT?`${n(0)?`<span class="pill red">${n(0)} to fix</span>`:''}${n(1)?`<span class="pill amber">${n(1)} in review</span>`:''}<span class="small muted">${tpl.length} template${tpl.length===1?'':'s'}</span>`:'<span class="small muted">Loading…</span>'}</summary>
+      <div class="lib-b">${tpl.map(t=>`<div class="wt" data-name="${esc(t.name)}"><div class="tx-h"><b class="grow">${esc(t.label||t.name)}</b><span class="small muted">${esc(t.language)}</span>${wtPill(t)}${wtBtn(t,`data-wt="${WT.indexOf(t)}"`)}</div><div class="txt">${esc(t.body)}</div>${t.error?`<div class="small red">WhatsApp: ${esc(t.error)}</div>`:''}${t.locked&&can('settings')?`<div class="small muted">${esc(t.locked)}</div>`:''}</div>`).join('')||`<div class="small muted">${WT?'No templates found.':'Loading…'}</div>`}</div></details>
+    ${lib.filter(match).map(s=>{ const st=KST[s.stage]; return `<details class="lib-st" data-sec="${esc(s.sec)}" style="--c:${st?.c||'#94A3B8'}" ${q||libOpen.has(s.sec)?'open':''}><summary>${st?.icon||'📣'} ${esc(s.sec)} ${esc(s.title)}<span class="grow"></span><span class="small muted">${s.drips.length} message${s.drips.length===1?'':'s'}</span></summary>
       <div class="lib-b"><div class="small"><b>Purpose:</b> ${esc(s.purpose)}</div>${s.timing?`<div class="small"><b>Suggested timing:</b> ${esc(s.timing)}</div>`:''}${s.entry?`<div class="small"><b>Entry condition:</b> ${esc(s.entry)}</div>`:''}
-        <div class="drips">${s.drips.map((d,i)=>`<div class="drip"><div class="w">Drip ${i+1} — ${esc(d.when)}</div>${dripTx('EN',d.en,`<button class="btn sm" data-cp="${esc(d.en)}">Copy</button>`)}${dripTx('മലയാളം',d.ml,`<button class="btn sm" data-cp="${esc(d.ml)}">Copy</button>`)}</div>`).join('')}</div>
+        <div class="drips">${s.drips.map((d,i)=>`<div class="drip"><div class="w">Drip ${i+1} — ${esc(d.when)}</div>${libTx(s,i,'en')}${libTx(s,i,'ml')}</div>`).join('')}</div>
         ${s.rule?`<div class="notice">${esc(s.rule)}</div>`:''}${s.after?`<div class="notice">${esc(s.after)}</div>`:''}
         ${st&&moduleOn('drips')?`<div><button class="btn sm" data-go="drips">💧 Build the "${esc(st.label)}" drip</button></div>`:''}</div></details>`; }).join('')}`;
   $('libQ').oninput=e=>{ libQ=e.target.value; clearTimeout(renderLibrary._t); renderLibrary._t=setTimeout(()=>{ renderLibrary(); const n=$('libQ'); n.focus(); n.setSelectionRange(n.value.length,n.value.length); },250); };
   el.querySelectorAll('[data-cp]').forEach(b=>b.onclick=e=>{ e.preventDefault(); copyText(b.dataset.cp); });
+  el.querySelectorAll('[data-sec]>summary').forEach(x=>x.onclick=()=>{ const d=x.parentNode; d.open?libOpen.delete(d.dataset.sec):libOpen.add(d.dataset.sec); });
+  el.querySelectorAll('[data-wt]').forEach(b=>b.onclick=()=>editTemplate(WT[b.dataset.wt]));
+  el.querySelectorAll('[data-lt]').forEach(b=>b.onclick=()=>{ const [k,i,lg]=b.dataset.lt.split(':'), s=lib.find(x=>x.stage===k); editTemplate(libTpl(s,+i,lg),{s,i:+i,lg}); });
+  $('wtCheck').onclick=e=>{ e.target.disabled=true; loadWT(); };
+  if(!WT) loadWT();
 }
 
 /* ═════════ Settings (admin) ═════════ */
