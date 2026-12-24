@@ -739,3 +739,68 @@ describe('refine: worker', ()=>{
     }finally{h.done();}
   });
 });
+
+// ── Flight messages are never missed ────────────────────────────────────────
+describe('flight queries without the word flight, misspelt or in Manglish', ()=>{
+  // Each in a chat that is already open (it saw the menu), with an AI that has no answer.
+  const reads=async(list,{open=true}={})=>{
+    const h=await harness(),out={};
+    try{
+      for(const text of list){
+        h.env.DB.db.exec('DROP TABLE IF EXISTS lt_airindia_state');
+        if(open) await h.say('menu');
+        const r=await h.say(text);
+        const row=h.env.DB.db.prepare('SELECT state_json FROM lt_airindia_state').get();
+        const st=JSON.parse(row?.state_json||'{}'),f=st.details||st.partial||{};
+        out[text]={reply:r?.turn?.text||'',silent:!!r?.silent,trip:`${f.origin||'?'}>${f.destination||'?'}`,date:f.date||'',step:st.step};
+      }
+    }finally{h.done();}
+    return out;
+  };
+  test('a route is read whatever way it is typed', async()=>{
+    const want={'Dubai to Kochi':'Dubai>Kochi','Dubai to kochi rate?':'Dubai>Kochi','Dubai to Kochi how much':'Dubai>Kochi','kochi dubai ticket':'Kochi>Dubai','kochi dubai rate':'Kochi>Dubai',
+      'one way kochi dubai':'Kochi>Dubai','calicut il ninnu dubai lekku':'Calicut>Dubai','abu dhabi ninnu kochi ticket ethra':'Abu Dhabi>Kochi','to Dubai from Kochi ticket':'Kochi>Dubai',
+      'cok to dxb tkt rate':'COK>DXB','I NEED TICKET FOR KOCHI TO DUBAI':'KOCHI>DUBAI'};
+    const got=await reads(Object.keys(want));
+    for(const [t,trip] of Object.entries(want)){
+      assert.equal(got[t].silent,false,t);assert.equal(got[t].trip.toLowerCase(),trip.toLowerCase(),t);assert.match(got[t].reply,/Which date/,t);
+    }
+  });
+  test('route and date → searched straight away', async()=>{
+    const d=futureDate(40).split('-').reverse().join('/');
+    const tom=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date(Date.now()+86400000));
+    const want=[[`Kochi Dubai ${d}`,'COK','DXB',futureDate(40)],[`COK DXB ${d}`,'COK','DXB',futureDate(40)],[`cok-dxb ${d} 2 pax`,'COK','DXB',futureDate(40)],
+      [`seat available ${d} calicut to dubai?`,'CCJ','DXB',futureDate(40)],['dubai to kochi tomorrow','DXB','COK',tom]];
+    const h=await harness();
+    try{
+      for(const [t,o,dest,date] of want){
+        h.env.DB.db.exec('DROP TABLE IF EXISTS lt_airindia_state');h.searches.length=0;
+        await h.say('menu');await h.say(t);
+        const q=h.searches[0]||{};
+        assert.equal(q.origin,o,t);assert.equal(q.destination,dest,t);assert.ok(JSON.stringify(q).includes(date),`${t}: ${JSON.stringify(q)}`);
+      }
+    }finally{h.done();}
+  });
+  test('one place: the rest is asked, in an open chat and as the first message', async()=>{
+    const list=['I want to go to Dubai','Dubai rate','how much to dubai','any seat to Dubai','tkt to dubai','flght to dubai','Fly to Dubai','dubaiyilekk ticket ethraya','ദുബായ് ടിക്കറ്റ് എത്ര'];
+    for(const open of [true,false]){
+      const got=await reads(list,{open});
+      for(const t of list){
+        assert.match(got[t].reply,/[\u0D00-\u0D7F]/.test(t)?/^\[ML\] translated/:/Where are you flying from/,`${t} (open: ${open}) ${JSON.stringify(got[t])}`);
+        assert.match(got[t].trip,/^\?>Dubai$/i,t);
+      }
+    }
+  });
+  test('other messages are not turned into a flight search', async()=>{
+    const got=await reads(['Dubai office address?','baggage Kochi to Dubai?','Dubai UAE','I will call you tomorrow','my cousin lives in Dubai','can you send the documents','Dubai and Sharjah are hot']);
+    for(const [t,g] of Object.entries(got)) assert.equal(g.trip,'?>?',`${t}: ${JSON.stringify(g)}`);
+  });
+  test('"tomorrow" in chat talk never changes the trip on screen', async()=>{
+    const h=await harness();
+    try{
+      await h.toFlights();const n=h.searches.length;
+      await h.say('I will ask my wife and tell you tomorrow');
+      assert.equal(h.searches.length,n);
+    }finally{h.done();}
+  });
+});
