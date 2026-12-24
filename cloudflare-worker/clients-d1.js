@@ -291,22 +291,25 @@ export async function cmCreateFailed(env, id, error){
 // ── D1 is the clients' master (Phase 5C) ─────────────────────────────────────────────────────────
 // Since signup creates clients in D1 (4A) and every client save lands in D1 first (4B), the copy is
 // complete: it is trusted to answer "who is this?" on its own — sign-in, signup and every client
-// lookup — without asking NocoDB. "Trusted" = it holds clients and a full sync from NocoDB ran in the
-// last 24 h (catches rows someone edited straight in NocoDB). A fresh database falls back to NocoDB.
+// lookup — without asking NocoDB. "Trusted" = it holds the client list: a complete sync from NocoDB
+// has run at least once (any time — NocoDB being down since must not take sign-in down with it), or it
+// holds 20+ clients (a live copy that predates the marker). A fresh / test database with a client or
+// two falls back to NocoDB. CLIENTS_D1_ONLY=1 forces it on, =0 off. (Until 2026-12-24 a full sync in
+// the last 24 h was required — so while NocoDB kept timing out, sign-in still asked NocoDB and failed.)
 let _trust=null, _trustAt=0;
 export async function cmTrusted(env){
-  if(String(env?.CLIENTS_D1_ONLY??'')==='0' || !env?.DB) return false;
+  const flag=String(env?.CLIENTS_D1_ONLY??'');
+  if(flag==='0' || !env?.DB) return false;
   if(_trust!==null && Date.now()-_trustAt<60000) return _trust;
   let ok=false;
   try{
     if(await cmEnsure(env)){
-      // A complete pass of the 20-minute sync (cmSyncAll) in the last 24 h — one saved client alone
-      // never makes the copy "complete".
       const m=await metaGet(env, 'full_sync_at');
       const r=await env.DB.prepare(`SELECT COUNT(*) AS n FROM clients_mirror`).first();
-      ok=Number(r?.n)>0 && Number(m?.v)>0 && Date.now()-Number(m.v)*1000<24*3600*1000;
+      const n=Number(r?.n)||0;
+      ok=n>0 && (flag==='1' || Number(m?.v)>0 || n>=20);
     }
-  }catch(e){ ok=false; }
+  }catch(e){ if(e?.d1Overloaded) return _trust??false; ok=false; }
   _trust=ok; _trustAt=Date.now();
   return ok;
 }
