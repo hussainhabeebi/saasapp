@@ -172,16 +172,18 @@ function pipeMatch(l){
 }
 function pipeBar(L){
   const srcs=[...new Set(L.map(sourceOf))].sort(), sv=savedFilters(), on=PX.agent||PX.source||PX.from||PX.to||PX.need||PF.q||PF.stage||PF.mine;
-  return `<div class="flt" id="pxBar"><select class="inp" data-px="need"><option value="">All enquiries</option>${NEEDS.map(([k,t])=>`<option value="${k}" ${PX.need===k?'selected':''}>${t}</option>`).join('')}</select>
+  const nOn=['need','agent','source','from','to'].filter(k=>PX[k]).length;
+  return `<div class="flt fold ${filtersOpen?'open':''}" id="pxBar"><button type="button" class="btn fold-b" data-fold aria-expanded="${filtersOpen}">☰ Filters${nOn?` · ${nOn} on`:''}</button><select class="inp" data-px="need"><option value="">All enquiries</option>${NEEDS.map(([k,t])=>`<option value="${k}" ${PX.need===k?'selected':''}>${t}</option>`).join('')}</select>
     <select class="inp" data-px="agent"><option value="">Any agent</option><option value="none" ${PX.agent==='none'?'selected':''}>Nobody</option>${team().map(t=>`<option value="${esc(t.email)}" ${PX.agent===t.email?'selected':''}>${esc(t.name)}</option>`).join('')}</select>
     <select class="inp" data-px="source"><option value="">Any source</option>${srcs.map(s=>`<option ${PX.source===s?'selected':''}>${esc(s)}</option>`).join('')}</select>
-    <label class="small muted">Enquired</label><input class="inp" type="date" data-px="from" value="${PX.from}" aria-label="Enquired from"><span class="muted">–</span><input class="inp" type="date" data-px="to" value="${PX.to}" aria-label="Enquired to">
+    <label class="small muted">Enquired</label><input class="inp" type="date" data-px="from" value="${PX.from}" aria-label="Enquired from"><span class="muted dash">–</span><input class="inp" type="date" data-px="to" value="${PX.to}" aria-label="Enquired to">
     ${sv.length?`<select class="inp" id="pxSaved"><option value="">Saved filters</option>${sv.map((s,i)=>`<option value="${i}">${esc(s.name)}</option>`).join('')}</select>`:''}
     ${on?'<button class="btn sm" id="pxSave">Save filter</button><button class="btn sm" id="pxClear">Clear</button>':''}
     <button class="btn sm ${PX.sel?'primary':''}" id="pxSel">${PX.sel?'Done selecting':'☑ Select many'}</button></div>
     ${PX.sel?`<div class="notice flt" id="pxBulk"><b>${PX.sel.size} selected</b><button class="btn sm" data-bulk="all">Select all shown</button><button class="btn sm" data-bulk="move">Move to stage…</button><button class="btn sm" data-bulk="assign">Assign to…</button><button class="btn sm" data-bulk="off">Remove from pipeline…</button></div>`:''}`;
 }
 function wirePipeBar(el,shownIds){
+  wireFold(el);
   el.querySelectorAll('[data-px]').forEach(i=>i.onchange=()=>{ PX[i.dataset.px]=i.value; renderPipeline(); });
   const on=(id,fn)=>{ const b=$(id); if(b) b.onclick=fn; };
   on('pxClear',()=>{ Object.assign(PX,{agent:'',source:'',from:'',to:'',need:''}); Object.assign(PF,{q:'',mine:false,stage:''}); renderPipeline(); });

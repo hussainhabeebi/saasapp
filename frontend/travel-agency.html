@@ -464,6 +464,7 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
     <span class="modal-drag"></span>
     <div class="modal-hd"><div class="modal-title" id="aiItinTitle">✨ AI Itinerary</div><button class="icon-btn" onclick="closeModal('modalAiItin')">✕</button></div>
     <div class="modal-body">
+      <div class="form-group"><label class="form-label" for="aiItinPlan">Your itinerary (day by day)</label><textarea class="form-input" id="aiItinPlan" rows="8" maxlength="20000" placeholder="Day 1: …&#10;Day 2: …"></textarea><div style="font-size:11.5px;color:var(--muted);margin-top:4px">Start each day with “Day 1”, “Day 2”… and it is used exactly as written — same places, same order, same words. Leave it empty and the AI plans the days.</div></div>
       <div style="font-size:12.5px;color:var(--muted);margin-bottom:12px">Tell the AI who is travelling so it can tailor the plan. Every field is optional.</div>
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">
         <div class="form-group"><label class="form-label">Adults</label><input class="form-input" type="number" min="0" id="aiItinAdults"></div>
@@ -1073,7 +1074,7 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
 </div>
 
 <!-- 📦 Travel Packages Pro — optional Travel Agency add-on, hidden until activated in 🧩 Modules -->
-<script src="kmc-docs.js?v=1"></script>
+<script src="kmc-docs.js?v=2"></script>
 <script src="travel-kit.js?v=2"></script>
 <script src="packages-pro-ui.js?v=3"></script>
 <script src="umrah-ops-xlsx.js?v=1"></script>
@@ -2664,6 +2665,7 @@ function pkgAiItinerary(id){
   $id('aiItinAdults').value=Math.max(1,parseInt(p.pax_min)||2);
   ['aiItinChildren','aiItinInfants','aiItinAges','aiItinInterestsMore','aiItinDests'].forEach(f=>{$id(f).value='';});
   $id('aiItinPace').value='';
+  $id('aiItinPlan').value=(String(p.notes||'').match(/(?:^|[^a-z])day\s*[-–:#]?\s*0*\d{1,2}(?!\d)/gi)||[]).length>1?String(p.notes).trim():'';
   $id('aiItinInterests').innerHTML=AI_ITIN_INTERESTS.map(x=>`<label class="chip" style="cursor:pointer;display:inline-flex;gap:5px;align-items:center;font-size:12px"><input type="checkbox" value="${escAttr(x)}" style="margin:0">${esc(x)}</label>`).join('');
   openModal('modalAiItin');
 }
@@ -2681,22 +2683,25 @@ async function pkgAiItineraryDraft(){
   try{
     const pkg={name:p.name,type:p.type,destination:p.destination,nights:p.nights,inclusions:p.inclusions,exclusions:p.exclusions,notes:p.notes,
       image_url:p.image_url,image_url_2:p.image_url_2,image_url_3:p.image_url_3};
-    const traveller=aiItinTraveller();
-    const r=await fetch(`${CONFIG.WORKER_BASE}/travel/ai-itinerary`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({package:pkg,traveller})});
+    const traveller=aiItinTraveller(), plan=$id('aiItinPlan').value.trim();
+    const r=await fetch(`${CONFIG.WORKER_BASE}/travel/ai-itinerary`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({package:pkg,traveller,...(plan?{plan}:{})})});
     const d=await r.json().catch(()=>({}));
     if(!r.ok||!Array.isArray(d.days)) throw new Error(d.error||('HTTP '+r.status));
     // Photos the worker couldn't find are looked up from the browser, plus a destination cover;
     // AI drafts default to the Photo layout so those photos show large on the PDF.
     btn.textContent='📷 Adding photos…';
     const dest=String(p.destination||p.name||'').trim();
-    const [,cover]=await Promise.all([itinFindPhotos(d.days,dest).catch(()=>0),dest?itinWikiThumb(dest,'',1000).catch(()=>''):'']);
+    const given=d.source==='given';   // the agency's own words: no guessed place photos on its days
+    const [,cover]=await Promise.all([given?0:itinFindPhotos(d.days,dest).catch(()=>0),dest?itinWikiThumb(dest,'',1000).catch(()=>''):'']);
     closeModal('modalAiItin');
     const pre=pkgToItinPrefill(p);
+    if(given) pre.notes=d.notes||'';   // its day plan is in the days, not repeated in the notes
     const pax=n=>parseInt(n)||0;
     if(pax(traveller.adults)) pre.adults=pax(traveller.adults);
     if(pax(traveller.children)) pre.children=pax(traveller.children);
     if(pax(traveller.infants)) pre.infants=pax(traveller.infants);
     openItinModal(null,{...pre,days:d.days,pdf_format:{layout:'photo',color:'',cover:cover||''}});
+    if(d.missing?.length) alert('Check the days: these lines of your itinerary were left out.\n\n'+d.missing.join('\n')+'\n\nStart each day with "Day 1", "Day 2"… to keep every line.');
   }catch(e){ alert('AI Itinerary failed: '+e.message); }
   finally{ btn.disabled=false; btn.textContent=label; }
 }

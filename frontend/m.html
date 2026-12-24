@@ -1027,6 +1027,7 @@ function saveCache(){try{localStorage.setItem(homeKey,JSON.stringify(cache))}cat
 let homeAt=0;
 async function loadCounts(){try{cache.counts=await api('/chats/v2/counts');paintCounts(cache.counts);saveCache()}catch{}}
 async function loadHome(force){
+ if(force)window.KmcPhone?.trips(true);
  if(!force&&Date.now()-homeAt<20000)return;homeAt=Date.now();
  const [c,l]=await Promise.allSettled([api('/chats/v2/counts'),api('/chats/v2/list?'+new URLSearchParams({view:'all',channel:'all',limit:'8',sort:'newest'}))]);
  if(c.status==='fulfilled'){cache.counts=c.value;paintCounts(c.value)}
@@ -1045,7 +1046,7 @@ async function loadMe(){
   // Leadvyne Admin → Edit client → "Custom dashboard": this client works in its own page (same as dashboard.html).
   // KMC works in this phone app (its own pages are in More → KMC).
   {const sk={'flight-crm':'flight-crm.html','scallops':'scallops.html'}[String(c.custom_dashboard||'').trim()];if(sk&&!LV_CLASSIC){location.replace(sk);return true}}
-  if(isKmc())await loadScript('kmc-phone.js?v=1').catch(()=>{});
+  if(isKmc())await loadScript('kmc-phone.js?v=2').catch(()=>{});
   try{if(myEmail)localStorage.setItem('lv_me_email',myEmail)}catch{}
   try{$('recoverBtn').classList.toggle('hidden',!seesAllLeads())}catch{}
   const mine=getTeamMembers().find(m=>sameEmail(m.email,myEmail));

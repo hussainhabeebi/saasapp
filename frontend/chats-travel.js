@@ -763,12 +763,8 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
       <div class="err" aria-live="polite"></div>
       <div class="acts"><button type="button" class="ghost" data-c="q-cancel">Cancel</button><button type="button" data-c="q-save">Save &amp; put in reply</button></div></div>`;
   }
-  async function saveQuote(l,b,btn){
-    const f=btn.closest('.tv-q'), v=c=>String(f.querySelector(c)?.value||'').trim(), err=f.querySelector('.err');
-    const q={dest:v('.q-dest'), dep:v('.q-dep'), pax:parseInt(v('.q-pax'))||0, price:Math.round(num(v('.q-price'))), cur:(v('.q-cur')||'INR').toUpperCase(), inc:v('.q-inc'), valid:v('.q-valid'), adv:Math.round(num(v('.q-adv')))};
-    if(!q.dest){ err.textContent='Add the package or destination.'; return; }
-    if(!(q.price>0)){ err.textContent='Add the price.'; return; }
-    btn.disabled=true; err.textContent='';
+  // Files the quote as a Quoted trip → false when the account has no Trips table.
+  async function fileQuote(l,q){
     const nm=(typeof who==='function'?who(l):l.Name)||l.Name||'';
     const note=[`Quote sent from the Inbox${q.valid?' · valid till '+q.valid:''}`, q.inc?'Includes: '+q.inc:'', q.adv?`Advance to book: ${q.cur} ${q.adv}`:''].filter(Boolean).join('\n');
     const row={client_name:nm||String(l.Phone||''), client_phone:String(l.Phone||''), package_name:q.dest, destination:q.dest, departure_date:q.dep||null, pax:q.pax||1,
@@ -780,21 +776,62 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
       try{ await post(row); saved=true; }
       catch(_){ // an account whose Trips table predates the newer columns: the core fields only
         const core={}; for(const k of ['client_name','client_phone','package_name','departure_date','pax','currency','sell_price','deposit','status','notes','client_id']) core[k]=row[k];
-        try{ await post(core); saved=true; }catch(e2){ err.textContent='Could not save the quote to Trips — '+(e2?.message||e2); btn.disabled=false; return; }
+        try{ await post(core); saved=true; }catch(e2){ throw new Error('Could not save the quote to Trips — '+(e2?.message||e2)); }
       }
     }
+    return saved;
+  }
+  function quoteText(l,q){
     const when=isDay(q.dep)?short(q.dep):'';
     const money2=n=>money(n,q.cur);
-    fill([`Hi ${first(l)} 😊 Here is your quote:`, `✈️ *${q.dest}*${when?' · '+when:''}${q.pax?` · ${q.pax} traveller${q.pax===1?'':'s'}`:''}`,
+    return [`Hi ${first(l)} 😊 Here is your quote:`, `✈️ *${q.dest}*${when?' · '+when:''}${q.pax?` · ${q.pax} traveller${q.pax===1?'':'s'}`:''}`,
       `💰 Total: *${money2(q.price)}*${q.pax>1?` (${money2(Math.round(q.price/q.pax))} per person)`:''}`, q.inc?`✅ Includes: ${q.inc}`:'',
-      q.adv?`To confirm, an advance of ${money2(q.adv)} is needed.`:'', q.valid?`This price is valid till ${short(q.valid)||q.valid}.`:'', 'Shall I go ahead and book it for you?'].filter(Boolean).join('\n'));
-    quoteOpen='';
+      q.adv?`To confirm, an advance of ${money2(q.adv)} is needed.`:'', q.valid?`This price is valid till ${short(q.valid)||q.valid}.`:'', 'Shall I go ahead and book it for you?'].filter(Boolean).join('\n');
+  }
+  async function quoteStage(l){
     // The enquiry moves to Quote sent (unless it is already further along: won / lost stay).
     const curKey=statusOf(l), st=stages().find(x=>x.key===curKey);
     if(st?.outcome==='open'&&['new','first_call','not_reachable','follow_up_pending','follow_up_done'].includes(curKey)&&stages().some(x=>x.key==='quote_sent')){
       const fake=document.createElement('div'); fake.className='tv-lst'; fake.innerHTML='<select><option value="quote_sent" selected></option></select><button></button>';
       await saveStatus(l,fake.querySelector('button'));
     }
+  }
+  /* 🏔️ KMC: quotation from the chat in one step — details, message and PDF in one sheet, sent to the customer
+     as one WhatsApp message (POST /kmc/quote/send), then filed as a Quoted trip. */
+  const authHdr=()=>{ const h={...headers({})}; delete h['Content-Type']; return h; };
+  function kmcQuote(l,b){
+    if(!l) return;
+    if(isIg(l)){ toast('Quotations go out on WhatsApp — this is an Instagram chat.'); return; }
+    const read=root=>{ const v=c=>String(root.querySelector(c)?.value||'').trim();
+      return {dest:v('.q-dest'), dep:v('.q-dep'), pax:parseInt(v('.q-pax'))||0, price:Math.round(num(v('.q-price'))*100)/100, cur:(v('.q-cur')||'INR').toUpperCase(), inc:v('.q-inc'), exc:v('.q-exc'), valid:v('.q-valid'), adv:Math.round(num(v('.q-adv'))*100)/100}; };
+    const check=q=>{ if(!q.dest) throw new Error('Add the package or destination.'); if(!(q.price>0)) throw new Error('Add the price.'); if(q.adv>q.price) throw new Error('The advance is more than the total price.'); return {...q,pax:q.pax||1,lead_id:l.Id}; };
+    const d=b?dest(b):'', dp=b?dep(b):'';
+    KmcDocs.sheet({title:'Send a quotation', name:(typeof who==='function'?who(l):l.Name)||'', phone:l.Phone, file:'Quotation.pdf',
+      fields:`<label class="w">Package / destination<input class="q-dest" value="${e(d)}" placeholder="e.g. Everest Base Camp 12D" maxlength="120"></label>
+        <label>Travel date<input class="q-dep" type="date" value="${e(isDay(dp)?dp:'')}"></label><label>Travellers<input class="q-pax" type="number" inputmode="numeric" min="1" max="99" value="${e(b&&pax(b)||1)}"></label>
+        <label>Total price<input class="q-price" type="number" inputmode="decimal" min="0" step="any" value="${b&&price(b)?e(price(b)):''}"></label><label>Currency<input class="q-cur" value="${e(curOf(b))}" maxlength="3"></label>
+        <label>Advance to book<input class="q-adv" type="number" inputmode="decimal" min="0" step="any" placeholder="optional"></label><label>Valid till<input class="q-valid" type="date" value="${e(addDays(today(),3))}"></label>
+        <label class="w">Includes<textarea class="q-inc" rows="2" maxlength="600" placeholder="Permits, guide, tents, meals…"></textarea></label><label class="w">Not included<textarea class="q-exc" rows="2" maxlength="400" placeholder="optional"></textarea></label>`,
+      compose:root=>{ const q=read(root); return q.dest&&q.price>0?quoteText(l,q):''; },
+      preview:async root=>KmcDocs.send(WORKER+'/kmc/quote/preview',authHdr(),check(read(root)),true),
+      send:async({root,message})=>{ const q=check(read(root)); return {...await KmcDocs.send(WORKER+'/kmc/quote/send',authHdr(),{...q,message}),q}; },
+      done:async(r,message)=>{
+        if(r.via!=='template') try{ const m=pushLocal(l,{role:'assistant',content:message,attachment:{kind:'document',type:'application/pdf',name:'Quotation.pdf'}}); setMsgStatus(l,m,null); }catch(_){}
+        toast(`Quotation ${r.quote_no||''} ${KmcDocs.sentNote(r)}`);
+        // It is with the customer already: a problem here is only about our own records.
+        try{ const saved=await fileQuote(l,r.q); await quoteStage(l); if(saved) load(true); }catch(x){ toast('The quotation was sent, but not saved in Trips — '+(x?.message||x)); }
+      }});
+  }
+  window.lvKmcQuote=()=>{ if(typeof current!=='undefined'&&current) kmcQuote(current,primary(current)); };
+  async function saveQuote(l,b,btn){
+    const f=btn.closest('.tv-q'), v=c=>String(f.querySelector(c)?.value||'').trim(), err=f.querySelector('.err');
+    const q={dest:v('.q-dest'), dep:v('.q-dep'), pax:parseInt(v('.q-pax'))||0, price:Math.round(num(v('.q-price'))), cur:(v('.q-cur')||'INR').toUpperCase(), inc:v('.q-inc'), valid:v('.q-valid'), adv:Math.round(num(v('.q-adv')))};
+    if(!q.dest){ err.textContent='Add the package or destination.'; return; }
+    if(!(q.price>0)){ err.textContent='Add the price.'; return; }
+    btn.disabled=true; err.textContent='';
+    let saved; try{ saved=await fileQuote(l,q); }catch(x){ err.textContent=x.message; btn.disabled=false; return; }
+    fill(quoteText(l,q)); quoteOpen='';
+    await quoteStage(l);
     if(saved){ load(true); try{ toast('📤 Quote saved to Trips — check it and press Send'); }catch(_){} }
     else { paintInfoExtras(); try{ toast('Quote is in the reply box (Trips is not set up, so it was not filed)'); }catch(_){} }
   }
@@ -830,7 +867,7 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
     if(!a) return head+'<div class="tv-none">Loading…</div>';
     if(a.err) return head+`<div class="tv-none">${e(a.err)} · <a data-c="acc-retry" style="cursor:pointer;color:var(--wa-dark)">Retry</a></div>`;
     const d=a.d, cur=d.currency, T=d.totals;
-    if(!d.trips.length) return head+'<div class="tv-none">No trips with money yet.</div>';
+    if(!d.trips?.length) return head+'<div class="tv-none">No trips with money yet.</div>';
     const fmtD=x=>isDay(x)?short(x):'';
     const trips=d.trips.slice(0,5).map(t=>{
       const c=t.currency||cur, open=accForm===String(t.trip_id), canPay=d.can.receipts&&!t.cancelled&&!t.closed&&(t.balance>0||!(t.value>0));
@@ -882,6 +919,16 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
     if(btn.dataset.busy) return; btn.dataset.busy='1'; const was=btn.textContent; btn.textContent='🧾 Sending…';
     try{
       if(!t.recorded) await accPost('/travel-acc/trip/from-quote',{id:t.trip_id}).catch(x=>{ if(x?.status!==409) throw x; });
+      // KMC: the message and the invoice PDF go together, after a look at both.
+      if(isKmc()){
+        const inv=await accPost('/travel-acc/trip/invoice',{id:t.trip_id}), d=acc[String(l.Id)]?.d||{}, cur=t.currency||d.currency, url=WORKER+'/travel-acc/trip/document', doc={id:t.trip_id,kind:'invoice'};
+        btn.textContent=was; delete btn.dataset.busy;
+        KmcDocs.sheet({title:`Send invoice ${inv.invoice_no}`,name:(typeof who==='function'?who(l):l.Name)||'',phone:l.Phone,file:`Invoice-${inv.invoice_no}.pdf`,
+          message:`Hi ${first(l)}, here is invoice ${inv.invoice_no} for ${t.package||'your trip'}. Total ${money(t.value,cur)}, paid ${money(t.paid,cur)}, balance ${money(t.balance,cur)}. Thank you!`,
+          preview:()=>KmcDocs.send(url,authHdr(),{...doc,preview:true},true), send:({message})=>KmcDocs.send(url,authHdr(),{...doc,message}),
+          done:r=>{ toast(`Invoice ${inv.invoice_no} ${KmcDocs.sentNote(r)}`); accFetch(l).then(()=>accPaintForce(l)).catch(()=>{}); }});
+        return;
+      }
       const r=await accPost('/travel-acc/trip/invoice/whatsapp',{id:t.trip_id});
       if(r.ok){ try{ toast(`🧾 Invoice ${r.invoice_no} sent on WhatsApp${r.via==='template'?' (template)':''}`); }catch(_){} }
       else{ if(r.text) fill(r.text); try{ toast('🧾 Invoice '+(r.invoice_no||'')+' is in the reply box'+(r.note?' — '+r.note:'')); }catch(_){} }
@@ -1009,6 +1056,7 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
     box.onclick=ev=>{
       const t=ev.target.closest('[data-t]'); if(t){ goParent('openTrip',{tripId:t.dataset.t,leadId:l.Id}); return; }
       const c=ev.target.closest('[data-c]'); if(!c) return;
+      if(c.dataset.c==='quote'&&isKmc()){ kmcQuote(l,b); return; }
       if(c.dataset.c==='quote'){ quoteOpen=quoteOpen===String(l.Id)?'':String(l.Id); paintInfoExtras(); p.querySelector('.tv-q input')?.focus(); return; }
       if(c.dataset.c==='q-cancel'){ quoteOpen=''; paintInfoExtras(); return; }
       if(c.dataset.c==='q-save'){ saveQuote(l,b,c); return; }

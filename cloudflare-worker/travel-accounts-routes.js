@@ -12,6 +12,8 @@
    POST /travel-acc/trip/invoice {id}        issue the next invoice number
    POST /travel-acc/trip/invoice/whatsapp {id, window_closed?}  invoice link to the customer on WhatsApp
                                              (approved template, or text inside the 24-hour window — travel-invoice-wa.js)
+   POST /travel-acc/trip/document {id, kind:'invoice'|'receipt', money_id?, message, pdf?, resend?}  KMC: the
+                                             message and the PDF to the customer as one WhatsApp message (kmc-docs.js)
    GET  /travel-acc/invoice-template?refresh=1   the invoice template's Meta status (created automatically)
    POST /travel-acc/trip/close | /reopen {id}
    POST /travel-acc/lines {...}  /lines/cancel {id, reason}
@@ -41,6 +43,8 @@ import {accountCurrency,crmCurrency,booksOtherExpenses} from './books-link.js';
 import {accLedgerEnsureSchema,getSettings,ensureCoa,ledgerSync} from './accounting-core.js';
 import {tfChatScan} from './travel-accounts-chat.js';
 import {caLeadAccounts,caPackagesProLinks} from './chat-accounts.js';
+import {kmcOn,kmcTraveller} from './kmc-crm.js';
+import {kmcRecipient,kmcSendPdf,kmcPdfBytes,kmcInvoicePdf} from './kmc-docs.js';
 import {tfInvoiceToken,tfInvoiceTemplateState,tfInvoiceTemplateNote,tfInvoiceWaSend,tfInvoiceLinkLookup,tfInvoicePageHtml,tfInvoiceEnsureSchema} from './travel-invoice-wa.js';
 
 const clip=(v,n=200)=>String(v??'').replace(/[\r\n]+/g,' ').trim().slice(0,n);
@@ -142,7 +146,7 @@ export async function handleTravelAccounts(request,env,deps){
     };
 
     if(path==='/travel-acc/me' && method==='GET')
-      return json({role, can:tfCanMap(role), currency, books:{currency:AC.books, crm:AC.crm, differs:AC.differs, journals:AC.journals}, setup_needed:!settings.setup_done, methods:TF_METHODS, products:TF_PRODUCTS, branches:settings.branches, settings:tfCan(role,'settings')?{...settings, pay_link:{template:settings.pay_link.template, secret:settings.pay_link.secret?'set':''}}:{vat_rate:settings.vat_rate, vat_name:settings.vat_name, vat_on:settings.vat_on, approvals:settings.approvals, min_margin_pct:settings.min_margin_pct, bill_tolerance_pct:settings.bill_tolerance_pct},
+      return json({role, can:tfCanMap(role), kmc:kmcOn(c), currency, books:{currency:AC.books, crm:AC.crm, differs:AC.differs, journals:AC.journals}, setup_needed:!settings.setup_done, methods:TF_METHODS, products:TF_PRODUCTS, branches:settings.branches, settings:tfCan(role,'settings')?{...settings, pay_link:{template:settings.pay_link.template, secret:settings.pay_link.secret?'set':''}}:{vat_rate:settings.vat_rate, vat_name:settings.vat_name, vat_on:settings.vat_on, approvals:settings.approvals, min_margin_pct:settings.min_margin_pct, bill_tolerance_pct:settings.bill_tolerance_pct},
         agency:c.client_name||c.business_name||'', credit_method:TF_CREDIT, min_margin_pct:settings.min_margin_pct, expense_cats:TF_EXPENSE_CATS.map(([k,n])=>[k,n]), pay_link:!!settings.pay_link.template,
         agents:((await env.DB.prepare(`SELECT name FROM tf_agents WHERE client_id=? AND active=1 ORDER BY name`).bind(cid).all()).results||[]).map(a=>a.name)});
 
@@ -222,6 +226,27 @@ export async function handleTravelAccounts(request,env,deps){
       // The WhatsApp invoice template is created in the WABA now, so it is approved by the time it's needed.
       if(metaCreds){ const cr=await metaCreds(env,c,cid).catch(()=>null); if(cr) await tfInvoiceTemplateState(env,cid,cr,{create:true}); }
       const r=await getTrip(t.trip_id); return json({ok:true, invoice_no:r.invoice_no, invoice_date:r.invoice_date});
+    }
+
+    if(path==='/travel-acc/trip/document' && method==='POST'){
+      if(!kmcOn(c)||!deps.kmc) return json({error:'Not available for this account.'},403);
+      const inv=body.kind==='invoice'; if(!inv&&body.kind!=='receipt') return json({error:'Choose the invoice or a receipt.'},400);
+      need(inv?'sale_lines':'receipts'); const t=await getTrip(body.id);
+      if(!body.preview&&!String(body.message||'').trim()) return json({error:'Write the message that goes with the PDF.'},400);
+      const q=async sql=>((await env.DB.prepare(sql).bind(cid,t.trip_id).all()).results)||[];
+      const [lines,money]=await Promise.all([q(`SELECT * FROM tf_lines WHERE client_id=? AND trip_id=?`),q(`SELECT * FROM tf_money WHERE client_id=? AND trip_id=?`)]);
+      const s=tfTripSummary(t,lines,money,settings), amt=n=>`${currency} ${Number(n||0).toLocaleString('en-US',{maximumFractionDigits:2})}`;
+      const m=inv?null:money.find(x=>x.id===Number(body.money_id)&&x.kind==='receipt'&&x.status==='posted'); if(!inv&&!m) return json({error:'This receipt was not found.'},404);
+      if(inv&&!t.invoice_no) return json({error:'Issue the invoice first.'},400);
+      const no=inv?t.invoice_no:m.no, lead=await kmcRecipient(env,cid,deps.kmc,{phone:t.phone,name:t.name});
+      const traveller_no=await kmcTraveller(env,cid,{phone:t.phone,name:t.name,lead_id:lead.Id||null});
+      if(body.preview&&inv) return new Response(kmcInvoicePdf({t,lines,s,cur:currency,agency:c.client_name||c.business_name||'',traveller_no}),{headers:{'Content-Type':'application/pdf','Cache-Control':'no-store'}});
+      const pdf=body.pdf||!inv?kmcPdfBytes(body.pdf):null;
+      const out=await kmcSendPdf(env,c,sess,deps.kmc,{lead,kind:body.kind,doc_key:inv?`tf:${no}:${s.sales}:${s.balance}`:`tf:${no}`,title:`${inv?'Invoice':'Receipt'} ${no}`,message:body.message,name:`${inv?'Invoice':'Receipt'}-${no}.pdf`,
+        build:async()=>pdf||kmcInvoicePdf({t,lines,s,cur:currency,agency:c.client_name||c.business_name||'',traveller_no}),
+        template:()=>inv?{name:t.name,invoice_no:no,amount:amt(s.balance>0?s.balance:s.sales)}:{name:t.name,receipt_no:no,amount:amt(m.amount),balance:amt(s.balance)},traveller_no,by,resend:body.resend,origin:url.origin});
+      if(out.status===200) await audit(env,cid,t.trip_id,'trip',t.trip_id,`${body.kind}_whatsapp`,`${no} → ${lead.Phone} (${out.body.via==='template'?'WhatsApp template with the PDF link':'message and PDF together'})`,by);
+      return json({...out.body,no},out.status);
     }
 
     if(path==='/travel-acc/trip/invoice/whatsapp' && method==='POST'){

@@ -117,13 +117,37 @@ const KmcPhone=(()=>{
    renderTeam();render();renderLeads();
   }catch(x){b.disabled=false;err('Not saved. Check your connection and try again.')}
  }
- const css=document.createElement('style');css.textContent=`.kp-tabs{display:flex;gap:8px;overflow-x:auto;padding:0 12px 8px;scrollbar-width:none;overscroll-behavior-x:contain}.kp-tabs::-webkit-scrollbar{display:none}
+ // ── Home: quick actions and upcoming trips. Each opens straight at the job in kmc.html. ──
+ const dayText=d=>{const n=Math.round((new Date(d+'T12:00')-new Date(localDay()+'T12:00'))/864e5);return n===0?'Today':n===1?'Tomorrow':`in ${n} days`};
+ const nice=d=>new Date(d+'T12:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
+ let tripsAt=0;
+ async function trips(force){
+  if(!force&&Date.now()-tripsAt<60000)return;tripsAt=Date.now();
+  let d;try{d=await api('/kmc/data')}catch{tripsAt=0;return}
+  if(!Array.isArray(d?.departures))return;
+  let box=$id('kmcTrips');if(!box){box=document.createElement('div');box.id='kmcTrips';$id('attn').before(box)}
+  const c=d.can||{},cur=d.settings?.currency||'INR',m=n=>(cur==='INR'?'₹':cur+' ')+(Number(n)||0).toLocaleString('en-IN'),name=x=>d.trips.find(t=>t.id===x.trip_id)?.name||x.code;
+  const all=d.departures.filter(x=>x.depart_date>=localDay()&&x.status!=='Cancelled').sort((a,b)=>a.depart_date<b.depart_date?-1:1),go=h=>`onclick="openStandalone('kmc:${h}')"`;
+  const acts=[['record','do-pay','💳','Record payment'],['record','do-update','✏️','Update payment'],['money','do-dues','💰','Pending balances'],['passengers','do-pax','➕','Add passenger']].filter(a=>c[a[0]]);
+  box.innerHTML=`${acts.length?`<div class="kh-a">${acts.map(a=>`<button ${go(a[1])}><i>${a[2]}</i>${a[3]}</button>`).join('')}</div>`:''}
+   <div class="sec"><h3>Upcoming trips</h3><button ${go('trips')}>See all</button></div>
+   <div class="kh-l">${all.length?all.slice(0,4).map(x=>{const t=d.totals?.departures?.[x.id]||{},pct=t.revenue?Math.min(100,Math.round((t.received||0)*100/t.revenue)):0;
+    return`<div class="kh-t"><button class="kh-m" ${go('dep-'+Number(x.id))}><span class="kh-n"><b>${esc(name(x))}</b><em>${esc(dayText(x.depart_date))}</em></span><small>${esc(nice(x.depart_date))} · ${esc(x.code)} · ${t.passengers||0}${x.capacity?'/'+Number(x.capacity):''} passenger${t.passengers===1&&!x.capacity?'':'s'}</small>
+     ${c.money?`<span class="kh-p"><i style="width:${pct}%"></i></span><span class="kh-v"><span>Collected <b>${m(t.received)}</b></span><span>Pending <b class="${t.balance?'due':''}">${m(t.balance)}</b></span></span>`:`<small>${t.paid||0} paid · ${t.part||0} part · ${t.unpaid||0} not paid</small>`}</button>${c.money?`<button class="kh-b" ${go('money-'+Number(x.id))}>💳 Payments</button>`:''}</div>`}).join(''):'<div class="empty">No upcoming departures.</div>'}</div>`;
+ }
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)trips()});
+ addEventListener('pageshow',e=>{if(e.persisted)trips(true)}); // back from kmc.html after a payment
+ const css=document.createElement('style');css.textContent=`.kh-a{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:12px 16px 0}.kh-a button{display:flex;flex-direction:column;align-items:center;gap:4px;padding:11px 3px;border-radius:16px;border:1px solid var(--line);background:var(--bg);font-size:11.5px;font-weight:700;line-height:1.2;text-align:center;color:var(--ink)}.kh-a i{font-style:normal;font-size:20px}
+.kh-l{padding:0 16px;display:grid;gap:10px}.kh-t{border:1px solid var(--line);border-radius:18px;background:var(--bg);overflow:hidden}.kh-m{display:block;width:100%;padding:12px 14px;text-align:left;color:var(--ink)}.kh-n{display:flex;justify-content:space-between;gap:10px;font-size:15px}.kh-n b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.kh-n em{font-style:normal;flex:none;font-size:12px;font-weight:700;color:#B45309}
+.kh-m small{display:block;color:var(--muted);font-size:12.5px;margin-top:3px}.kh-p{display:block;height:6px;border-radius:4px;background:var(--surface);margin:9px 0 7px;overflow:hidden}.kh-p i{display:block;height:100%;background:#16A34A}.kh-v{display:flex;justify-content:space-between;font-size:13px;color:var(--muted)}.kh-v b{color:var(--ink)}.kh-v .due{color:#DC2626}.kh-b{display:block;width:100%;min-height:42px;border-top:1px solid var(--line);font-weight:700;font-size:13.5px;color:var(--blue)}
+.kp-tabs{display:flex;gap:8px;overflow-x:auto;padding:0 12px 8px;scrollbar-width:none;overscroll-behavior-x:contain}.kp-tabs::-webkit-scrollbar{display:none}
 .kp-tabs button{position:relative;flex:none;display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 14px;border-radius:14px;background:var(--surface);font-weight:700;font-size:13.5px;white-space:nowrap}.kp-tabs b{font-size:18px;color:var(--c)}.kp-tabs .on{background:var(--c);color:#fff}.kp-tabs .on b{color:#fff}.kp-tabs i{position:absolute;top:6px;right:6px;width:8px;height:8px;border-radius:50%;background:#DC2626}
 .kp-chip{flex:none;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:20px;padding:2px 8px;font-size:11.5px;font-weight:700;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent)}
 .kp-x{display:flex;flex-wrap:wrap;gap:4px 9px;align-items:center;margin-top:5px;font-size:12px;color:var(--muted)}.kp-x .late{color:#DC2626;font-weight:700}.lead.kp-late{box-shadow:inset 4px 0 0 #DC2626;background:color-mix(in srgb,#DC2626 5%,transparent)}
 .kp-f{min-height:36px;border:1px solid var(--line);border-radius:18px;padding:4px 13px;font-size:13px;font-weight:700}.kp-f.on{border-color:var(--blue);color:var(--blue)}.kp-flt{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 12px 12px;align-items:end}.kp-flt label{font-size:12px;color:var(--muted);min-width:0}.kp-flt select,.kp-flt input{display:block;width:100%;min-width:0;height:42px;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:0 8px;background:var(--bg);color:inherit}
 .kp-r select,.kp-r input{font-size:16px;max-width:62%;min-width:0}.kp-err{color:#DC2626;font-size:13.5px;padding:0 4px 6px}`;document.head.appendChild(css);
  api('/kmc/stages').then(d=>{if(Array.isArray(d.stages)&&d.stages.length){stages=d.stages;try{localStorage.setItem(stagesKey,JSON.stringify(stages))}catch{}render()}}).catch(()=>{});
- return{render,attempt,sheet,lists,tab:k=>{tab=k;shown=8;render()},toggle:()=>{open=!open;render()},clear:()=>{for(const k in F)F[k]='';render()},more:()=>{shown+=20;render()}};
+ trips(true);
+ return{render,trips,attempt,sheet,lists,tab:k=>{tab=k;shown=8;render()},toggle:()=>{open=!open;render()},clear:()=>{for(const k in F)F[k]='';render()},more:()=>{shown+=20;render()}};
 })();
 window.KmcPhone=KmcPhone;

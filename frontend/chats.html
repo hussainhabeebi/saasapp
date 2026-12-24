@@ -1350,12 +1350,13 @@ function buildShell(){
   <div class="popover emoji-panel hidden" id="emojiPanel"></div>
   <div class="popover canned-panel hidden" id="cannedPanel"></div>
   <div class="popover attach-menu hidden" id="attachMenu">
-   <div class="attach-lock-note hidden" id="attachLockNote">⏱ 24-hour window closed — only a <b>Template</b>${isGeneralAcct()?' or an <b>AI Proposal</b> (sent as a template with the PDF link)':''} can go now.</div>
+   <div class="attach-lock-note hidden" id="attachLockNote">⏱ 24-hour window closed — only a <b>Template</b>${isGeneralAcct()?' or an <b>AI Proposal</b> (sent as a template with the PDF link)':KmcDocs.on(clientRecord)?' or a <b>Quotation</b> (sent as a template with the PDF link)':''} can go now.</div>
    <button onclick="pickFiles('*/*')"><span class="dot" style="background:#7f66ff">${IC.doc}</span>Document</button>
    <button onclick="pickFiles('image/*,video/*')"><span class="dot" style="background:#007bfc">${IC.image}</span>Photos &amp; videos</button>
    <button onclick="pickFiles('image/*',true)"><span class="dot" style="background:#ff2e74">${IC.cam}</span>Camera</button>
    <button onclick="pickFiles('audio/*')"><span class="dot" style="background:#ff7f23">${IC.audio}</span>Audio</button>
    <button onclick="openTemplates()"><span class="dot" style="background:#02a698">${IC.tpl}</span>Template</button>
+   ${KmcDocs.on(clientRecord)?`<button onclick="closePopovers();lvKmcQuote()" id="kmcQuoteBtn"><span class="dot" style="background:#b7791f">🧾</span>Quotation</button>`:''}
    ${isTravelAcct()?`<button onclick="openAiItin()" id="aiItinBtn"><span class="dot" style="background:#0d9c93">✨</span>AI Itinerary</button>`:''}
    ${hItinOn()?`<button onclick="openHospItin()" id="hospItinBtn"><span class="dot" style="background:#0d9c93">🏨</span>${isTravelAcct()?'AI Stay Itinerary':'AI Itinerary'}</button>`:''}
    ${hLocOn()?`<div class="attach-locs" id="attachLocs">${hLocChips()}</div>`:''}
@@ -1747,7 +1748,7 @@ function updateHandoverBar(){const b=$('handoverBar');if(!b||!current)return;b.c
 // Outside the window WhatsApp drops free text, so the composer is locked to templates (notes
 // still work) instead of letting someone type a reply that will never arrive.
 function updateWindowBar(){const b=$('windowBar');if(!b||!current)return;const closed=!isIg(current)&&!windowOpen(current);b.classList.toggle('hidden',!closed);applyLock(closed)}
-function applyLock(closed){const box=$('msg'),wrap=$('inputWrap');if(!box||!wrap)return;const lock=closed&&composeMode==='reply';box.disabled=lock;wrap.classList.toggle('locked',lock);box.placeholder=lock?'Session expired — send a template to restart the chat':composeMode==='note'?'Add a private note (only your team sees this)':'Type a message';['camBtn','emojiBtn'].forEach(id=>{const x=$(id);if(x&&!isIg(current))x.disabled=lock});document.querySelectorAll('#attachMenu button').forEach(x=>{if(!/Template/.test(x.textContent)&&x.id!=='aiPropBtn')x.disabled=lock});const ln=$('attachLockNote');if(ln)ln.classList.toggle('hidden',!lock);const a=$('actionBtn');if(a)a.disabled=lock&&actionState()!=='send'}
+function applyLock(closed){const box=$('msg'),wrap=$('inputWrap');if(!box||!wrap)return;const lock=closed&&composeMode==='reply';box.disabled=lock;wrap.classList.toggle('locked',lock);box.placeholder=lock?'Session expired — send a template to restart the chat':composeMode==='note'?'Add a private note (only your team sees this)':'Type a message';['camBtn','emojiBtn'].forEach(id=>{const x=$(id);if(x&&!isIg(current))x.disabled=lock});document.querySelectorAll('#attachMenu button').forEach(x=>{if(!/Template/.test(x.textContent)&&x.id!=='aiPropBtn'&&x.id!=='kmcQuoteBtn')x.disabled=lock});const ln=$('attachLockNote');if(ln)ln.classList.toggle('hidden',!lock);const a=$('actionBtn');if(a)a.disabled=lock&&actionState()!=='send'}
 const tplCache={};let tplList=[],tplSel=null;
 const tplComp=(t,type)=>(t?.components||[]).find(c=>String(c.type||'').toUpperCase()===type);
 const tplBody=t=>tplComp(t,'BODY')?.text||'';
@@ -1840,7 +1841,7 @@ function drawAiItinPkgs(){
 }
 function pickAiItinPkg(id){
  const p=(aiItin.pkgs||[]).find(x=>String(x.id)===String(id));if(!p||aiItin.busy)return;
- aiItin.sel=p;aiItin.days=null;aiItin.traveller=null;$('aiItinMain')?.classList.add('picked');drawAiItinPkgs();drawAiItinDetail('profile');
+ aiItin.sel=p;aiItin.days=null;aiItin.traveller=null;aiItin.plan=p.plan||'';aiItin.out=null;$('aiItinMain')?.classList.add('picked');drawAiItinPkgs();drawAiItinDetail('profile');
 }
 // Traveller profile (all optional) sent with the draft so the AI tailors it: pax mix, kids' ages,
 // pace, interests and the route for multi-city trips. Kept for ↻ Regenerate; ✏️ Profile edits it.
@@ -1849,7 +1850,7 @@ function aiItinProfileForm(){
  const t=aiItin.traveller||{adults:2,children:'',infants:'',child_ages:'',pace:'',interests:[],destinations:[]};
  const custom=(t.interests||[]).filter(x=>!AI_ITIN_INTERESTS.includes(x)).join(', ');
  const paces=[['','— Not set —'],['relaxed','🐢 Relaxed — 1-2 things a day'],['balanced','⚖️ Balanced — 2-3 things a day'],['packed','⚡ Packed — 3-5 things a day']];
- return `<div class="tpl-form"><div style="font-size:13px;color:var(--muted)">Who is travelling? The AI tailors the plan to this — every field is optional.</div><div class="ai-itin-prof">
+ return `<div class="tpl-form"><label>Your itinerary (day by day)<textarea id="aiItinPlan" rows="8" maxlength="20000" placeholder="Day 1: …&#10;Day 2: …" style="width:100%;border:1px solid #d1d7db;border-radius:8px;padding:10px 12px;font-size:14px;line-height:1.45;resize:vertical">${esc(aiItin.plan||'')}</textarea></label><div style="font-size:12px;color:var(--muted);margin-top:-4px">Start each day with “Day 1”, “Day 2”… and it is used exactly as written — same places, same order, same words. Leave it empty and the AI plans the days.</div><div style="font-size:13px;color:var(--muted)">Who is travelling? The AI tailors the plan to this — every field is optional.</div><div class="ai-itin-prof">
   <label>Adults<input type="number" min="0" id="aiItinAdults" value="${esc(t.adults??'')}"></label><label>Children<input type="number" min="0" id="aiItinChildren" value="${esc(t.children??'')}"></label><label>Infants<input type="number" min="0" id="aiItinInfants" value="${esc(t.infants??'')}"></label>
   <label class="full">Kids' ages<input id="aiItinAges" placeholder="e.g. 4, 9" value="${esc(t.child_ages||'')}"></label>
   <label class="full">Pace<select id="aiItinPace">${paces.map(([v,l])=>`<option value="${v}" ${t.pace===v?'selected':''}>${l}</option>`).join('')}</select></label>
@@ -1863,7 +1864,7 @@ function aiItinReadProfile(){
   interests:[...document.querySelectorAll('#aiItinInterests input:checked')].map(c=>c.value).concat(v('aiItinInterestsMore').split(',').map(x=>x.trim()).filter(Boolean)),
   destinations:v('aiItinDests').split('\n').map(x=>x.trim()).filter(Boolean)};
 }
-function aiItinDraft(){aiItin.traveller=aiItinReadProfile();aiItinGenerate()}
+function aiItinDraft(){aiItin.traveller=aiItinReadProfile();aiItin.plan=($('aiItinPlan')?.value||'').trim();aiItinGenerate()}
 function drawAiItinDetail(state,msg){
  const el=$('aiItinDetail'),p=aiItin.sel;if(!el||!p)return;
  const head=`<div class="ai-itin-pkg"><h3>${esc(p.name)}</h3><small>${esc([p.destination,p.nights?`${p.nights} nights`:'',aiItinPrice(p)?aiItinPrice(p)+' per person':''].filter(Boolean).join(' · '))}</small></div>`;
@@ -1872,12 +1873,14 @@ function drawAiItinDetail(state,msg){
  if(state==='error'){el.innerHTML=head+`<div class="tpl-empty">AI could not draft this itinerary.<br><small>${esc(msg||'')}</small></div><div class="tpl-actions"><button class="ai-itin-btn sec" onclick="drawAiItinDetail('profile')">✏️ Profile</button><button class="ai-itin-btn sec" onclick="aiItinGenerate()">↻ Try again</button></div>`;return}
  const meals={B:'Breakfast',L:'Lunch',D:'Dinner'};
  const days=(aiItin.days||[]).map(d=>`<div class="ai-itin-day"><b>Day ${esc(d.day_no)}${d.title?' — '+esc(d.title):''}</b>${d.description?`<p>${esc(d.description)}</p>`:''}${(d.items||[]).filter(i=>i.description).length?`<ul>${d.items.filter(i=>i.description).map(i=>`<li>${i.time?`<b style="display:inline">${esc(i.time)}</b> `:''}${esc(i.description)}</li>`).join('')}</ul>`:''}${(d.meals||[]).length||d.overnight?`<div class="facts">${[(d.meals||[]).map(m=>meals[m]).filter(Boolean).join(', '),d.overnight?'🌙 '+d.overnight:''].filter(Boolean).map(esc).join(' · ')}</div>`:''}</div>`).join('');
- el.innerHTML=head+days+`<div class="tpl-form"><label>Message with the PDF<input id="aiItinCaption" value="${esc(`📄 Here is the itinerary for *${p.name}*.`)}"></label><div id="aiItinErr" style="color:#d93025;font-size:13px"></div></div><div class="tpl-actions"><button class="ai-itin-btn sec" onclick="drawAiItinDetail('profile')">✏️ Profile</button><button class="ai-itin-btn sec" onclick="aiItinGenerate()">↻ Regenerate</button><button class="ai-itin-btn" id="aiItinSendBtn" onclick="aiItinSend()">✅ Approve &amp; send</button></div>`;
+ const o=aiItin.out||{},given=o.source==='given',left=aiItin.plan!==(p.plan||'').trim()?o.notes:'';
+ const says=given?`<div id="aiItinGiven" style="margin:8px 0;padding:9px 12px;border-radius:8px;background:#e7f7ef;color:#0b5c3b;font-size:13px">✓ Your itinerary, as you wrote it.${left?`<br><b>Not part of a day, so not in the plan:</b> ${esc(left)}`:''}</div>${(o.missing||[]).length?`<div role="alert" style="margin:8px 0;padding:9px 12px;border-radius:8px;background:#fdecea;color:#8c1d18;font-size:13px"><b>Left out — check before you send:</b><br>${o.missing.map(esc).join('<br>')}<br>Add “Day 1”, “Day 2”… before each day to keep every line.</div>`:''}`:'';
+ el.innerHTML=head+says+days+`<div class="tpl-form"><label>Message with the PDF<input id="aiItinCaption" value="${esc(`📄 Here is the itinerary for *${p.name}*.`)}"></label><div id="aiItinErr" style="color:#d93025;font-size:13px"></div></div><div class="tpl-actions"><button class="ai-itin-btn sec" onclick="drawAiItinDetail('profile')">✏️ ${given?'Edit':'Profile'}</button>${given?'':'<button class="ai-itin-btn sec" onclick="aiItinGenerate()">↻ Regenerate</button>'}<button class="ai-itin-btn" id="aiItinSendBtn" onclick="aiItinSend()">✅ Approve &amp; send</button></div>`;
 }
 async function aiItinGenerate(){
  const p=aiItin.sel;if(!p)return;const seq=++aiItin.seq;aiItin.busy=true;drawAiItinDetail('loading');
- try{const d=await apiJson(WORKER+'/travel/ai-itinerary',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({package_id:p.id,...(aiItin.traveller?{traveller:aiItin.traveller}:{})})});
-  if(seq!==aiItin.seq)return;if(!Array.isArray(d.days)||!d.days.length)throw new Error('The draft had no days.');aiItin.days=d.days;drawAiItinDetail('ready')}
+ try{const d=await apiJson(WORKER+'/travel/ai-itinerary',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({package_id:p.id,...(aiItin.plan?{plan:aiItin.plan}:{}),...(aiItin.traveller?{traveller:aiItin.traveller}:{})})});
+  if(seq!==aiItin.seq)return;if(!Array.isArray(d.days)||!d.days.length)throw new Error('The draft had no days.');aiItin.days=d.days;aiItin.out=d;drawAiItinDetail('ready')}
  catch(e){if(seq===aiItin.seq)drawAiItinDetail('error',e.message)}
  finally{if(seq===aiItin.seq)aiItin.busy=false}
 }
@@ -1886,7 +1889,7 @@ async function aiItinSend(){
  const btn=$('aiItinSendBtn'),err=$('aiItinErr');const caption=($('aiItinCaption')?.value||'').trim();
  if(btn){btn.disabled=true;btn.textContent='Sending…'}if(err)err.textContent='';
  try{
-  await apiJson(WORKER+'/travel/chat-itinerary/send',{askResend:true,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lead_id:lead.Id,package_id:p.id,days,caption})});
+  await apiJson(WORKER+'/travel/chat-itinerary/send',{askResend:true,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lead_id:lead.Id,package_id:p.id,days,caption,...(aiItin.out?.source?{source:aiItin.out.source}:{})})});
   closeAiItin();
   const msg=pushLocal(lead,{role:'assistant',content:caption,attachment:{kind:'document',type:'application/pdf',name:`${p.name} itinerary.pdf`}});setMsgStatus(lead,msg,null);
   toast('✓ Itinerary sent');
@@ -3058,7 +3061,7 @@ if('serviceWorker'in navigator){navigator.serviceWorker.register('sw.js').catch(
 <script src="travellers-chat.js?v=2"></script>
 <script src="lv-ecom-cache.js?v=2"></script>
 <script src="chats-commerce.js?v=2"></script>
-<script src="kmc-docs.js?v=1"></script>
-<script src="chats-travel.js?v=9"></script>
+<script src="kmc-docs.js?v=2"></script>
+<script src="chats-travel.js?v=10"></script>
 </body>
 </html>

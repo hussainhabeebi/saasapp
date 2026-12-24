@@ -370,6 +370,10 @@ export async function kmcPassengerTraveller(env,cid,p){
   return (await q()).traveller_no;
 }
 
+// A corrected passenger name shows on the traveller record too; the ID stays.
+export const kmcTravellerRename=(env,cid,passengerId,name)=>env.DB.prepare(`UPDATE OR IGNORE kmc_travellers SET name=?, name_key=? WHERE client_id=? AND traveller_no=(SELECT traveller_no FROM kmc_passenger_traveller WHERE passenger_id=? AND client_id=?)`)
+  .bind(clip(name,120),nameKey(name),cid,Number(passengerId),cid).run();
+
 /* ── Documents: claim before sending ── */
 export async function kmcDocClaim(env,cid,{lead_id=0,kind,doc_key,title='',recipient='',by='',resend=0,traveller_no=''}){
   await kmcCrmSchema(env);
@@ -473,12 +477,24 @@ export async function kmcCrmRoute({env,c,cid,path,method,body,url,email,role,jso
 /* ── The receipt PDF (one A4 page; Helvetica, so text is Latin-1) ── */
 const enc=new TextEncoder();
 export const kmcPdfText=s=>String(s??'').replace(/₹/g,'Rs. ').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[–—]/g,'-').replace(/·/g,'|').normalize('NFC').replace(/[^\x20-\x7E]/g,'').replace(/ +/g,' ').trim();
+// draw({t(x,y,text,size,bold,rgb), box(x,y,w,h,rgb)}) → the PDF's bytes.
+export function kmcPdfFile(draw){
+  const ops=[], q=t=>kmcPdfText(t).replace(/[\\()]/g,'\\$&');
+  draw({t:(x,y,str,size=10,bold=false,rgb='0.13 0.15 0.19')=>ops.push(`BT ${rgb} rg /${bold?'F2':'F1'} ${size} Tf ${x} ${y} Td (${q(str)}) Tj ET`),
+    box:(x,y,w,h,rgb)=>ops.push(`${rgb} rg ${x} ${y} ${w} ${h} re f`)});
+  const content=ops.join('\n'), objs=['<</Type /Catalog /Pages 2 0 R>>','<</Type /Pages /Kids [3 0 R] /Count 1>>',
+    '<</Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources <</Font <</F1 5 0 R /F2 6 0 R>>>>>>',`<</Length ${content.length}>>\nstream\n${content}\nendstream`,
+    '<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>','<</Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding>>'];
+  let pdf='%PDF-1.4\n'; const offs=[]; objs.forEach((o,i)=>{ offs.push(pdf.length); pdf+=`${i+1} 0 obj\n${o}\nendobj\n`; });
+  const xref=pdf.length;
+  return enc.encode(pdf+`xref\n0 7\n0000000000 65535 f \n${offs.map(o=>`${String(o).padStart(10,'0')} 00000 n \n`).join('')}trailer\n<</Size 7 /Root 1 0 R>>\nstartxref\n${xref}\n%%EOF\n`);
+}
+// Lines of at most n characters, broken between words.
+export const kmcPdfWrap=(s,n)=>kmcPdfText(s).split(' ').reduce((a,w)=>{ const l=a.length-1; if(l>=0&&(a[l]+' '+w).length<=n) a[l]+=' '+w; else a.push(w.slice(0,n)); return a; },[]);
 export function kmcReceiptPdf({receipt:r,settings:s}){
   const cur=s.currency==='INR'?'Rs. ':`${s.currency} `, money=n=>cur+(Number(n)||0).toLocaleString('en-IN',{maximumFractionDigits:2});
   const day=v=>{ const d=new Date(String(v||'').slice(0,10)+'T12:00:00Z'); return isNaN(d)?'':d.toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'}); };
-  const ops=[], q=t=>kmcPdfText(t).replace(/[\\()]/g,'\\$&');
-  const t=(x,y,str,size=10,bold=false,rgb='0.13 0.15 0.19')=>ops.push(`BT ${rgb} rg /${bold?'F2':'F1'} ${size} Tf ${x} ${y} Td (${q(str)}) Tj ET`);
-  const box=(x,y,w,h,rgb)=>ops.push(`${rgb} rg ${x} ${y} ${w} ${h} re f`);
+  return kmcPdfFile(({t,box})=>{
   const white='1 1 1', soft='0.85 0.93 0.89';
   box(0,752,595,90,'0.12 0.36 0.28');
   t(44,806,clip(s.org_name,48),18,true,white);
@@ -505,10 +521,5 @@ export function kmcReceiptPdf({receipt:r,settings:s}){
   if(s.tax_enabled&&s.tax_rate){ t(54,y,`Includes ${s.tax_label} @ ${s.tax_rate}%: ${money(Math.round(r.amount*s.tax_rate/(100+s.tax_rate)*100)/100)}`,9); y-=14; }
   if(s.tax_enabled&&s.tax_note) t(54,y,clip(s.tax_note,105),8.5);
   t(400,78,clip(s.signatory,30),9.5,true); t(400,65,clip(s.org_name,34),8.5); t(44,40,clip(s.receipt_footer,115),8.5,false,'0.42 0.46 0.5');
-  const content=ops.join('\n'), objs=['<</Type /Catalog /Pages 2 0 R>>','<</Type /Pages /Kids [3 0 R] /Count 1>>',
-    '<</Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources <</Font <</F1 5 0 R /F2 6 0 R>>>>>>',`<</Length ${content.length}>>\nstream\n${content}\nendstream`,
-    '<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>','<</Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding>>'];
-  let pdf='%PDF-1.4\n'; const offs=[]; objs.forEach((o,i)=>{ offs.push(pdf.length); pdf+=`${i+1} 0 obj\n${o}\nendobj\n`; });
-  const xref=pdf.length;
-  return enc.encode(pdf+`xref\n0 7\n0000000000 65535 f \n${offs.map(o=>`${String(o).padStart(10,'0')} 00000 n \n`).join('')}trailer\n<</Size 7 /Root 1 0 R>>\nstartxref\n${xref}\n%%EOF\n`);
+  });
 }

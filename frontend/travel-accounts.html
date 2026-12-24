@@ -88,13 +88,18 @@ tfoot td{font-weight:700;background:#F8FBFF}
 .err{color:var(--red);font-size:12.5px;margin-top:8px;min-height:1em}
 .help{font-size:12px;color:var(--muted);margin-top:4px}
 details summary{cursor:pointer;font-weight:600;font-size:13px;color:var(--accent-ink);margin:6px 0}
-@media(max-width:640px){tfoot{display:none}main{padding:12px 10px 60px}.stat .v{font-size:19px}.cols{grid-template-columns:1fr}}
+details.more{position:relative}details.more summary{list-style:none;margin:0;color:inherit}details.more summary::-webkit-details-marker{display:none}
+details.more>div{position:absolute;right:0;bottom:calc(100% + 6px);z-index:5;min-width:250px;display:grid;gap:6px;padding:8px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 34px rgba(11,37,64,.25)}details.more>div .btn{justify-content:flex-start;text-align:left}
+@media(max-width:640px){tfoot{display:none}main{padding:12px 10px 60px}.stat .v{font-size:19px}.cols{grid-template-columns:1fr}
+  #ov{padding:8px 6px}.modal .mb{padding:12px}.modal .mb>.grid{grid-template-columns:1fr 1fr;gap:8px}.modal .stat{padding:10px 12px}
+  .mf .main{flex:1 1 100%}.mf .main~.btn,.mf .main~.more,.mf .main~.more summary{flex:1;justify-content:center}}
 </style>
 </head>
 <body>
 <nav id="tabs" style="display:none"></nav>
 <main id="app"></main>
 <div id="ov"><div id="modal"></div></div>
+<script src="kmc-docs.js?v=2"></script>
 <script src="travel-kit.js?v=2"></script>
 <script>
 const WORKER_BASE='https://leadvyne-api-proxy.leadvyne.workers.dev';
@@ -251,7 +256,7 @@ async function openTrip(id){
   const lineRow=l=>`<tr class="${l.status==='cancelled'||l.status==='rejected'?'off':''}"><td>${esc(cap(l.product))}${l.service_id?' <span class="pill m" title="Kept in step with the Trip file — change it there">🧳 trip file</span>':''}${l.mode==='agent'?' <span class="pill m" title="Only the margin is your revenue">agent</span>':''}${l.status==='pending'?' <span class="pill a">waiting approval</span>':''}${l.kind==='cost'&&l.status==='active'&&Number(l.bill_ok)===0?` <span class="pill r" title="The supplier's bill differs from the expected cost">bill ${num(l.amount)} ≠ expected ${num(l.expected)}</span>`:''}${l.bill_no&&Number(l.bill_ok)!==0?' <span class="pill g" title="Supplier bill checked">bill ✓</span>':''}<div class="muted" style="font-size:12px">${[l.kind==='cost'&&l.supplier_id?'<b>'+esc(sup.get(l.supplier_id)||'')+'</b>':'', esc(l.description||''), l.ref?esc(l.ref):'', l.bill_no?'bill '+esc(l.bill_no):'', l.fc_currency?`${esc(l.fc_currency)} ${num(l.fc_amount)} @ ${l.fx_rate}`:'', l.block_id?'from block '+esc((T.blocks.find(b=>b.id===l.block_id)||{}).name||'#'+l.block_id):'', l.due_date?'due '+fdate(l.due_date):'', l.foreign_vat?'Saudi/foreign VAT '+num(l.foreign_vat):''].filter(Boolean).join(' · ')}</div>${l.reason?`<div class="muted" style="font-size:12px">↳ ${esc(l.reason)}</div>`:''}</td>
     <td class="n">${l.list_amount>l.amount?`<s class="muted">${num(l.list_amount)}</s> `:''}${num(l.amount)}</td><td style="width:1%;white-space:nowrap">${l.kind==='cost'&&l.status==='active'&&!closed&&can('costs')?`<button class="btn sm" onclick="billCheck(${l.id})" aria-label="Supplier bill" title="Enter the supplier's actual bill">🧾</button> `:''}${l.kind==='cost'&&Number(l.bill_ok)===0&&can('approve_bills')?`<button class="btn sm" onclick="billAccept(${l.id})" title="Accept the difference">Accept</button> `:''}${clip('line',l.id)} ${!closed&&can('cancel')&&['active','pending'].includes(l.status)?`<button class="btn sm d" onclick="cancelLine(${l.id})" aria-label="Cancel line">✕</button>`:''}</td></tr>`;
   const moneyRow=m=>`<tr class="${m.status==='cancelled'||m.status==='rejected'?'off':''}"><td><span class="mono">${esc(m.no)}</span> ${m.kind==='refund'?'<span class="pill r">refund</span>':''}${m.status==='pending'?' <span class="pill a">waiting approval</span>':''}${m.bank_line_id?' <span class="pill g" title="Matched to the bank statement">bank ✓</span>':''}<div class="muted" style="font-size:12px">${fdate(m.date)} · ${esc(m.method)}${m.ref?' · '+esc(m.ref):''}${m.note?' · '+esc(m.note):''} · ${esc(m.created_by)}</div>${m.reason?`<div class="muted" style="font-size:12px">↳ ${esc(m.reason)}</div>`:''}</td>
-    <td class="n">${m.kind==='refund'?'−':''}${num(m.amount)}</td><td style="width:1%;white-space:nowrap">${m.status==='posted'&&m.kind==='receipt'?`<button class="btn sm" onclick="printReceipt(${m.id})" aria-label="Print receipt">🖨️</button><button class="btn sm" onclick="sendReceiptPdf(${m.id})" aria-label="Receipt PDF to WhatsApp" title="Receipt PDF → WhatsApp">📤</button>`:''} ${clip('money',m.id)}${!closed&&can('cancel')&&['posted','pending'].includes(m.status)?` <button class="btn sm d" onclick="cancelMoney(${m.id})" aria-label="Cancel">✕</button>`:''}</td></tr>`;
+    <td class="n">${m.kind==='refund'?'−':''}${num(m.amount)}</td><td style="width:1%;white-space:nowrap">${m.status==='posted'&&m.kind==='receipt'?`<button class="btn sm" onclick="printReceipt(${m.id})" aria-label="Print receipt">🖨️</button>${S.me.kmc?`<button class="btn sm" onclick="sendDoc('receipt',${m.id})" aria-label="Send receipt on WhatsApp" title="Send the receipt PDF with a message">💬</button>`:`<button class="btn sm" onclick="sendReceiptPdf(${m.id})" aria-label="Receipt PDF to WhatsApp" title="Receipt PDF → WhatsApp">📤</button>`}`:''} ${clip('money',m.id)}${!closed&&can('cancel')&&['posted','pending'].includes(m.status)?` <button class="btn sm d" onclick="cancelMoney(${m.id})" aria-label="Cancel">✕</button>`:''}</td></tr>`;
   const box=(l,v,cls)=>`<div class="stat ${cls||''}"><div class="l">${l}</div><div class="v" style="font-size:18px">${v}</div></div>`;
   openModal(`<div class="mh"><h3>${esc(t.name||'Trip #'+t.trip_id)} · ${esc(t.package||'')}</h3>${statusPill(t.status)}${closed?'<span class="pill m">closed</span>':''}<button class="btn sm" onclick="closeModal()">✕</button></div>
   <div class="mb">
@@ -278,8 +283,9 @@ async function openTrip(id){
       <table>${T.audit.map(a=>`<tr><td class="muted" style="white-space:nowrap;font-size:12px">${fdt(a.at)}</td><td style="font-size:12.5px"><b>${esc(cap(a.action))}</b> ${esc(a.detail)} <span class="muted">— ${esc(a.by)}</span></td></tr>`).join('')||'<tr><td class="muted">No changes yet</td></tr>'}</table>
     </details>
   </div>
-  <div class="mf">${s.sales>0?`<button class="btn" onclick="printInvoice()">🖨️ ${t.invoice_no?'Invoice':'Issue invoice'}</button>`:''}${s.sales>0&&t.phone&&can('sale_lines')?`<button class="btn" id="invWaBtn" onclick="sendInvoiceWa()" title="Sends the invoice link from your WhatsApp Business number — works inside and after the 24-hour window">📲 Invoice on WhatsApp</button>`:''}${s.sales>0?`<button class="btn" onclick="sendInvoicePdf()" title="The invoice as a PDF, sent from your own WhatsApp (share sheet on a phone; on a computer it downloads and opens the chat)">📤 Invoice PDF → WhatsApp</button>`:''}${s.balance>0&&t.phone?`<button class="btn" onclick="remindOne()">💬 Remind balance</button>`:''}${T.pay_link?`<button class="btn" onclick="sendPayLink()">🔗 Payment link</button>`:''}
-    ${closed?(can('reopen_trip')?'<button class="btn" onclick="tripClose(false)">Reopen</button>':''):(can('close_trip')?'<button class="btn" onclick="tripClose(true)">🔒 Close trip</button>':'')}</div>`);
+  <div class="mf">${S.me.kmc?`${s.sales>0&&can('sale_lines')?`<button class="btn p main" onclick="sendDoc('invoice')">💬 Send invoice + message</button>`:''}${s.balance>0&&t.phone?`<button class="btn" onclick="remindOne()">⏰ Remind balance</button>`:''}
+    <details class="more"><summary class="btn">⋯ More</summary><div>${s.sales>0?`<button class="btn" onclick="printInvoice()">🖨️ ${t.invoice_no?'Print invoice':'Issue & print invoice'}</button><button class="btn" onclick="sendInvoicePdf()">📤 Invoice PDF from my own WhatsApp</button>`:''}${T.pay_link?`<button class="btn" onclick="sendPayLink()">🔗 Payment link</button>`:''}${closed?(can('reopen_trip')?'<button class="btn" onclick="tripClose(false)">Reopen trip</button>':''):(can('close_trip')?'<button class="btn" onclick="tripClose(true)">🔒 Close trip</button>':'')}</div></details></div>`:`${s.sales>0?`<button class="btn" onclick="printInvoice()">🖨️ ${t.invoice_no?'Invoice':'Issue invoice'}</button>`:''}${s.sales>0&&t.phone&&can('sale_lines')?`<button class="btn" id="invWaBtn" onclick="sendInvoiceWa()" title="Sends the invoice link from your WhatsApp Business number — works inside and after the 24-hour window">📲 Invoice on WhatsApp</button>`:''}${s.sales>0?`<button class="btn" onclick="sendInvoicePdf()" title="The invoice as a PDF, sent from your own WhatsApp (share sheet on a phone; on a computer it downloads and opens the chat)">📤 Invoice PDF → WhatsApp</button>`:''}${s.balance>0&&t.phone?`<button class="btn" onclick="remindOne()">💬 Remind balance</button>`:''}${T.pay_link?`<button class="btn" onclick="sendPayLink()">🔗 Payment link</button>`:''}
+    ${closed?(can('reopen_trip')?'<button class="btn" onclick="tripClose(false)">Reopen</button>':''):(can('close_trip')?'<button class="btn" onclick="tripClose(true)">🔒 Close trip</button>':'')}</div>`}`);
   if(!closed) addKind(document.querySelector('#addSeg button')?.dataset.k||'receipt');
 }
 function addKind(k){
@@ -458,6 +464,17 @@ async function invoiceDoc(){
     body:`<p><b>${esc(t.name)}</b>${t.phone?' · '+esc(t.phone):''}<br>Date: ${fdate(t.invoice_date)} · Trip: ${esc(t.package||'')} ${t.depart_date?'· travels '+fdate(t.depart_date):''} · ${t.pax} pax</p>
     <table><tr><th>Description</th><th class="n">Amount (${esc(cur())})</th></tr>${sale.map(l=>`<tr><td>${esc(cap(l.product))}${l.description?' — '+esc(l.description):''}${l.list_amount>l.amount?` <small>(discount ${num(l.list_amount-l.amount)})</small>`:''}</td><td class="n">${num(l.amount)}</td></tr>`).join('')}
     <tr class="tot"><td>Total${s.vat?` (incl. ${esc(S.me.settings?.vat_name||'VAT')} ${num(s.vat)})`:''}</td><td class="n">${num(s.sales)}</td></tr><tr><td>Received</td><td class="n">${num(s.received)}</td></tr><tr class="tot"><td>Balance due</td><td class="n">${num(s.balance)}</td></tr></table>`};
+}
+/* 🏔️ KMC: one sheet with the message and the PDF, one Send — the customer gets both in one WhatsApp message. */
+async function sendDoc(kind,id){
+  const d=kind==='invoice'?await invoiceDoc():receiptDoc(id); if(!d) return;
+  const t=T.trip, file=d.title.replace(/[^\w.-]+/g,'-')+'.pdf'; let pdf=null; const make=()=>pdf||(pdf=docPdf(d.title,d.body).catch(e=>{ pdf=null; throw e; }));
+  const b64=b=>new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(String(r.result).split(',')[1]); r.onerror=()=>rej(new Error('Could not read the PDF')); r.readAsDataURL(b); });
+  make().catch(()=>{});
+  KmcDocs.sheet({title:`Send ${d.title}`,name:d.name,phone:d.phone,file,message:d.text,preview:make,
+    send:async({message})=>KmcDocs.send(WORKER_BASE+'/travel-acc/trip/document',{Authorization:'Bearer '+token},{id:t.trip_id,kind,money_id:id,message,pdf:await b64(await make())}),
+    other:{label:'Use my own WhatsApp',run:m=>sendPdf(d.title,d.body,{...d,text:m})},
+    done:r=>{ MEMO.clear(); S.cache={}; toast(`${d.title} ${KmcDocs.sentNote(r)}`); openTrip(t.trip_id); }});
 }
 async function printInvoice(){ const d=await invoiceDoc(); if(d) printDoc(d.title,d.body); }
 async function sendInvoicePdf(){ const d=await invoiceDoc(); if(d) sendPdf(d.title,d.body,d); }

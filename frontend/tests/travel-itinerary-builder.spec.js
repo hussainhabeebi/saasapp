@@ -178,6 +178,27 @@ test('✨ AI Itinerary on a package opens the builder with the drafted days and 
   await expect(page.locator('#aiItinDraftBtn')).toBeEnabled();
 });
 
+test('✨ AI Itinerary: the day plan in the package notes goes to the builder as written', async ({ page }) => {
+  let sent = null;
+  await page.route('**/*', (route) => {
+    const u = route.request().url();
+    if (u.startsWith('file://')) return route.continue();
+    if (u.includes('/travel/ai-itinerary')) { sent = JSON.parse(route.request().postData());
+      return route.fulfill({ json: { source: 'given', notes: 'Bring boots', missing: [], days: [{ day_no: 1, title: 'Kathmandu', items: [{ type: 'activity', description: 'Rest day', image: '' }] }, { day_no: 2, title: 'Lukla', items: [] }] } }); }
+    return route.abort();
+  });
+  await page.goto(pageUrl);
+  await page.waitForFunction(() => typeof pkgAiItinerary === 'function');
+  await page.evaluate(() => { _taPackages = [{ Id: 9, name: 'EBC', destination: 'Nepal', nights: 5, notes: 'Bring boots\nDay 1: Kathmandu\nRest day\nDay 2: Lukla' }, { Id: 10, name: 'Bali', nights: 3, notes: 'Full day tours' }]; pkgAiItinerary(10); });
+  await expect(page.locator('#aiItinPlan')).toHaveValue('');
+  await page.evaluate(() => pkgAiItinerary(9));
+  await expect(page.locator('#aiItinPlan')).toHaveValue(/Day 1: Kathmandu/);
+  await page.locator('#aiItinDraftBtn').click();
+  await expect(page.locator('#itinModalTitle')).toHaveText('New Itinerary');
+  await expect.poll(() => page.evaluate(() => [_itinDays.map((d) => d.title), $id('itinNotes').value])).toEqual([['Kathmandu', 'Lukla'], 'Bring boots']);
+  expect(sent.plan).toContain('Day 2: Lukla');
+});
+
 test('a rejected itinerary save shows NocoDB\'s reason, not just the status', async ({ page }) => {
   await page.route('**/*', (route) => {
     const r = route.request(); const u = r.url();
