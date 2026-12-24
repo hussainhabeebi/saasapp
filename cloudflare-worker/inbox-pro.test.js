@@ -255,6 +255,7 @@ describe('direct messages reach the Chats thread', ()=>{
     const mirrored=[], logs=[];
     deps.mirrorMessage=async (env, c, m, {dry=false}={})=>{ if(dry) return {lead_id:5, seen:mirrored.some(x=>x.msg_id===m.msg_id), added:false}; mirrored.push(m); return {lead_id:5, seen:false, added:true}; };
     deps.logRoute=async (env, cid, phone, convId, reason, detail)=>{ logs.push({reason, detail}); };
+    deps.earlyInbound=async ()=>true;
     deps.burstWaitMs=async ()=>20000;
     const t=Math.floor(Date.now()/1000);
     const body=metaBody([{from:'919999988888', id:'wamid.M1', type:'text', text:{body:'Option 1'}, timestamp:String(t)}]);
@@ -273,7 +274,7 @@ describe('direct messages reach the Chats thread', ()=>{
     // Settings → Recent direct messages: both shown as in Chats, the customer's with its timing.
     const recent=await ipDirectRecent(env, deps, CLIENT);
     assert.deepEqual(recent.messages.map(m=>[m.dir, m.in_chats, m.lead_id]), [['out', true, 5], ['in', true, 5]]);
-    assert.match(recent.messages[1].timing, /First reply/);
+    assert.match(recent.messages[1].timing, /^In Chats \d+ s after the customer's message · First reply/);
     assert.equal(recent.burst_wait_s, 20);
   });
   test('a customer photo is copied to storage on arrival, so it still opens after Meta drops it', async ()=>{

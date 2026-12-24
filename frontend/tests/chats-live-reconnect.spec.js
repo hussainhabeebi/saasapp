@@ -41,3 +41,29 @@ test('silent death reconnects; healthy, late or never-answering sockets are kept
   });
   expect(out).toEqual({ pinged: 1, oldServer: 0, late: 0, pings: 2, dead: 1, closed: true, syncs: 2, since: '2026-12-23T10:00:20.000Z' });
 });
+
+test('a lost live event: the open page still shows the message within 10 s, one small request at a time', async ({ page }) => {
+  let rows = []; const calls = [];
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.protocol === 'file:') return route.continue();
+    if (url.pathname.endsWith('/session/me')) return route.fulfill({ json: { email: 'a@b.test', client: { authentik_email: 'a@b.test' } } });
+    if (url.searchParams.has('updated_since')) { calls.push('list'); return route.fulfill({ json: { rows } }); }
+    if (url.pathname.endsWith('/chats/v2/counts')) { calls.push('counts'); return route.fulfill({ json: {} }); }
+    if (/\/records$/.test(url.pathname)) return route.fulfill({ json: { list: [] } });
+    return route.abort();
+  });
+  await page.goto(chatsUrl, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#app')).toBeVisible();
+  await page.evaluate(() => { V2 = true; ws = { readyState: 1, send() {}, close() {} }; rowsUpdatedAt = '2026-12-24T10:00:00.000Z'; });
+  calls.length = 0;
+  await page.evaluate(() => { lastSyncAt = 0; return runSync(true); });
+  expect(calls).toEqual(['list']);
+  rows = [{ lead_id: 9, name: 'Asha', phone: '919', last_message_at: '2026-12-24T10:00:05.000Z', last_message_dir: 'in', updated_at: '2026-12-24T10:00:05.000Z' }];
+  await page.evaluate(() => { lastSyncAt = Date.now() - 10000; wsCheck(); });
+  await expect.poll(() => page.evaluate(() => leads.some((l) => String(l.Id) === '9'))).toBe(true);
+  await expect.poll(() => calls).toEqual(['list', 'list', 'counts']);
+  // The overlap returns the same row again: nothing is redrawn or counted.
+  await page.evaluate(() => { lastSyncAt = 0; return runSync(true); });
+  expect(calls).toEqual(['list', 'list', 'counts', 'list']);
+});

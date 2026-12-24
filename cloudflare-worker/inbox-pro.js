@@ -167,6 +167,7 @@ const SCHEMA=[
   `CREATE TABLE IF NOT EXISTS ip_kv (k TEXT PRIMARY KEY, v TEXT NOT NULL, at INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS ip_mirror_queue (msg_id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL, due_at INTEGER NOT NULL)`,
   // When Leadvyne got a customer's message from Meta, and when it handed it to the bot.
+  `CREATE TABLE IF NOT EXISTS ip_shown (msg_id INTEGER PRIMARY KEY, shown_ms INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS ip_timing (msg_id INTEGER PRIMARY KEY, received_ms INTEGER NOT NULL DEFAULT 0, handed_ms INTEGER NOT NULL DEFAULT 0)`,
 ];
 const ready=new WeakMap();
@@ -263,11 +264,18 @@ async function graphJson(path, token, {method='GET', body}={}){
 }
 
 // ── Direct conversations and messages (the Leadvyne-side WhatsApp thread) ────────────────────────
-export async function ipConvFor(env, cid, phone, name='', inbox=''){
+export async function ipConvFor(env, cid, phone, name='', inbox='', {adoptMain=false}={}){
   phone=digits(phone); inbox=String(inbox||'');
   if(!phone) return null;
-  await env.DB.prepare('INSERT OR IGNORE INTO ip_convs (client_id, inbox_id, phone, name, created_at) VALUES (?,?,?,?,?)').bind(Number(cid), inbox, phone, clip(name, 120), nowIso()).run();
-  const r=await env.DB.prepare('SELECT * FROM ip_convs WHERE client_id=? AND inbox_id=? AND phone=?').bind(Number(cid), inbox, phone).first();
+  const find=()=>env.DB.prepare('SELECT * FROM ip_convs WHERE client_id=? AND inbox_id=? AND phone=?').bind(Number(cid), inbox, phone).first();
+  // Nearly always there already: one read, no writes, before the message can show.
+  let r=await find();
+  if(!r){
+    // Conversations stored before under the main number's '' key move onto it when the customer writes again.
+    if(adoptMain&&inbox) await env.DB.prepare(`UPDATE ip_convs SET inbox_id=? WHERE client_id=? AND inbox_id='' AND phone=?`).bind(inbox, Number(cid), phone).run().catch(()=>{});
+    await env.DB.prepare('INSERT OR IGNORE INTO ip_convs (client_id, inbox_id, phone, name, created_at) VALUES (?,?,?,?,?)').bind(Number(cid), inbox, phone, clip(name, 120), nowIso()).run();
+    r=await find();
+  }
   if(r&&name&&r.name!==name) await env.DB.prepare('UPDATE ip_convs SET name=? WHERE id=?').bind(clip(name, 120), r.id).run().catch(()=>{});
   return r?{...r, conv_id:IP_CONV_BASE+Number(r.id)}:null;
 }
@@ -710,16 +718,21 @@ async function mirrorRow(env, deps, c, row, {leads=new Map(), dry=false}={}){
 async function replyTiming(env, row){
   const inAt=Number(row.created_at)*1000;
   const t=await env.DB.prepare('SELECT received_ms, handed_ms FROM ip_timing WHERE msg_id=?').bind(IP_MSG_BASE+Number(row.id)).first().catch(()=>null);
+  const shown=await env.DB.prepare('SELECT shown_ms FROM ip_shown WHERE msg_id=?').bind(IP_MSG_BASE+Number(row.id)).first().catch(()=>null);
   const out=await env.DB.prepare(`SELECT id, created_at FROM ip_msgs WHERE conv_id=? AND dir='out' AND private=0 AND id>? ORDER BY id LIMIT 1`).bind(row.conv_id, row.id).first().catch(()=>null);
   const later=await env.DB.prepare(`SELECT id FROM ip_msgs WHERE conv_id=? AND dir='in' AND id>?${out?' AND id<?':''} LIMIT 1`).bind(row.conv_id, row.id, ...(out?[out.id]:[])).first().catch(()=>null);
   const sec=ms=>Math.max(0, Math.round(ms/1000));
   const outAt=out?Number(out.created_at)*1000:null;
-  return {superseded:!!later, total:outAt!=null?sec(outAt-inAt):null,
+  return {superseded:!!later, shown:shown?.shown_ms?sec(shown.shown_ms-inAt):null, total:outAt!=null?sec(outAt-inAt):null,
     to_leadvyne:t?.received_ms?sec(t.received_ms-inAt):null,
     to_bot:t?.received_ms&&t?.handed_ms?sec(t.handed_ms-t.received_ms):null,
     bot:outAt!=null&&(t?.handed_ms||t?.received_ms)?sec(outAt-(t.handed_ms||t.received_ms)):null};
 }
 function timingText(tm, wait){
+  const text=replyText(tm, wait);
+  return tm.shown!=null?`In Chats ${tm.shown} s after the customer's message · ${text}`:text;
+}
+function replyText(tm, wait){
   if(tm.total==null) return 'No reply sent within 75 s of the customer\'s message';
   const parts=[tm.to_leadvyne!=null?`WhatsApp → Leadvyne ${tm.to_leadvyne} s`:'', tm.to_bot!=null?`Leadvyne → bot ${tm.to_bot} s`:'',
     tm.bot!=null?`bot ${tm.bot} s${wait?` (incl. up to ${wait} s waiting for the customer to finish typing)`:''}`:''].filter(Boolean);
@@ -976,9 +989,7 @@ async function ipInbound(env, deps, c, m, contacts, origin, ctx, inbox=''){
   // number even after the account's main number changes. Conversations stored before under the
   // main number's '' key are moved onto it when that number hears from the customer again.
   inbox=String(inbox||'');
-  if(inbox&&inbox===mainInbox(c)) await env.DB.prepare(`UPDATE ip_convs SET inbox_id=? WHERE client_id=? AND inbox_id='' AND phone=?
-    AND NOT EXISTS (SELECT 1 FROM ip_convs x WHERE x.client_id=? AND x.inbox_id=? AND x.phone=?)`).bind(inbox, cid, phone, cid, inbox, phone).run().catch(()=>{});
-  const conv=await ipConvFor(env, cid, phone, contactName, inbox);
+  const conv=await ipConvFor(env, cid, phone, contactName, inbox, {adoptMain:inbox===mainInbox(c)});
   if(!conv) throw new Error('conversation not stored');
   const mediaObj=m[m.type]&&m[m.type].id?m[m.type]:null;
   const media=mediaObj?{id:String(mediaObj.id), type:m.type==='sticker'?'image':m.type, mime:mediaObj.mime_type||'', filename:mediaObj.filename||''}:null;
@@ -990,12 +1001,15 @@ async function ipInbound(env, deps, c, m, contacts, origin, ctx, inbox=''){
   const msgId=await msgInsert(env, {client_id:cid, conv_id:conv.conv_id, dir:'in', wamid:m.id, kind:media?media.type:m.type, content:text, media, status:'', at});
   if(!msgId) return; // Meta redelivered a message we already have
   // Queued first: whatever stops the steps below, the message is still checked into the Chats thread.
-  await mirrorLater(env, cid, msgId);
+  const queued=mirrorLater(env, cid, msgId);
   // A text shows in the CRM chat now: nothing slow (client lookups, the bot's turn) runs before it.
   if(m.type==='text'&&text&&deps.earlyInbound){
-    const early=Promise.resolve().then(()=>deps.earlyInbound(env, c, {convId:conv.conv_id, phone, text, inboxId:conv.inbox_id||'', name:contactName})).catch(e=>console.error('[inbox-pro] early', e?.message||e));
+    const early=Promise.resolve().then(()=>deps.earlyInbound(env, c, {convId:conv.conv_id, phone, text, inboxId:conv.inbox_id||'', name:contactName}))
+      .then(ok=>ok?env.DB.prepare('INSERT OR IGNORE INTO ip_shown (msg_id, shown_ms) VALUES (?,?)').bind(msgId, Date.now()).run():null)
+      .catch(e=>console.error('[inbox-pro] early', e?.message||e));
     if(ctx?.waitUntil) ctx.waitUntil(early); else await early;
   }
+  await queued;
   await env.DB.prepare('UPDATE ip_convs SET last_in_wamid=?, last_in_at=? WHERE id=?').bind(m.id, Date.now(), conv.id).run().catch(()=>{});
   if(unsupported) return;
   await env.DB.prepare('INSERT OR IGNORE INTO ip_timing (msg_id, received_ms) VALUES (?,?)').bind(msgId, Number(m.__received)||Date.now()).run().catch(()=>{});

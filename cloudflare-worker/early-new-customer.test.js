@@ -112,3 +112,10 @@ test('through the real webhook: one lead, one message, first-contact fields set,
   assert.equal(await engineUndoEarlyNew(h.env, '7', PHONE, state), false);
   assert.equal(h.leads().length, 1);
 }));
+
+test('leads database hanging: the early save gives up instead of waiting for it', async()=>{
+  const { _resetNcHealth }=await import('./worker.js');
+  const orig=globalThis.fetch; globalThis.fetch=(u, o={})=>new Promise((_, rej)=>o.signal?.addEventListener('abort', ()=>rej(Object.assign(new Error('aborted'), {name:'AbortError'}))));
+  try{ const h=setup(), t=Date.now(); await early(h); assert.ok(Date.now()-t<10000, `${Date.now()-t} ms`); }
+  finally{ globalThis.fetch=orig; _resetNcHealth(); }
+});

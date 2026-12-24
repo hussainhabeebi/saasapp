@@ -4758,7 +4758,7 @@ async function engineEnsureEarlyNew(env){
   await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_engine_early_new_lead ON engine_early_new (lead_id)`).run();
   earlyNewReady=env.DB;
 }
-const EARLY_NEW_TTL_MS=24*60*60*1000;
+const EARLY_NEW_TTL_MS=24*60*60*1000, EARLY_LOOKUP_MS=4000;
 async function engineEarlyNewByLead(env, leadId){
   // Never in the way of saving a message.
   try{ return await env.DB.prepare(`SELECT client_id, phone FROM engine_early_new WHERE lead_id=? AND hooked=0 AND at>=?`).bind(Number(leadId), Date.now()-EARLY_NEW_TTL_MS).first(); }catch(e){ return null; }
@@ -4772,8 +4772,11 @@ export async function engineEarlyCreateLead(env, c, parsed){
   if(c.test_mode==='Yes' && c.test_phone && phone!==String(c.test_phone).replace(/[^0-9]/g,'')) return null;
   if(await fpIsAdminPhone(env, String(c.Id), phone).catch(()=>true)) return null;
   // The bot's own lookup, so "new" means the same thing here. Unsure → the turn decides.
-  const state=await engineGetLeadState(env, String(c.Id), phone);
-  if(!state.lead) await engineAdoptLeadBySameNumber(env, String(c.Id), state, phone);
+  // NocoDB slow → not waited for (it may take 25 s): the turn decides then too.
+  let timer;
+  const look=async()=>{ const s=await engineGetLeadState(env, String(c.Id), phone); if(!s.lead) await engineAdoptLeadBySameNumber(env, String(c.Id), s, phone); return s; };
+  const state=await Promise.race([look(), new Promise(r=>{ timer=setTimeout(()=>r(null), EARLY_LOOKUP_MS); })]).finally(()=>clearTimeout(timer));
+  if(!state) return null;
   if(state.leadId) return {Id:state.leadId};
   if(state.lead || state.lookupFailed) return null;
   await engineEnsureEarlyNew(env);
@@ -4818,13 +4821,18 @@ export async function engineEarlyInbound(env, c, body, parsed, {findLead=(env, c
   let lead=await findLead(env, Number(c.Id), body, 'Id');
   if(!lead?.Id && createNew) lead=await engineEarlyCreateLead(env, c, parsed);
   if(!lead?.Id) return false; // the bot's turn creates the lead and writes the message
-  const waiting=lead.isNew||!!await engineEarlyNewByLead(env, lead.Id);
   const leadId=Number(lead.Id), text=String(parsed.text).trim(), now=Date.now();
   // Already in the thread (the turn finished first, or a redelivery).
-  const dup=await env.DB.prepare(`SELECT 1 FROM lead_messages WHERE lead_id=? AND role='user' AND content=? AND ts>=? LIMIT 1`)
-    .bind(leadId, text, new Date(now-120000).toISOString()).first().catch(()=>null);
+  // Side by side: when the database is busy every step in a row can cost seconds.
+  const [dup, mark]=await Promise.all([
+    env.DB.prepare(`SELECT 1 FROM lead_messages WHERE lead_id=? AND role='user' AND content=? AND ts>=? LIMIT 1`)
+      .bind(leadId, text, new Date(now-120000).toISOString()).first().catch(()=>null),
+    lead.isNew?true:engineEarlyNewByLead(env, leadId),
+    engineEnsureEarlySchema(env),
+    chatsV2Ready(env).catch(()=>false),
+  ]);
   if(dup) return false;
-  await engineEnsureEarlySchema(env);
+  const waiting=!!mark;
   await env.DB.prepare(`INSERT INTO lead_msg_early (lead_id, content, at) VALUES (?,?,?)`).bind(leadId, text, now).run();
   await d1InsertLeadMessage(env, leadId, Number(c.Id), {role:'user', content:text, ts:new Date(now).toISOString(), inbox_id:String(parsed.inboxId||''), early:waiting?'new':true});
   if(lead.isNew){
