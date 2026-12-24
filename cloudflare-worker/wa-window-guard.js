@@ -70,6 +70,7 @@ export function staleWindowText(lastInAt, original){
 // After a failed receipt for an outgoing message (Chatwoot id `cwId`, posted to `convId`).
 // deps: {loadLead(env, clientId, leadId), currentConv(c, lead, deadConvId), postText(c, convId, text)
 //        → Response, metaSend(env, c, clientId, inboxId, phone, message) → {ok, wamid},
+//        directConv(env, c, clientId, leadId, deadConvId, inbox) → conv id | '',
 //        loadFile(attachment) → File | null, postFile(c, convId, file, caption) → Response,
 //        metaSendFile(env, c, clientId, inboxId, phone, file, {caption, voice}) → {ok, wamid},
 //        isInstagram(phone), saveConv(env, leadId, convId), broadcast(env, clientId, evt)}
@@ -104,8 +105,9 @@ export async function waWindowGuard(env, deps, c, {cwId, convId, error}){
   const lead=file||(row.kind==='text'&&text)?await deps.loadLead(env, clientId, leadId).catch(()=>null):null;
   if(lead){
     const inbox=win.inbox||String(lead.InboxId||'');
-    // 1. The customer's current Chatwoot conversation on the number they wrote to.
-    const conv=await deps.currentConv(c, {...lead, InboxId:inbox}, convId).catch(()=>0);
+    // 1. Their direct conversation when the number is on Leadvyne direct, else their current
+    //    Chatwoot conversation, on the number they wrote to.
+    const conv=await deps.directConv?.(env, c, clientId, leadId, convId, inbox).catch(()=>'')||await deps.currentConv(c, {...lead, InboxId:inbox}, convId).catch(()=>0);
     if(conv){
       const r=await (file?deps.postFile(c, conv, file, text):deps.postText(c, conv, text)).catch(()=>null);
       if(r?.ok){

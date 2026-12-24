@@ -913,5 +913,7 @@ voice notes or files; and after a rescue straight to WhatsApp the chat kept poin
 conversation, so the next message (and Retry) failed the same way.
 **Fix:** Before sending, an open window with Chatwoot's `can_reply:false` (or a refusal in the last
 day, `wa_stale_convs`) sends to the customer's current conversation, else straight to WhatsApp.
+A chat that began in Chatwoot on a number now on Leadvyne direct is moved to its direct
+conversation on the next send (`chatDirectConvId`), so Chatwoot is not involved at all.
 The resend after a refusal now covers one-file messages too. A timeout is never sent twice.
-**Tested:** `wa-window-guard.test.js`, `chat-send-recovery.test.js`.
+**Tested:** `wa-window-guard.test.js`, `chat-send-recovery.test.js`, `inbox-pro.test.js`.

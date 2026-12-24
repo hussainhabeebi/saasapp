@@ -5295,6 +5295,22 @@ export async function chatLeadNumbers(env, c, lead){
   for(const n of out){ const k=n.phone.replace(/\D/g,'')||`inbox:${n.inbox_id}`; const prev=byPhone.get(k); if(!prev||(n.current&&!prev.current)||(n.active&&!prev.active&&!prev.current)) byPhone.set(k, n); }
   return [...byPhone.values()];
 }
+// A chat that began in Chatwoot, on a number that has since moved to Leadvyne direct (Inbox Pro):
+// its direct conversation id, saved on the lead, so replies never go through the old Chatwoot
+// conversation. '' when the number is not direct (or it isn't known which number it is).
+export async function chatDirectConvId(env, c, clientId, leadId, convId, inboxId=''){
+  if(!env?.DB||!Number(leadId)||ipIsDirectConvId(convId)) return '';
+  if(!(await ipState(env, clientId).catch(()=>null))?.enabled) return '';
+  let row=await env.DB.prepare('SELECT phone, inbox_id FROM conversations WHERE lead_id=? AND client_id=?').bind(Number(leadId), Number(clientId)).first().catch(()=>null);
+  if(!row?.phone){ const l=await chatSendLoadLead(env, clientId, leadId); row=l?{phone:l.Phone, inbox_id:l.InboxId}:null; }
+  if(!row?.phone||engineIsInstagramLeadKey(row.phone)) return '';
+  const inbox=String(inboxId||await chatLastInboundInbox(env, leadId)||row.inbox_id||(metaHasSeveralNumbers(c)?'':c.chatwoot_inbox_id)||'');
+  const conv=await ipDirectConvFor(env, c, row.phone, inbox).catch(()=>null);
+  if(!conv) return '';
+  await WINDOW_GUARD_DEPS.saveConv(env, leadId, String(conv));
+  console.log('[chat-route] lead', leadId, 'moved from Chatwoot conversation', convId, 'to Leadvyne direct', conv);
+  return String(conv);
+}
 // Before a reply is posted: is this chat's Chatwoot conversation out of date? Chatwoot accepts a post
 // to one and only refuses it afterwards ("24-hour window closed"), so it is checked first: the
 // customer wrote within 24 hours, yet Chatwoot says it can't be replied to (or refused one today).
@@ -5326,6 +5342,7 @@ export async function chatSendWithRecovery(env, c, clientId, {convId, leadId, ou
     const lead=await chatSendLoadLead(env, clientId, leadId);
     if(lead&&String(lead.InboxId||'')!==String(inboxId)) return chatSendFromNumber(env, c, clientId, lead, String(inboxId), outText);
   }
+  convId=await chatDirectConvId(env, c, clientId, leadId, convId, inboxId)||convId;
   const route=await chatOpenRoute(env, c, clientId, leadId, convId);
   if(route){
     if(route.conv){
@@ -6296,6 +6313,7 @@ export async function chatSendFileWithRecovery(env, c, clientId, {convId, leadId
       }
     }
   }
+  convId=await chatDirectConvId(env, c, clientId, leadId, convId, inboxId)||convId;
   const route=await chatOpenRoute(env, c, clientId, leadId, convId);
   if(route){
     if(route.conv){
@@ -39892,6 +39910,7 @@ async function engineRqHandover(env, c, clientId, convId, state, routing, userTe
 // (wa-window-guard.js): sent again to the customer's current conversation, else straight to WhatsApp.
 const WINDOW_GUARD_DEPS={
   loadLead:(env, clientId, leadId)=>chatSendLoadLead(env, clientId, leadId),
+  directConv:(env, c, clientId, leadId, dead, inbox)=>chatDirectConvId(env, c, clientId, leadId, dead, inbox),
   currentConv:(c, lead, dead)=>chatwootCurrentConversationFor(c, lead, dead, {open:true}),
   postText:(c, convId, text)=>chatwootPostText(c, convId, text),
   // The photo / file of a refused message, fetched back from its link (40 MB at most).
@@ -53524,7 +53543,7 @@ const CHATS_V2_DEPS={
 export const CW_FALLBACK_WATCH={waitMs:6000, pollMs:1500};
 export async function chatwootSendFallback(env, c, {phone, inbox, body={}, files=[]}={}){
   if(!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token) return {ok:false, error:'Chatwoot is not connected'};
-  const conv=await chatwootCurrentConversationFor(c, {Phone:String(phone||''), InboxId:String(inbox||c.chatwoot_inbox_id||'')}, '').catch(()=>0);
+  const conv=await chatwootCurrentConversationFor(c, {Phone:String(phone||''), InboxId:String(inbox||c.chatwoot_inbox_id||'')}, '', {open:!body?.template_params}).catch(()=>0);
   if(!conv) return {ok:false, error:'This customer has no Chatwoot conversation on that number'};
   const url=`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${conv}/messages`;
   let init;
