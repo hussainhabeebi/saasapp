@@ -49,7 +49,7 @@ import {waShopProcessWebhook,waShopHandleRoute,waShopMaybeSendCatalog,waShopDail
 import {BSHOP_BUTTONS,babyShopDecide,babyShopText,babyShopStepPrompt,babyShopIsOpen,babyShopItemLines,babyShopMoney} from './ecom-babyshop.js';
 import {chatsV2FillIdentity,chatsV2MarkRecovered,chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd,chatsV2Preview} from './chats-v2.js';
 import {wagHoldEchoes,wagHoldMedia,wagRun,wagWake} from './wa-message-guard.js';
-import {ipKeepMedia,ipReplayDelivery,ipPushToEmails,ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor,ipNoteSendHealth,ipSendAlert,ipCredsStale} from './inbox-pro.js';
+import {ipKeepMedia,ipReplayDelivery,ipPushToEmails,ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipIsDirectMsgId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor,ipNoteSendHealth,ipSendAlert,ipCredsStale} from './inbox-pro.js';
 import {waExplain,waSendError,waErrorJson,waStatusErrorText} from './wa-errors.js';
 import {waWindowGuard,waWindowOpenAt,waConvIsStale,waMarkStaleConv,staleWindowText} from './wa-window-guard.js';
 // Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
@@ -4728,6 +4728,33 @@ async function engineEnsureEarlySchema(env){
   earlySchemaReady=env.DB;
 }
 const earlyNorm=t=>String(t||'').replace(/\s+/g,' ').trim();
+// Photos, voice notes and files (Leadvyne-direct numbers): shown on arrival too, matched by WhatsApp
+// message id. Their marker also says Inbox Pro's rules / assignment / alerts have not run yet: those
+// wait for the turn, which knows the words (voice transcript, what the photo shows).
+const earlyMediaKey=cwId=>`\u0001media:${Number(cwId)}`;
+async function engineClaimEarlyMedia(env, leadId, cwId){
+  await engineEnsureEarlySchema(env);
+  const r=await env.DB.prepare(`UPDATE lead_msg_early SET consumed=1 WHERE lead_id=? AND consumed=0 AND content=?`).bind(Number(leadId), earlyMediaKey(cwId)).run();
+  return !!r?.meta?.changes;
+}
+// The turn's copy of a file already in the thread: its reading is added to that row, nothing is
+// written twice. Returns null when the file isn't there, else {hooks:true} the first time.
+async function engineConsumeEarlyMedia(env, leadId, clientId, msg){
+  const a=msg?.role==='user'?leadMessageNormalize(msg)?.attachment:null, cwId=Number(a?.cw_id)||0;
+  if(!env?.DB||!ipIsDirectMsgId(cwId)||!a.url) return null;
+  const row=await env.DB.prepare(`SELECT id, content, attachment FROM lead_messages WHERE lead_id=? AND cw_id=? AND role='user' LIMIT 1`).bind(Number(leadId), cwId).first();
+  const had=row?engineParseJsonField(row.attachment, {}):null;
+  if(had?.url!==a.url) return null;
+  const hooks=await engineClaimEarlyMedia(env, leadId, cwId);
+  if(a.ai_text&&String(msg.content||'')&&msg.content!==row.content){
+    // The customer's own caption stays: the turn's may have the rest of the burst joined on.
+    await env.DB.prepare(`UPDATE lead_messages SET content=?, attachment=? WHERE id=?`).bind(String(msg.content), JSON.stringify({...a, ...had, ai_text:true}), row.id).run();
+    await engineBroadcastUpdate(env, clientId, {type:'conv', lead_ids:[Number(leadId)], dir:''});
+  }
+  // Texts of the same burst that the turn joined to this file are in the thread already as well.
+  if(msg.content||a.caption) await engineConsumeEarly(env, leadId, {role:'user', content:[msg.content, a.caption].filter(Boolean).join(' ')}).catch(()=>false);
+  return {hooks};
+}
 export async function engineConsumeEarly(env, leadId, msg){
   if(!env?.DB||msg?.role!=='user'||msg.media||(msg.attachment&&Object.keys(msg.attachment).length)) return false;
   const text=earlyNorm(msg.content);
@@ -4738,7 +4765,7 @@ export async function engineConsumeEarly(env, leadId, msg){
   if(!(results||[]).length) return false;
   // A new customer's first turn may save less than they wrote (a referral code is taken out).
   const firstTurn=!!await engineEarlyNewByLead(env, leadId);
-  const hit=(results||[]).filter(r=>{ const t=earlyNorm(r.content); return t&&(text.includes(t)||(firstTurn&&text.length>=3&&t.includes(text))); });
+  const hit=(results||[]).filter(r=>{ const t=earlyNorm(r.content); return t&&!t.startsWith('\u0001')&&(text.includes(t)||(firstTurn&&text.length>=3&&t.includes(text))); });
   if(!hit.length) return false;
   for(const r of hit) await env.DB.prepare(`UPDATE lead_msg_early SET consumed=1 WHERE id=?`).bind(r.id).run();
   return true;
@@ -4817,15 +4844,18 @@ export async function engineEarlyFindLead(env, clientId, body, parsed){
   finally{ clearTimeout(timer); }
 }
 export async function engineEarlyInbound(env, c, body, parsed, {findLead=(env, cid, body)=>engineEarlyFindLead(env, cid, body, parsed), createNew=false}={}){
-  if(!env?.DB||!c||!parsed||parsed.mediaType!=='text'||!String(parsed.text||'').trim()) return false;
+  if(!env?.DB||!c||!parsed) return false;
+  const cwId=Number(body?.id)||0, isFile=parsed.mediaType!=='text';
+  if(isFile?!parsed.mediaUrl||!ipIsDirectMsgId(cwId):!String(parsed.text||'').trim()) return false;
   let lead=await findLead(env, Number(c.Id), body, 'Id');
   if(!lead?.Id && createNew) lead=await engineEarlyCreateLead(env, c, parsed);
   if(!lead?.Id) return false; // the bot's turn creates the lead and writes the message
-  const leadId=Number(lead.Id), text=String(parsed.text).trim(), now=Date.now();
+  const leadId=Number(lead.Id), text=String(parsed.text||'').trim(), now=Date.now();
   // Already in the thread (the turn finished first, or a redelivery).
   // Side by side: when the database is busy every step in a row can cost seconds.
   const [dup, mark]=await Promise.all([
-    env.DB.prepare(`SELECT 1 FROM lead_messages WHERE lead_id=? AND role='user' AND content=? AND ts>=? LIMIT 1`)
+    isFile?env.DB.prepare(`SELECT 1 FROM lead_messages WHERE lead_id=? AND json_extract(attachment,'$.cw_id')=? LIMIT 1`).bind(leadId, cwId).first().catch(()=>null)
+      :env.DB.prepare(`SELECT 1 FROM lead_messages WHERE lead_id=? AND role='user' AND content=? AND ts>=? LIMIT 1`)
       .bind(leadId, text, new Date(now-120000).toISOString()).first().catch(()=>null),
     lead.isNew?true:engineEarlyNewByLead(env, leadId),
     engineEnsureEarlySchema(env),
@@ -4833,8 +4863,10 @@ export async function engineEarlyInbound(env, c, body, parsed, {findLead=(env, c
   ]);
   if(dup) return false;
   const waiting=!!mark;
-  await env.DB.prepare(`INSERT INTO lead_msg_early (lead_id, content, at) VALUES (?,?,?)`).bind(leadId, text, now).run();
-  await d1InsertLeadMessage(env, leadId, Number(c.Id), {role:'user', content:text, ts:new Date(now).toISOString(), inbox_id:String(parsed.inboxId||''), early:waiting?'new':true});
+  await env.DB.prepare(`INSERT INTO lead_msg_early (lead_id, content, at) VALUES (?,?,?)`).bind(leadId, isFile?earlyMediaKey(cwId):text, now).run();
+  const file=isFile?engineInboundMediaFields(parsed.mediaType, parsed.mediaUrl, text, cwId, parsed.mediaAtt):{};
+  await d1InsertLeadMessage(env, leadId, Number(c.Id), {role:'user', content:text, ts:new Date(now).toISOString(), inbox_id:String(parsed.inboxId||''), early:waiting||isFile?'wait':true,
+    ...(file.userMedia?{media:file.userMedia}:{}), ...(file.userAttachment?{attachment:file.userAttachment}:{})});
   if(lead.isNew){
     // Name, number and conversation, so the chat isn't blank and can be replied to right away.
     const filled=await chatsV2FillIdentity(env, leadId, {name:parsed.name||'', phone:parsed.phone, convId:String(parsed.convId||''), inboxId:String(parsed.inboxId||''), latestConv:true}).catch(()=>false);
@@ -4875,11 +4907,13 @@ export async function d1InsertLeadMessage(env, leadId, clientId, msg){
   if(!Number(leadId)) return null;
   // The customer's text was already put in the thread the moment it arrived (engineEarlyInbound):
   // the bot turn's own copy of it is not written a second time.
-  const waitForTurn=msg?.early==='new';
+  const waitForTurn=msg?.early==='wait';
   if(msg?.early) msg={...msg, early:undefined};
   else{
     const mark=msg?.role==='user'?await engineEarlyNewByLead(env, leadId):null;
-    const shown=await engineConsumeEarly(env, leadId, msg).catch(()=>false);
+    const file=await engineConsumeEarlyMedia(env, leadId, clientId, msg).catch(()=>null);
+    const shown=!!file||await engineConsumeEarly(env, leadId, msg).catch(()=>false);
+    if(file?.hooks&&!mark) try{ await ipAfterMessage(env, IP_DEPS, clientId, leadId, {...leadMessageNormalize(msg)}); }catch(e){}
     if(mark){
       await env.DB.prepare(`UPDATE engine_early_new SET hooked=1 WHERE client_id=? AND phone=?`).bind(mark.client_id, mark.phone).run().catch(()=>{});
       if(shown) try{ await ipAfterMessage(env, IP_DEPS, clientId, leadId, {...leadMessageNormalize(msg)}, {isNew:true}); }catch(e){}
@@ -53641,7 +53675,11 @@ async function handleChatWaHealth(request, env, recheck=false){
 export const IP_DEPS={
   json, requireSession, getClientById,
   // A direct customer text → the Chats thread at once, from D1 only (engineEarlyInbound).
-  earlyInbound:(env, c, p)=>engineEarlyInbound(env, c, {conversation:{id:p.convId}}, {mediaType:'text', text:p.text, inboxId:p.inboxId, phone:p.phone, convId:p.convId, name:p.name||''}, {createNew:true}),
+  earlyInbound:(env, c, p)=>{
+    const file=p.body?engineParseChatwootPayload(p.body):null;
+    return engineEarlyInbound(env, c, {conversation:{id:p.convId}, ...(p.body?{id:p.body.id}:{})}, {mediaType:'text', text:p.text, ...(file?{mediaType:file.mediaType, mediaUrl:file.mediaUrl, mediaAtt:file.mediaAtt, text:file.text}:{}),
+      inboxId:p.inboxId, phone:p.phone, convId:p.convId, name:p.name||''}, {createNew:true});
+  },
   // A direct send Meta refused because of this number's connection: the same message through the
   // customer's Chatwoot conversation on that number, which may still hold a working connection.
   chatwootFallback:(env, c, args)=>chatwootSendFallback(env, c, args),
@@ -53725,6 +53763,9 @@ export const IP_DEPS={
       return x&&(x===mine||(Math.min(x.length, mine.length)>=6&&(x.includes(mine)||mine.includes(x))));
     });
     const out={lead_id:Number(leadId), seen, added:false};
+    // Shown on arrival, but no turn ever picked the file up: its rules and alerts run now.
+    if(seen&&!dry&&role==='user'&&m.media&&await engineClaimEarlyMedia(env, leadId, m.msg_id).catch(()=>false))
+      await ipAfterMessage(env, IP_DEPS, clientId, leadId, {role:'user', content:m.content||''}).catch(()=>{});
     if(seen||dry||(!mine&&!m.media?.url)) return out;
     // lead_messages keeps one row per (lead, ts, role): WhatsApp times are whole seconds, so photos
     // sent together share one — each gets its own millisecond (from its message id), and a clash
