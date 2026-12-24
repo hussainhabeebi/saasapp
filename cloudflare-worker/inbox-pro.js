@@ -1009,9 +1009,14 @@ async function ipInbound(env, deps, c, m, contacts, origin, ctx, inbox=''){
   if(!msgId) return; // Meta redelivered a message we already have
   // Queued first: whatever stops the steps below, the message is still checked into the Chats thread.
   const queued=mirrorLater(env, cid, msgId);
-  // A text shows in the CRM chat now: nothing slow (client lookups, the bot's turn) runs before it.
-  if(m.type==='text'&&text&&deps.earlyInbound){
-    const early=Promise.resolve().then(()=>deps.earlyInbound(env, c, {convId:conv.conv_id, phone, text, inboxId:conv.inbox_id||'', name:contactName}))
+  const mediaUrl=media?await ipMediaUrl(env, origin, cid, media.id, conv.inbox_id):'';
+  const body=ipMetaToChatwootBody({c, conv, msg:m, msgId, contactName, mediaUrl, mediaMime:media?.mime||''});
+  const isFile=body.attachments.length>0;
+  const isTap=m.type==='button'||(m.type==='interactive'&&!!(m.interactive?.button_reply||m.interactive?.list_reply));
+  // A text, button tap, photo, voice note or file shows in the CRM chat now: nothing slow (client
+  // lookups, the bot's turn) runs before it.
+  if((isFile||((m.type==='text'||isTap)&&text))&&deps.earlyInbound){
+    const early=Promise.resolve().then(()=>deps.earlyInbound(env, c, {convId:conv.conv_id, phone, text, inboxId:conv.inbox_id||'', name:contactName, ...(isFile?{body}:{})}))
       .then(ok=>ok?env.DB.prepare('INSERT OR IGNORE INTO ip_shown (msg_id, shown_ms) VALUES (?,?)').bind(msgId, Date.now()).run():null)
       .catch(e=>console.error('[inbox-pro] early', e?.message||e));
     if(ctx?.waitUntil) ctx.waitUntil(early); else await early;
@@ -1020,14 +1025,12 @@ async function ipInbound(env, deps, c, m, contacts, origin, ctx, inbox=''){
   await env.DB.prepare('UPDATE ip_convs SET last_in_wamid=?, last_in_at=? WHERE id=?').bind(m.id, Date.now(), conv.id).run().catch(()=>{});
   if(unsupported) return;
   await env.DB.prepare('INSERT OR IGNORE INTO ip_timing (msg_id, received_ms) VALUES (?,?)').bind(msgId, Number(m.__received)||Date.now()).run().catch(()=>{});
-  const mediaUrl=media?await ipMediaUrl(env, origin, cid, media.id, conv.inbox_id):'';
   // Meta keeps a customer's photo / file only for a while: copy it to storage now, so it opens in
   // the CRM later too (not only if someone happened to open it in time).
   if(media&&mediaBucket(env)){
     const keep=ipKeepMedia(env, deps, mediaUrl).then(ok=>ok?null:wagHoldMedia(env, {id:m.id, url:mediaUrl, client_id:cid})).catch(()=>null);
     if(ctx?.waitUntil) ctx.waitUntil(keep); else await keep;
   }
-  const body=ipMetaToChatwootBody({c, conv, msg:m, msgId, contactName, mediaUrl, mediaMime:media?.mime||''});
   if(!body.content&&!body.attachments.length) return;
   await deps.deliverInbound(env, c, body, ctx);
   await env.DB.prepare('UPDATE ip_timing SET handed_ms=? WHERE msg_id=?').bind(Date.now(), msgId).run().catch(()=>{});
