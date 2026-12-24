@@ -8,7 +8,7 @@
 const KmcPhone=(()=>{
  const TABS=[['new','Not Called','#2563EB'],['first','First Call Done','#0D9488'],['noans','No Answer','#D97706'],['cb','Call Back','#7C3AED'],['fu','Follow-up Pending','#CA8A04'],['unans','Unanswered','#BE185D']];
  const NOANS=new Set(['No Answer','Voicemail','Busy','Switched Off']);
- const OUT=[['No Answer','📵 No answer'],['Callback Requested','🔁 Call back'],['Interested','👍 Interested'],['Not Interested','👎 Not interested'],['Answered','✅ Spoke, decide later']];
+ const OUT=[['Interested','👍 Interested'],['Not Interested','👎 Not interested'],['No Answer','📵 No answer'],['Callback Requested','🔁 Call back'],['Answered','✅ Spoke, decide later']];
  const F={status:'',stage:'',agent:'',from:'',to:''},stagesKey=`lv_m_kmc_stages_${clientId}`;
  const STAGE_FIELDS=['Stage','TravelStatus','TravelStatusAt','TravelStatusBy','TravelStatusLog','TravelFollowUpAt','ReminderDate'];
  let tab='new',open=false,shown=8,stages=[],pending=Promise.resolve(),outcome='';
@@ -98,7 +98,7 @@ const KmcPhone=(()=>{
    <div class="oc">${OUT.map(([k,t])=>`<button data-o="${k}">${t}</button>`).join('')}</div>
    <div class="kv kp-r hidden" data-r="when"><span id="kpWhenL">Call back on</span><input type="datetime-local" id="kpWhen" value="${local(tm).slice(0,14)}00"></div>
    <div class="kv kp-r hidden" data-r="stage"><span>Move to stage</span><select id="kpStage">${o(stages.filter(s=>s.outcome==='open'&&s.key!=='c_no_response'),'c_qualified')}</select></div>
-   <div class="kv kp-r hidden" data-r="no"><span>New status</span><select id="kpNo"><option value="">Choose</option>${o(stages.filter(s=>s.outcome!=='won'))}</select></div>
+   <div class="kv kp-r hidden" data-r="no"><span>Move to stage</span><select id="kpNo">${stage('lost')?'':'<option value="">Choose</option>'}${o(stages.filter(s=>s.outcome!=='won'),'lost')}</select></div>
    <textarea class="cs-notes" id="csNotes" placeholder="Notes (optional)"></textarea><div class="kp-err" id="kpErr" role="alert"></div><button class="cs-save" id="csSave" disabled>Save</button>`;
   $id('callSheet').querySelectorAll('.oc button').forEach(b=>b.onclick=()=>{outcome=b.dataset.o;$id('callSheet').querySelectorAll('.oc button').forEach(x=>x.classList.toggle('on',x===b));
    const show={'Callback Requested':['when'],'Interested':['stage'],'Not Interested':['no']}[outcome]||[];$id('callSheet').querySelectorAll('.kp-r').forEach(r=>r.classList.toggle('hidden',!show.includes(r.dataset.r)));$id('csSave').disabled=false});
@@ -151,7 +151,7 @@ const KmcPhone=(()=>{
 .kp-chip{flex:none;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:20px;padding:2px 8px;font-size:11.5px;font-weight:700;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent)}
 .kp-x{display:flex;flex-wrap:wrap;gap:4px 9px;align-items:center;margin-top:5px;font-size:12px;color:var(--muted)}.kp-x .late{color:#DC2626;font-weight:700}.lead.kp-late{box-shadow:inset 4px 0 0 #DC2626;background:color-mix(in srgb,#DC2626 5%,transparent)}
 .kp-f{min-height:36px;border:1px solid var(--line);border-radius:18px;padding:4px 13px;font-size:13px;font-weight:700}.kp-f.on{border-color:var(--blue);color:var(--blue)}.kp-flt{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 12px 12px;align-items:end}.kp-flt label{font-size:12px;color:var(--muted);min-width:0}.kp-flt select,.kp-flt input{display:block;width:100%;min-width:0;height:42px;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:0 8px;background:var(--bg);color:inherit}
-.kp-r select,.kp-r input{font-size:16px;max-width:62%;min-width:0}.kp-err{color:#DC2626;font-size:13.5px;padding:0 4px 6px}`;document.head.appendChild(css);
+#callSheet .oc button:last-child:nth-child(odd){grid-column:1/-1}.kp-r select,.kp-r input{font-size:16px;max-width:62%;min-width:0}.kp-err{color:#DC2626;font-size:13.5px;padding:0 4px 6px}`;document.head.appendChild(css);
  api('/kmc/stages').then(d=>{if(Array.isArray(d.stages)&&d.stages.length){stages=d.stages;try{localStorage.setItem(stagesKey,JSON.stringify(stages))}catch{}render()}}).catch(()=>{});
  trips(true);
  return{render,trips,attempt,sheet,lists,tab:k=>{tab=k;shown=8;render()},toggle:()=>{open=!open;render()},clear:()=>{for(const k in F)F[k]='';render()},more:()=>{shown+=20;render()}};
