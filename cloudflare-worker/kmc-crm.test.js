@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {sqliteD1} from './umrah-test-env.js';
-import {chatsV2Board} from './chats-v2.js';
-import {kmcRule, kmcRuleCheck, kmcPlan, kmcManualHold, kmcWouldLoop, kmcStageOf, kmcMovePatch, kmcLocal, kmcNextFollowUp, kmcOnCustomerMessage, kmcTick, kmcRules, kmcHoldSet,
+import {chatsV2Board, chatsV2BoardStage} from './chats-v2.js';
+import {kmcRule, kmcRuleCheck, kmcPlan, kmcManualHold, kmcWouldLoop, kmcStageOf, kmcMovePatch, kmcLocal, kmcNextFollowUp, kmcOnCustomerMessage, kmcCallPatch, kmcTick, kmcRules, kmcHoldSet,
   kmcTraveller, kmcDocClaim, kmcDocDone, kmcAlreadySent, kmcReceiptPdf, KMC_BUILTIN_RULES} from './kmc-crm.js';
 import {handleKmc} from './kmc-trips.js';
 import {fuaConfig, fuaOnCustomerMessage} from './travel-followup-auto.js';
@@ -198,4 +198,31 @@ test('older automations leave KMC stages alone', async()=>{
   const rows=[], deps={listLeads:async()=>[{Id:1,TravelStatus:'quote_sent',TravelStatusAt:ago(99)},{Id:2,TravelStatus:'quote_sent',TravelStatusAt:ago(99),ReminderDate:'2026-12-30'}],patch:async r=>rows.push(...r),email:async()=>{},broadcast:async()=>{}};
   await travelStaleProcessClient(C,deps,new Date(NOW));
   assert.deepEqual(rows,[{Id:1,TravelFollowUpAt:'2026-12-23',ReminderDate:'2026-12-23'}]);
+});
+
+const callOf=(outcome,h=0,x={})=>JSON.stringify([{outcome,at:ago(h),by:'a@kmc.org',...x}]);
+test('a call outcome picks the stage; later stages and newer choices are never undone', ()=>{
+  const to=(l,o,x)=>kmcCallPatch({Id:1,CallLog:callOf(o,1,x),...l},board,{now:NOW})?.TravelStatus||null;
+  for(const o of ['No Answer','Voicemail','Busy','Switched Off']) assert.equal(to({},o),'not_reachable',o);
+  for(const s of ['first_call','c_qualified','follow_up_pending','c_no_response']) assert.equal(to({TravelStatus:s},'No Answer'),'not_reachable',s);
+  assert.equal(to({Stage:'human_handover'},'No Answer'),'not_reachable');
+  assert.equal(to({TravelStatus:'not_reachable'},'Answered'),'first_call');
+  assert.equal(to({TravelStatus:'c_qualified'},'Answered'),null);
+  assert.equal(to({},'Attempted'),null); assert.equal(to({},'Moved to WhatsApp'),null); assert.equal(kmcCallPatch({Id:1},board),null);
+  for(const l of [{TravelStatus:'quote_sent'},{TravelStatus:'payment_pending'},{Stage:'won'},{Stage:'lost'}]) for(const o of ['No Answer','Callback Requested','Answered']) assert.equal(to(l,o),null);
+  assert.equal(to({TravelStatus:'new',TravelStatusBy:'a@kmc.org',TravelStatusAt:ago(0.5)},'No Answer'),null,'moved by hand after the call');
+  const p=kmcCallPatch({Id:1,CallLog:callOf('Callback Requested',1,{callback:'2026-12-24T15:00'})},board,{now:NOW});
+  assert.equal(p.TravelStatus,'follow_up_pending'); assert.equal(p.TravelFollowUpAt,'2026-12-24T15:00');
+  assert.equal(kmcCallPatch({Id:1,TravelStatus:'follow_up_pending',TravelFollowUpAt:'2026-12-24T15:00',CallLog:callOf('No Answer')},board,{now:NOW}).ReminderDate,'2026-12-24T15:00','the promised time is kept');
+});
+test('the 15-minute run catches up recent calls only, once, and not over a customer reply', async()=>{
+  const leads=[{Id:1,CallLog:callOf('No Answer',5)},{Id:2,CallLog:callOf('No Answer',5),LastCustomerMsgAt:ago(1)},{Id:3,CallLog:callOf('No Answer',24*20)},{Id:4,CallLog:callOf('No Answer',5),OptOut:'Yes'}];
+  const {env,deps,casts}=setup(leads); await kmcTick(env,C,deps,NOW);
+  assert.deepEqual(leads.map(l=>l.TravelStatus||''),['not_reachable','','','']); assert.equal(casts.filter(m=>m.type==='lead_updated').length,1);
+  const at=leads[0].TravelStatusLog; await kmcTick(env,C,deps,NOW+9e5); assert.equal(leads[0].TravelStatusLog,at);
+});
+test('KMC uses its own stages in the Inbox whatever its industry says', ()=>{
+  const b=chatsV2Board({...C,industry:'tourism'});
+  assert.equal(chatsV2BoardStage({stage:'human_handover',travel_status:'not_reachable'},b),'not_reachable');
+  assert.equal(chatsV2BoardStage({stage:'lost',travel_status:''},b),'lost'); assert.equal(chatsV2Board({industry:'tourism'}),null);
 });

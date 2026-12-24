@@ -10,6 +10,7 @@ const KmcPhone=(()=>{
  const NOANS=new Set(['No Answer','Voicemail','Busy','Switched Off']);
  const OUT=[['No Answer','📵 No answer'],['Callback Requested','🔁 Call back'],['Interested','👍 Interested'],['Not Interested','👎 Not interested'],['Answered','✅ Spoke, decide later']];
  const F={status:'',stage:'',agent:'',from:'',to:''},stagesKey=`lv_m_kmc_stages_${clientId}`;
+ const STAGE_FIELDS=['Stage','TravelStatus','TravelStatusAt','TravelStatusBy','TravelStatusLog','TravelFollowUpAt','ReminderDate'];
  let tab='new',open=false,shown=8,stages=[],pending=Promise.resolve(),outcome='';
  try{stages=JSON.parse(localStorage.getItem(stagesKey)||'[]')}catch{}
  const pad=n=>String(n).padStart(2,'0'),local=(d=new Date())=>`${localDay(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -74,6 +75,11 @@ const KmcPhone=(()=>{
   log=change(log);const CallLog=JSON.stringify(log);
   await apiSend(leadsUrl(),'PATCH',{Id:l.Id,CallLog,...extra},{appendCall:entry,label:'Call log'});
   Object.assign(l,extra,{CallLog});delete l._called;delete l._last;
+  // The Worker moves the stage to match the outcome (kmc-crm.js kmcCallPatch): show it here and in Chats now.
+  if(entry.outcome!=='Attempted'){
+   try{const f=await api(`${leadsUrl()}/${l.Id}?fields=${STAGE_FIELDS.join(',')}`);for(const k of STAGE_FIELDS)if(f&&k in f)l[k]=f[k]}catch{}
+   if(frame())post({sync:l.Id});
+  }
  }
  const same=(a,b)=>a.at===b.at&&sameEmail(a.by,b.by);
  function attempt(l,start){

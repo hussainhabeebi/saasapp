@@ -100,7 +100,7 @@ import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLates
 import {travelSearch} from './travel-search.js';
 import {handleTravelAccounts,tfRunDaily,tfSetupBooks,tfInvoicePublic} from './travel-accounts-routes.js';
 import {handleKmc} from './kmc-trips.js';
-import {kmcOn,kmcHeld,kmcOnCustomerMessage,kmcTick,kmcManualHold,kmcCrmSettings,kmcDocClaim,kmcDocDone,kmcAlreadySent,kmcTraveller} from './kmc-crm.js';
+import {kmcOn,kmcHeld,kmcOnCustomerMessage,kmcOnCallSaved,kmcTick,kmcManualHold,kmcCrmSettings,kmcDocClaim,kmcDocDone,kmcAlreadySent,kmcTraveller} from './kmc-crm.js';
 import {WA_WINDOW_MS,waInvoiceParams,waInvoiceText,waInvoiceMessage,waInvoiceTemplateState,WA_RECEIPT_TEMPLATE,waReceiptParams,WA_QUOTE_TEMPLATE,waQuoteParams,WA_INVOICE_TEMPLATE,waInvoiceTemplateNote} from './wa-invoice-template.js';
 import {handleTripFile} from './trip-file.js';
 import {tfChatScan,TF_CHAT_AI_PROMPT} from './travel-accounts-chat.js';
@@ -4596,6 +4596,15 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
       const patches=[].concat(JSON.parse(body)).filter(x=>x&&x.Id).slice(0,100);
       for(const pt of patches) await chatsV2ApplyLeadPatch(env, pt.Id, pt, {broadcast:engineBroadcastUpdate});
     }catch(e){}
+  }
+  // 🏔️ KMC: a saved call outcome moves the stage, so the Inbox tag follows it. Awaited: the phone reads
+  // the new stage back straight after. A write that already sets the stage is the person's own choice.
+  if(r.ok && method==='PATCH' && upstreamPath===`api/v2/tables/${DEFAULT_LEADS_TABLE}/records` && body && body.includes('"CallLog"')){
+    try{
+      const ids=[].concat(JSON.parse(body)).filter(x=>x?.Id&&'CallLog' in x&&!('TravelStatus' in x)).map(x=>x.Id);
+      const kc=ids.length?await getClientById(env, payload.cid):null;
+      if(kc&&kmcOn(kc)) await kmcOnCallSaved(env, kc, ids, KMC_CRM_DEPS);
+    }catch(e){ console.error('[kmc-crm] call stage', e.message); }
   }
   // A lead labelled "Order placed" (or the account's own purchase label) → Purchase to Meta.
   // After the response when the runtime allows, so a slow Meta never holds up the save.

@@ -108,3 +108,26 @@ test('phone Home: upcoming trips with money and shortcuts into KMC', async ({ pa
   expect(await page.locator('#kmcTrips [onclick]').evaluateAll(b => b.map(x => x.getAttribute('onclick').match(/kmc:([\w-]+)/)[1]))).toEqual(['do-pay', 'do-update', 'do-dues', 'do-pax', 'trips', 'dep-7', 'money-7']);
   expect(errors).toEqual([]);
 });
+
+test('No answer changes the tag in the open Chats list without a refresh', async ({ page }) => {
+  const data = DATA(); await open(page, { data });
+  const LIST = [['new', 'New Enquiry', '#64748B'], ['not_reachable', 'Not Reachable', '#D97706']].map(([key, label, color]) => ({ key, label, color, icon: '', grp: 'gray', outcome: 'open' }));
+  let version = 0;
+  const rows = () => { const k = data[0].TravelStatus || 'new'; return [{ lead_id: 1, client_id: 9, channel: 'whatsapp', name: 'Older New', phone: '919800000001', conv_id: '501', inbox_id: '9', status: 'open', handover: 'No', labels: '', labels_key: ',', pinned: 0, unread_count: 0,
+    last_message_id: 1, last_message_at: ago(1), last_message_preview: 'hello', last_message_dir: 'in', last_customer_at: ago(1), synced: 1, updated_at: ago(0), stage: 'new', board_stage: k, board_stage_label: LIST.find(s => s.key === k).label, board_stage_grp: 'gray' }]; };
+  await page.route('**/chats/v2/**', r => { const p = new URL(r.request().url()).pathname;
+    return r.fulfill({ json: p.endsWith('/bootstrap') ? { version: 'v1', me: { email: ME }, travel: true, board_stages: LIST, agents: [], labels: [], inboxes: [], canned: [], settings: {}, views: [], macros: [] } : p.endsWith('/counts') ? { all: 1, by_stage: { [data[0].TravelStatus || 'new']: { whatsapp: 1, instagram: 0 } } } : p.endsWith('/list') ? { rows: rows(), cursor: null } : {} }); });
+  // As the Worker does (kmc-crm.js kmcOnCallSaved): the saved outcome moves the stage.
+  await page.route(/\/records$/, async r => { if (r.request().method() !== 'PATCH') return r.fallback(); const b = r.request().postDataJSON(), l = data.find(x => x.Id === b.Id); Object.assign(l, b); if (b.CallLog && log(l)[0].outcome === 'No Answer') { l.TravelStatus = 'not_reachable'; version++; } return r.fulfill({ json: { Id: b.Id } }); });
+  await page.evaluate(() => go('chats'));
+  const tag = page.frameLocator('#chatsFrame').locator('.contact .lbl.stg'); await expect(tag).toHaveText('New Enquiry');
+  await expect.poll(() => page.evaluate(() => chatsReady)).toBe(true);
+  // Stop the list's own 12-second refresh, so only the call can bring the new tag.
+  await page.frames().find(f => f.url().includes('chats.html')).evaluate(() => { for (let i = 1; i < 9999; i++) clearInterval(i); });
+  await page.evaluate(() => { go('home'); openCallSheet(1, 0); });
+  await page.locator('#callSheet [data-o="No Answer"]').click(); await page.locator('#csSave').click();
+  await expect.poll(() => version).toBe(1);
+  await page.evaluate(() => go('chats'));
+  await expect(tag).toHaveText('Not Reachable', { timeout: 4000 });
+  expect(await page.evaluate(() => findLead(1).TravelStatus)).toBe('not_reachable');
+});

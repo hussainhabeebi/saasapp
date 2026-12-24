@@ -181,6 +181,34 @@ export function kmcMovePatch(lead, to, board, {rule='', now=Date.now(), note=''}
   return p;
 }
 
+/* ── A call's outcome moves the stage, so every stage tag (Inbox, Leads, KMC) follows the call ──
+   No Answer / Voicemail / Busy / Switched Off → Not Reachable · Call back → Follow-up Pending ·
+   Answered → First call done (from a stage that means "not reached yet"). Quotation Sent and later,
+   Confirmed and Lost never move back, and a stage set after the call is left alone. */
+const NOT_REACHED=new Set(['No Answer','Voicemail','Busy','Switched Off']);
+const callAt=e=>ms(e?.outcomeAt)||ms(e?.at);
+export function kmcCallPatch(lead, board, {now=Date.now()}={}){
+  const e=kmcCalls(lead)[0], at=Math.min(callAt(e),now), from=kmcStageOf(lead,board), early=['new','first_call','not_reachable',KMC_NO_RESPONSE];
+  if(!at||at<=ms(lead?.TravelStatusAt)) return null;
+  let to='';
+  if(NOT_REACHED.has(e.outcome)&&[...early,KMC_QUALIFIED,'follow_up_pending'].includes(from)) to='not_reachable';
+  else if(e.outcome==='Callback Requested'&&[...early,KMC_QUALIFIED].includes(from)) to='follow_up_pending';
+  else if(e.outcome==='Answered'&&(early.includes(from)||(from==='follow_up_pending'&&!kmcNextFollowUp(lead)))) to='first_call';
+  if(!to||to===from||!board.byKey[to]) return null;
+  return {...kmcMovePatch(lead,to,board,{rule:`Call: ${e.outcome}`,now:at}), ...(to==='follow_up_pending'?{TravelFollowUpAt:String(e.callback||'')}:{})};
+}
+// Calls were just saved on these leads (worker, after the LEADS write).
+export async function kmcOnCallSaved(env,c,ids,deps,now=Date.now()){
+  const board=kmcOn(c)?chatsV2Board(c):null; if(!board) return [];
+  const rows=[];
+  for(const id of [...new Set(ids.map(Number).filter(Boolean))].slice(0,20)){
+    const lead=await deps.getLead(env,Number(c.Id),id), p=lead&&kmcCallPatch(lead,board,{now}); if(p) rows.push(p);
+  }
+  if(rows.length){ await deps.patchLeads(env,rows); await kmcTold(env,c,rows,deps,now); }
+  return rows;
+}
+const kmcTold=(env,c,rows,deps,now)=>deps.broadcast(env,Number(c.Id),{type:'lead_updated',lead_ids:rows.map(r=>r.Id),fields:['TravelStatus','TravelFollowUpAt','Stage'],by:'auto',at:new Date(now).toISOString()}).catch(()=>{});
+
 /* ── Time in the account's zone ── */
 export function kmcLocal(now, tz){
   const f=z=>Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:z,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(now)).map(p=>[p.type,p.value]));
@@ -278,6 +306,13 @@ export async function kmcTick(env,c,deps,now=Date.now()){
   const cid=Number(c.Id), board=chatsV2Board(c); if(!board) return out;
   const [settings,held,rules,leads]=await Promise.all([kmcCrmSettings(env,cid),kmcHeld(env,cid,now),kmcRules(env,cid),deps.listLeads(env,cid)]);
   const open=leads.filter(l=>l.OptOut!=='Yes'&&l.HandoverOutcome!=='Spam'&&l.OffPipeline!=='Yes');
+  // Recent calls whose stage never followed (saved before that existed, or the write failed). A customer
+  // who has written since the call is left to the reply rule.
+  const late=open.map(l=>{ const at=callAt(kmcCalls(l)[0]); return at>now-14*24*H&&at>ms(l.LastCustomerMsgAt)?kmcCallPatch(l,board,{now}):null; }).filter(Boolean).slice(0,100);
+  if(late.length){
+    try{ await deps.patchLeads(env,late); for(const p of late) Object.assign(open.find(l=>Number(l.Id)===p.Id),p); await kmcTold(env,c,late,deps,now); }
+    catch(e){ console.error('[kmc-crm] call stages', e.message); }
+  }
   if(!settings.rules_paused){
     const timers=rules.filter(r=>r.enabled&&r.trigger_on==='timer');
     const done=timers.some(r=>r.conditions.some(q=>q.k==='followups_done'))?await kmcFollowupsDone(env,cid):new Map();
@@ -400,7 +435,7 @@ export function kmcAlreadySent(row, now=Date.now()){
 export async function kmcCrmRoute({env,c,cid,path,method,body,url,email,role,json,deps}){
   const admin=()=>{ if(role!=='admin') throw err(403,'Only an admin can change automation.'); };
   await kmcCrmSchema(env);
-  const board=()=>{ const b=chatsV2Board({...c,industry:'travel'}); return b; };
+  const board=()=>{ return chatsV2Board({...c,industry:'travel'}); };
   if(path==='/stages'&&method==='GET') return json({stages:board().list.map(s=>({key:s.key,label:s.label,icon:s.icon,color:s.color,outcome:s.outcome}))});
   if(path==='/automation'&&method==='GET'){
     const [rules,held,settings]=await Promise.all([kmcRules(env,cid),kmcHeld(env,cid),kmcCrmSettings(env,cid)]);
