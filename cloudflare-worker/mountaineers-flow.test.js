@@ -499,7 +499,7 @@ test('Mountaineers chat style uses the short grouping wait, even with strict / b
   const bot_config=JSON.stringify({bp_strict_relevance:true,bp_strict_wait_s:30,rq_burst_wait:true});
   assert.equal(engineAggregationMs({lt_chat_style:'mountaineers',bot_config}), ENGINE_FAST_AGGREGATION_MS);
   assert.equal(engineAggregationMs({lt_chat_style:'',bot_config}), 30000);
-  assert.equal(engineAggregationMs({lt_chat_style:''}), 5000);
+  assert.equal(engineAggregationMs({lt_chat_style:''}), 1500);
 });
 
 // ── Package Catalogue: read live on every reply; the last copy only when the read fails or is slow ──

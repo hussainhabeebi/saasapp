@@ -80,16 +80,75 @@ async function withRetry(fn, sql){
   }
 }
 
-function wrapStatement(st, sql){
+// ── Schema statements run once ──
+// Many features make sure of their table right before using it ("CREATE TABLE IF NOT EXISTS …"), so
+// one customer message carried dozens of these, each a database trip in front of the reply. One that
+// already succeeded on this database is answered without a trip: remembered in this isolate, and in
+// the table schema_marks so a fresh isolate learns all of them with one read. Dropping or renaming a
+// table, or a "no such table" error, forgets that table's, so its set-up runs again.
+const DDL=/^\s*(?:CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX)\s+IF\s+NOT\s+EXISTS|ALTER\s+TABLE\s+\S+\s+ADD\s+(?:COLUMN\s+)?)/i;
+const UNDDL=/\bDROP\s+(?:TABLE|INDEX|COLUMN)\b|\bRENAME\s+(?:TO|COLUMN)\b/i, MISSING=/no such table:?\s*["'`]?(?:main\.)?(\w+)|table ["'`]?(\w+)["'`]? has no column named/i;
+const ddlTable=sql=>(/^\s*CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+["'`]?(\w+)/i.exec(sql)||/^\s*ALTER\s+TABLE\s+["'`]?(\w+)/i.exec(sql)||/\sON\s+["'`]?(\w+)["'`]?\s*\(/i.exec(sql)||[])[1]?.toLowerCase()||'';
+const undoneTables=sql=>[...String(sql).matchAll(/\bDROP\s+(?:TABLE|INDEX)\s+(?:IF\s+EXISTS\s+)?["'`]?(\w+)|\bALTER\s+TABLE\s+["'`]?(\w+)|\bRENAME\s+TO\s+["'`]?(\w+)/gi)].map(m=>(m[1]||m[2]||m[3]).toLowerCase());
+const ddlState=new WeakMap(); // raw binding → {loaded, done:Set}
+function ddlKey(sql){
+  const t=String(sql).replace(/\s+/g, ' ').trim();
+  let h=5381, g=52711;
+  for(let i=0;i<t.length;i++){ const x=t.charCodeAt(i); h=((h*33)^x)>>>0; g=((g*31)^x)>>>0; }
+  return `ddl:${ddlTable(sql)}:${t.length}:${h.toString(36)}${g.toString(36)}`;
+}
+function ddlOf(db){ let s=ddlState.get(db); if(!s) ddlState.set(db, s={loaded:false, done:new Set()}); return s; }
+function ddlForget(db, tables){
+  const s=ddlOf(db);
+  for(const t of new Set(tables.filter(Boolean))){
+    const from=`ddl:${t}:`, mine=[...s.done].filter(k=>k.startsWith(from));
+    if(!mine.length) continue;
+    for(const k of mine) s.done.delete(k);
+    try{ Promise.resolve(db.prepare(`DELETE FROM schema_marks WHERE k>=? AND k<?`).bind(from, `ddl:${t};`).run()).catch(()=>{}); }catch(e){}
+  }
+}
+const missingTable=e=>{ const m=MISSING.exec(String(e?.message||e)); return m?[String(m[1]||m[2]).toLowerCase()]:[]; };
+async function ddlOnce(db, sql, run){
+  const s=ddlOf(db), k=ddlKey(sql), ok=()=>({success:true, results:[], meta:{changes:0, last_row_id:0, rows_read:0, rows_written:0}});
+  if(!s.done.has(k)&&!s.loaded){
+    const out=await (async()=>db.prepare(`SELECT k FROM schema_marks WHERE k>='ddl:' AND k<'ddl;'`).all())().catch(()=>null);
+    for(const r of out?.results||[]) if(r?.k) s.done.add(String(r.k));
+    s.loaded=true;
+  }
+  if(s.done.has(k)) return ok();
+  let out;
+  try{ out=await run(); }
+  // The column is there already: remembered too, so the next message doesn't ask again.
+  catch(e){ if(/duplicate column/i.test(String(e?.message||e))) ddlMark(db, s, k); throw e; }
+  ddlMark(db, s, k);
+  return out;
+}
+function ddlMark(db, s, k){
+  s.done.add(k);
+  try{
+    Promise.resolve(s.table||db.prepare('CREATE TABLE IF NOT EXISTS schema_marks (k TEXT PRIMARY KEY, v TEXT NOT NULL)').run())
+      .then(()=>{ s.table=true; })
+      .then(()=>db.prepare('INSERT OR IGNORE INTO schema_marks (k, v) VALUES (?,?)').bind(k, '1').run()).catch(()=>{});
+  }catch(e){}
+}
+function wrapStatement(st, sql, db=null){
   if(!st || st[WRAPPED]) return st;
+  const ddl=db&&DDL.test(sql), un=db&&UNDDL.test(sql)?undoneTables(sql):null;
+  const go=fn=>{
+    const run=()=>withRetry(fn, sql);
+    if(!db) return run();
+    if(ddl) return ddlOnce(db, sql, run);
+    return run().then(out=>{ if(un) ddlForget(db, un); return out; }, e=>{ ddlForget(db, missingTable(e)); throw e; });
+  };
   return {
     [WRAPPED]:true,
     _inner:st,
-    bind:(...a)=>wrapStatement(st.bind(...a), sql),
-    first:(col)=>withRetry(()=>col===undefined?st.first():st.first(col), sql),
-    all:()=>withRetry(()=>st.all(), sql),
-    run:()=>withRetry(()=>st.run(), sql),
-    raw:(o)=>withRetry(()=>o===undefined?st.raw():st.raw(o), sql),
+    _un:un,
+    bind:(...a)=>wrapStatement(st.bind(...a), sql, db),
+    first:(col)=>go(()=>col===undefined?st.first():st.first(col)),
+    all:()=>go(()=>st.all()),
+    run:()=>go(()=>st.run()),
+    raw:(o)=>go(()=>o===undefined?st.raw():st.raw(o)),
   };
 }
 
@@ -99,10 +158,11 @@ export function d1Wrap(db){
   const w=new Proxy(db, {
     get(target, prop){
       if(prop===WRAPPED) return true;
-      if(prop==='prepare') return sql=>wrapStatement(target.prepare(sql), sql);
+      if(prop==='prepare') return sql=>wrapStatement(target.prepare(sql), sql, target);
       // D1 needs its own statement objects in a batch.
-      if(prop==='batch') return stmts=>withRetry(()=>target.batch((stmts||[]).map(s=>s?._inner||s)), `batch of ${(stmts||[]).length}`);
-      if(prop==='exec') return sql=>withRetry(()=>target.exec(sql), sql);
+      if(prop==='batch') return stmts=>withRetry(()=>target.batch((stmts||[]).map(s=>s?._inner||s)), `batch of ${(stmts||[]).length}`)
+        .then(out=>{ ddlForget(target, (stmts||[]).flatMap(s=>s?._un||[])); return out; }, e=>{ ddlForget(target, missingTable(e)); throw e; });
+      if(prop==='exec') return sql=>withRetry(()=>target.exec(sql), sql).then(out=>{ if(UNDDL.test(sql)) ddlForget(target, undoneTables(sql)); return out; });
       const v=target[prop];
       return typeof v==='function'?v.bind(target):v;
     },

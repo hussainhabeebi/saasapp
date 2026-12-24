@@ -8,7 +8,7 @@
 // worker.js imports) so each rule is unit-tested on its own; worker.js does the wiring.
 //
 // bot_config keys:
-//   rq_burst_wait        wait ~9 s after a customer message so a burst gets ONE reply (default 5 s)
+//   rq_burst_wait        wait ~9 s after a customer message so a burst gets ONE reply (default 1.5 s)
 //   rq_dedupe            drop a reply whose text matches a bot message sent in the last 60 s
 //   rq_opener_gate       the opener/welcome goes out at most once per 24 h; never as a fallback
 //   rq_opener_signatures lines of text that identify the opener (e.g. "Premium baby set ₹899")

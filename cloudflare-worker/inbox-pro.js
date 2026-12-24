@@ -378,6 +378,8 @@ export function ipMetaMessageText(m){
     default: { const media=m?.[m?.type]; return String(media?.caption||''); }
   }
 }
+// A tapped button / list row: a complete answer, never the start of a longer message.
+const ipIsTap=m=>m?.type==='button'||(m?.type==='interactive'&&!!(m.interactive?.button_reply||m.interactive?.list_reply));
 export function ipMetaToChatwootBody({c, conv, msg, msgId, contactName='', mediaUrl='', mediaMime=''}){
   const phone=digits(msg.from);
   const text=ipMetaMessageText(msg).trim();
@@ -398,6 +400,7 @@ export function ipMetaToChatwootBody({c, conv, msg, msgId, contactName='', media
       meta:{sender}, contact_inbox:{source_id:phone}, additional_attributes:ref?{referral:ref}:{}},
     attachments,
     leadvyne_direct:true,
+    ...(ipIsTap(msg)?{leadvyne_tap:true}:{}),
   };
 }
 
@@ -1012,7 +1015,7 @@ async function ipInbound(env, deps, c, m, contacts, origin, ctx, inbox=''){
   const mediaUrl=media?await ipMediaUrl(env, origin, cid, media.id, conv.inbox_id):'';
   const body=ipMetaToChatwootBody({c, conv, msg:m, msgId, contactName, mediaUrl, mediaMime:media?.mime||''});
   const isFile=body.attachments.length>0;
-  const isTap=m.type==='button'||(m.type==='interactive'&&!!(m.interactive?.button_reply||m.interactive?.list_reply));
+  const isTap=ipIsTap(m);
   // A text, button tap, photo, voice note or file shows in the CRM chat now: nothing slow (client
   // lookups, the bot's turn) runs before it.
   if((isFile||((m.type==='text'||isTap)&&text))&&deps.earlyInbound){
@@ -1021,10 +1024,11 @@ async function ipInbound(env, deps, c, m, contacts, origin, ctx, inbox=''){
       .catch(e=>console.error('[inbox-pro] early', e?.message||e));
     if(ctx?.waitUntil) ctx.waitUntil(early); else await early;
   }
-  await queued;
-  await env.DB.prepare('UPDATE ip_convs SET last_in_wamid=?, last_in_at=? WHERE id=?').bind(m.id, Date.now(), conv.id).run().catch(()=>{});
+  // Side by side: the bot starts right after these.
+  await Promise.all([queued,
+    env.DB.prepare('UPDATE ip_convs SET last_in_wamid=?, last_in_at=? WHERE id=?').bind(m.id, Date.now(), conv.id).run().catch(()=>{}),
+    unsupported?null:env.DB.prepare('INSERT OR IGNORE INTO ip_timing (msg_id, received_ms) VALUES (?,?)').bind(msgId, Number(m.__received)||Date.now()).run().catch(()=>{})]);
   if(unsupported) return;
-  await env.DB.prepare('INSERT OR IGNORE INTO ip_timing (msg_id, received_ms) VALUES (?,?)').bind(msgId, Number(m.__received)||Date.now()).run().catch(()=>{});
   // Meta keeps a customer's photo / file only for a while: copy it to storage now, so it opens in
   // the CRM later too (not only if someone happened to open it in time).
   if(media&&mediaBucket(env)){

@@ -36802,7 +36802,7 @@ async function enginePersistFirstGreetingTurn(env,c,clientId,state,userText,mess
     }
     else if(userText||state.inboundMedia?.userMedia||state.inboundMedia?.userAttachment){
       const f=state.inboundMedia||{};
-      await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:userText||'',ts:new Date(startMs).toISOString(),...inboxTag,
+      await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:(mediaType==='text'&&state.threadText)||userText||'',ts:new Date(startMs).toISOString(),...inboxTag,
         ...(f.userMedia?{media:f.userMedia}:{}),...(f.userAttachment?{attachment:f.userAttachment}:{})});
     }
     if(replyText) await engineDropBotPartRows(env,resolvedLeadId,replyText,new Date(startMs).toISOString(),{clientId,convId:state.convId}).catch(()=>{});
@@ -42315,11 +42315,13 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
   // Chatwoot payload has an id this table can key on, and it also backs the eager
   // first-lead-row creation engineClaimMessage does.
   const earlyMessageId=String(body.id||body.message?.id||'');
+  let dedupGate=false;
   if(earlyMessageId){
     try{
       const dedupR=await env.DB.prepare(`INSERT OR IGNORE INTO engine_processed_messages (client_id, message_id, at) VALUES (?,?,?)`)
         .bind(Number(clientId), earlyMessageId, new Date().toISOString()).run();
       if(!dedupR.meta.changes){ await logEngineSkip(env, clientId, null, null, 'duplicate-delivery-fast', `message ${earlyMessageId}`); return json({ok:true, skipped:'duplicate-delivery-fast'}); }
+      dedupGate=true;
     }catch(e){
       // Retry once after 50ms — transient D1 hiccup; if still failing, alert ops but pass through
       // so a real customer message is never silently dropped due to a database glitch.
@@ -42618,9 +42620,10 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // on, rapid-fire typing is absorbed into one turn instead of the limiter below silently
     // dropping the second message — so the limiter only applies when coalescing is switched off.
     // Mountaineers chat style: the webhook's short grouping wait is enough — no second burst wait.
-    const burstConfig=mtnIsStyle(c)?{...(botConfig||{}),burst_wait_ms:0}:botConfig;
+    // Nor when this message already waited for the rest of its burst in the webhook's grouping.
+    const burstConfig=mtnIsStyle(c)||body.leadvyne_grouped===true||body.leadvyne_tap===true?{...(botConfig||{}),burst_wait_ms:0}:botConfig;
     // (The rate limiter below stays off for it too, so a quick second message is answered, not dropped.)
-    const burstOn=mtnIsStyle(c)||engineBurstWaitMs(burstConfig)>0;
+    const burstOn=burstConfig!==botConfig||engineBurstWaitMs(burstConfig)>0;
     const burst=await engineCoalesceBurst(env, clientId, phone, messageId, text, mediaType, burstConfig);
     if(burst.superseded){ await logEngineSkip(env, clientId, phone, convId, 'superseded', 'answered together with the newer message in the same burst'); return json({ok:true, skipped:'superseded'}); }
     if(burst.coalesced) text=burst.text;
@@ -42662,7 +42665,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         }
       }catch(e){}
     }
-    if(messageId) state.leadId=await engineClaimMessage(env, clientId, phone, state.leadId||state.earlyLeadId, messageId);
+    // An existing lead's id is saved with the turn itself; a redelivery is already stopped by
+    // engine_processed_messages above, so nobody waits for this write unless that gate failed.
+    if(messageId && !(dedupGate && state.leadId)) state.leadId=await engineClaimMessage(env, clientId, phone, state.leadId||state.earlyLeadId, messageId);
     else if(state.earlyLeadId) state.leadId=state.earlyLeadId;
     if(isNewLead) await engineUseEarlyNew(env, clientId, phone);
     // Where this chat lead came from — saved once, on a lead that has no Source yet.
@@ -42726,6 +42731,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // the customer had just answered with a tap. engineTapResolve checks the latest bot menus,
     // newest first. tappedTitle keeps what the customer actually saw (keyword PDFs match on it).
     const tappedTitle=String(text||'').trim();
+    // The Chats thread shows what the customer tapped or typed, never the option's internal code.
+    if(mediaType==='text' && tappedTitle && !/^[A-Z][A-Z0-9_]*:/.test(tappedTitle)) state.threadText=tappedTitle;
     const tapResolved=engineTapResolve(state.history, text);
     if(tapResolved) text=tapResolved;
     // 🧠 Smarter WhatsApp agent → emoji reactions: a plain "ok" / "thanks" / 👍 after a bot message
@@ -45856,7 +45863,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       const botTs=new Date().toISOString();
       // A file / video sent with no caption has no userText, but it must still reach the thread.
       if(userText||routing.userMedia||routing.userAttachment) await d1InsertLeadMessage(env, resolvedLeadId, clientId,
-        {role:'user', content:routing.historyUserText||userText||'', ts:userTs, inbox_id:state.inboxId||'',
+        {role:'user', content:(mediaType==='text'&&state.threadText)||routing.historyUserText||userText||'', ts:userTs, inbox_id:state.inboxId||'',
          ...(routing.userMedia?{media:routing.userMedia}:{}),
          ...(routing.userAttachment?{attachment:routing.userAttachment}:{})});
       // No `media` here: the photo itself was posted to Chatwoot and is recorded from its
@@ -60082,7 +60089,7 @@ async function handleInternalChatClear(request, env){
   return json({ok:true});
 }
 
-const ENGINE_MESSAGE_AGGREGATION_MS=5000;
+const ENGINE_MESSAGE_AGGREGATION_MS=1500;
 // Mountaineers chat style answers fast: a short grouping wait only, so two messages sent within a
 // second or two still get one reply, but nothing like the 9-30 s waits of the other styles.
 export const ENGINE_FAST_AGGREGATION_MS=1500;
@@ -60189,7 +60196,7 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
       method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({secret,body,conversationId:String(parsed.convId||parsed.phone),receivedAt:Date.now(),
         // Reply Quality → burst wait: ~9 s so "How much" / "Plz sent dress pic" get one reply.
-        aggregationMs:engineAggregationMs(c)})
+        aggregationMs:engineAggregationMs(c),...(body.leadvyne_tap===true?{now:true}:{})})
     });
   }catch(e){
     await reportOpsError(env,'message aggregation failed open',e,{clientId:c.Id,convId:parsed.convId});
@@ -60224,7 +60231,8 @@ export class ClientUpdatesHub{
       current.items.push({body:item.body,secret:item.secret,receivedAt:now});
       current.items=current.items.slice(-20);
       const waitMs=Math.min(Math.max(Number(item.aggregationMs)||ENGINE_MESSAGE_AGGREGATION_MS,1000),ENGINE_MESSAGE_AGGREGATION_CAP_MS);
-      current.dueAt=Math.min(now+waitMs,Number(current.firstAt)+Math.max(ENGINE_MESSAGE_AGGREGATION_MAX_MS,waitMs+6000));
+      // A tapped button is a complete answer: it (and anything still waiting before it) goes now.
+      current.dueAt=item.now?now:Math.min(now+waitMs,Number(current.firstAt)+Math.max(ENGINE_MESSAGE_AGGREGATION_MAX_MS,waitMs+6000));
       buffers[key]=current;
       }
       await this.state.storage.put({messageBuffers:buffers,aggregateSeen:seen});
@@ -60340,6 +60348,7 @@ export class ClientUpdatesHub{
     const body=group.solo?group.items?.[0]?.body:engineCombineBufferedChatwootBodies(group.items);
     const secret=group.items?.[group.items.length-1]?.secret;
     if(!body||!secret) return;
+    if(!group.solo) body.leadvyne_grouped=true;
     // Direct-mode voice note / media: a start line and an end line in Conversation Logs, so a
     // turn that never finishes (start without end) is visible, not just "no reply within 75 s".
     const solo=group.solo&&group.clientId?engineParseChatwootPayload(body):null;
