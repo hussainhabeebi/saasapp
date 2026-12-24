@@ -227,6 +227,10 @@ class_name = "ProjectTaskWorkflow"
 # Non-secret config (safe to commit) — override per-environment with `wrangler.toml` vars
 # if you ever run a staging Worker alongside production.
 [vars]
+# Scheduled NocoDB copy (nc-copy.js, Phase 6A): D1 is where everything lives; changes are copied
+# to the NocoDB backup only in a copy window (nightly 01:30 UAE by default, Admin → Tools → NocoDB
+# copy changes schedule / mode / Copy now). "live" = copy every save at once (as before).
+NC_COPY_MODE = "scheduled"
 NOCODB_BASE = "https://whizz.aiingo.com"
 AUTHENTIK_BASE = "https://secure.leadvyne.com"
 ALLOWED_ORIGINS = "https://app.leadvyne.com,https://leadvyne.com,https://www.leadvyne.com,https://leadvyne.zamrabooking.com"

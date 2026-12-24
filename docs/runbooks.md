@@ -170,3 +170,19 @@ NocoDB's copy while NocoDB is healthy (the bot keeps answering).
   (`WHERE wamid<>''`), which SQLite only uses when the query says so; now `AND wamid<>''`.
   Rule: a query on a column with a partial `<>''` index must repeat that condition.
 Check D1 → Queries (sort by Rows read) after a day: rows read should fall from ~6B to ~1B a day.
+
+## Phase 6A: scheduled NocoDB copy (nc-copy.js)
+
+Everything lives in D1; NocoDB is a backup copy. Changes for NocoDB wait in four queues
+(`leads_d1_outbox`, `ecom_d1_outbox`, `clients_pending_writes`, `clients_pending_creates`) and are
+sent **only in a copy window** — nightly 01:30 UAE by default (wrangler `NC_COPY_MODE="scheduled"`),
+weekly / fortnightly / live / off from Admin → Tools → NocoDB copy, or **Copy now**. Outside the window
+nothing is sent to NocoDB, so a slow or locked NocoDB (it runs on SQLite) no longer touches the CRM.
+
+- The every-minute cron (`ncCopyTick`) opens the window when due, sends while it is open, and closes it
+  when all four queues are empty or after 4 h (whatever is left waits for the next copy).
+- Pulls from NocoDB (client list sync, lead reconcile) are unchanged — something outside Leadvyne
+  (n8n) may still write there.
+- The 08:00 ops report shows "NocoDB copy (nightly): last finished … · N change(s) waiting".
+- Mode `live` = every save copied at once, as before. A setup with neither the Admin setting nor
+  `NC_COPY_MODE` behaves as live.

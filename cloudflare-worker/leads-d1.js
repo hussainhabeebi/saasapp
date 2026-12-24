@@ -935,6 +935,8 @@ export async function ldDrain(env, deps, {batches=6}={}){
   let pushed=0, failed=0;
   // NocoDB marked down: nothing can be sent — don't touch the queue (it only grows reads).
   if(deps.ncDown?.()) return {pushed:0, skipped:'nocodb down'};
+  // Scheduled NocoDB copy (nc-copy.js): outside a copy window the queue waits.
+  if(deps.copyOpen && !(await deps.copyOpen(env))) return {pushed:0, skipped:'scheduled'};
   for(let b=0;b<batches;b++){
     const nowMs=Date.now(), now=iso(nowMs);
     const claim=Math.random().toString(36).slice(2)+nowMs.toString(36);

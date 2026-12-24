@@ -810,6 +810,48 @@ function renderDups(body, d) {
 document.getElementById('cl-dups').addEventListener('click', () => openDupsModal());
 // ── Backups — every account's leads to R2 (worker backups.js). Auto on/off and time (UAE), back up
 // now, progress while a run is going, past runs, and one account's backup as a .ndjson.gz download.
+// ── NocoDB copy (Phase 6A) — changes reach the NocoDB backup only in a copy window (worker nc-copy.js).
+toolDefine('nccopy', { title: 'NocoDB copy — backup schedule', path: '/admin/nc-copy', render: renderNcCopy,
+  stat: d => d.settings && (() => { const w = Object.values(d.pending || {}).reduce((a, n) => a + Number(n || 0), 0);
+    const s = d.settings; return { level: d.running ? '' : s.last_stats?.expired ? 'warn' : 'ok',
+      text: d.running ? 'Copying now…' : `${s.mode === 'live' ? 'Live' : s.mode === 'off' ? 'Manual only' : `${s.schedule[0].toUpperCase() + s.schedule.slice(1)} ${s.time} UAE`} · ${w.toLocaleString('en-GB')} waiting` }; })() });
+function renderNcCopy(body, d) {
+  const s = d.settings || {}, p = d.pending || {}, f = d.failed || {}, st = s.last_stats || null;
+  const n = (v) => Number(v || 0).toLocaleString('en-GB');
+  const when = (ms) => ms ? new Date(ms).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'never';
+  const total = Object.values(p).reduce((a, x) => a + Number(x || 0), 0);
+  body.innerHTML = `
+    <div class="check-row ${d.running ? 'warn' : st?.expired ? 'warn' : 'ok'}" id="nc-sum"><span>${d.running ? '⏳' : st?.expired ? '⚠️' : '✅'}</span><div class="check-main">
+      <b>${d.running ? `Copying to NocoDB now (until ${escHtml(new Date(s.window_until).toLocaleTimeString('en-GB', { timeStyle: 'short' }))} at the latest)` : `Last copy finished: ${escHtml(when(s.last_finished))}${st?.expired ? ` — stopped with ${n(st.total_left)} left (NocoDB too slow)` : ''}`}</b>
+      <div class="muted small">Everything lives in D1; NocoDB is only a backup copy. Changes wait in a queue and are copied ${s.mode === 'live' ? 'straight after every save (live)' : s.mode === 'off' ? 'only when you press Copy now' : `${escHtml(s.schedule)} at ${escHtml(s.time)} UAE`}. ${d.nocodb_down ? '<b>NocoDB is not answering right now</b> — a copy waits for it.' : ''}</div></div></div>
+    <div class="health-sum" id="nc-pending">
+      <span><b>${n(p.leads)}</b> lead changes</span><span><b>${n(p.modules)}</b> order / catalogue changes</span><span><b>${n(p.clients)}</b> account settings</span><span><b>${n(p.accounts)}</b> new accounts</span>
+      <span><b>${n(Number(f.leads || 0) + Number(f.modules || 0))}</b> refused by NocoDB</span>
+    </div>
+    <div class="modal-section-label">When to copy</div>
+    <div class="filter-bar">
+      <select id="nc-mode"><option value="scheduled">On a schedule</option><option value="live">Live (every save)</option><option value="off">Only when I press Copy now</option></select>
+      <select id="nc-schedule"><option value="nightly">Nightly</option><option value="weekly">Weekly</option><option value="fortnightly">Fortnightly</option></select>
+      <input type="time" id="nc-time" value="${escHtml(s.time || '01:30')}" style="width:110px"> <span class="muted small">UAE time</span>
+      <button class="btn-mini" id="nc-save">Save</button>
+    </div>
+    <div class="muted small" style="margin:.2rem 0 .6rem">${s.mode_from === 'wrangler' ? 'Now set by NC_COPY_MODE in wrangler.toml — saving here takes over.' : ''} The 03:30 backup to R2 is separate and keeps running every day.</div>
+    <div class="filter-bar">
+      ${d.running ? '<button class="btn-mini" id="nc-stop">Stop copying</button>' : `<button class="btn-mini primary" id="nc-run" ${s.mode === 'live' || !total ? 'disabled' : ''}>Copy now${total ? ` (${n(total)})` : ''}</button>`}
+    </div>
+    ${st ? `<div class="modal-section-label">Last copy</div><p class="muted small" id="nc-last">Started ${escHtml(when(s.last_started))} (${st.by === 'admin' ? 'Copy now' : 'schedule'}), took ${n(st.minutes)} min${st.total_left ? `, ${n(st.total_left)} left for next time` : ', everything copied'}.${st.error ? ` Error: ${escHtml(st.error)}` : ''}</p>` : ''}`;
+  document.getElementById('nc-mode').value = s.mode || 'scheduled';
+  document.getElementById('nc-schedule').value = s.schedule || 'nightly';
+  const post = async (payload, okMsg, btn) => {
+    if (btn) btn.disabled = true;
+    try { const r = await adminApi('/admin/nc-copy', { method: 'POST', body: payload }); showToast(okMsg); _toolPut('nccopy', r); if (_toolOpen === 'nccopy') { renderNcCopy(body, r); _toolHead('Updated just now'); } }
+    catch (e) { showToast(e.message, 'error'); if (btn) btn.disabled = false; }
+  };
+  document.getElementById('nc-save').addEventListener('click', (e) => post({ action: 'settings', mode: document.getElementById('nc-mode').value, schedule: document.getElementById('nc-schedule').value, time: document.getElementById('nc-time').value }, 'NocoDB copy schedule saved', e.target));
+  document.getElementById('nc-run')?.addEventListener('click', (e) => post({ action: 'run' }, 'Copy started — it runs in the background every minute until done', e.target));
+  document.getElementById('nc-stop')?.addEventListener('click', (e) => post({ action: 'stop' }, 'Copy stopped — the rest waits for the next one', e.target));
+}
+document.getElementById('cl-nccopy').addEventListener('click', () => toolOpen('nccopy'));
 // ── D1 load — the heaviest kinds of D1 query over the last hours (worker d1-guard.js counts them;
 // /admin/d1-load adds every server's counts up). Used to find what makes D1 "overloaded".
 toolDefine('d1load', { title: 'D1 load — heaviest queries', path: '/admin/d1-load?hours=2', render: renderD1Load,
