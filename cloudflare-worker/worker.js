@@ -51,7 +51,7 @@ import {chatsV2FillIdentity,chatsV2MarkRecovered,chatsV2Ready,chatsV2AfterInsert
 import {wagHoldEchoes,wagHoldMedia,wagRun,wagWake} from './wa-message-guard.js';
 import {ipKeepMedia,ipReplayDelivery,ipPushToEmails,ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor,ipNoteSendHealth,ipSendAlert,ipCredsStale} from './inbox-pro.js';
 import {waExplain,waSendError,waErrorJson,waStatusErrorText} from './wa-errors.js';
-import {waWindowGuard,waWindowOpenAt} from './wa-window-guard.js';
+import {waWindowGuard,waWindowOpenAt,waConvIsStale,waMarkStaleConv,staleWindowText} from './wa-window-guard.js';
 // Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
 // range only — every other request goes to the network unchanged). See inbox-pro.js.
 ipInstallFetch();
@@ -5167,7 +5167,9 @@ async function chatwootPostText(c, convId, outText){
 // The contact's newest Chatwoot conversation other than `deadConvId` on the number the customer
 // wrote to (the lead's inbox, or a reconnected inbox with the same phone): never one on another of
 // the account's numbers, which the customer would see as a message from a stranger.
-export async function chatwootCurrentConversationFor(c, lead, deadConvId){
+// `open`: the customer's 24-hour window is open, so a conversation Chatwoot counts as closed
+// (can_reply false) is out of date too and is left out.
+export async function chatwootCurrentConversationFor(c, lead, deadConvId, {open=false}={}){
   const base=`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}`, h={headers:{api_access_token:c.chatwoot_token}};
   const get=async path=>{ try{ const r=await fetchWithTimeout(base+path, h, 10000); return r.ok?await r.json().catch(()=>null):null; }catch(e){ return null; } };
   const digits=String(lead?.Phone||'').replace(/\D/g,'');
@@ -5176,7 +5178,7 @@ export async function chatwootCurrentConversationFor(c, lead, deadConvId){
   const contacts=list.filter(x=>String(x?.phone_number||'').replace(/\D/g,'').endsWith(digits.slice(-10)));
   const convs=[];
   for(const ct of contacts.slice(0, 3)){
-    for(const cv of (await get(`/contacts/${ct.id}/conversations`))?.payload||[]) if(Number(cv?.id)&&String(cv.id)!==String(deadConvId)) convs.push(cv);
+    for(const cv of (await get(`/contacts/${ct.id}/conversations`))?.payload||[]) if(Number(cv?.id)&&String(cv.id)!==String(deadConvId)&&!(open&&cv.can_reply===false)) convs.push(cv);
   }
   const inbox=String(lead?.InboxId||'');
   if(inbox){
@@ -5293,6 +5295,28 @@ export async function chatLeadNumbers(env, c, lead){
   for(const n of out){ const k=n.phone.replace(/\D/g,'')||`inbox:${n.inbox_id}`; const prev=byPhone.get(k); if(!prev||(n.current&&!prev.current)||(n.active&&!prev.active&&!prev.current)) byPhone.set(k, n); }
   return [...byPhone.values()];
 }
+// Before a reply is posted: is this chat's Chatwoot conversation out of date? Chatwoot accepts a post
+// to one and only refuses it afterwards ("24-hour window closed"), so it is checked first: the
+// customer wrote within 24 hours, yet Chatwoot says it can't be replied to (or refused one today).
+//   → null (send as usual) | {lead, inbox, conv, why}: post to `conv`, else straight to WhatsApp.
+export async function chatOpenRoute(env, c, clientId, leadId, convId){
+  if(!env?.DB||!Number(leadId)||!convId||ipIsDirectConvId(convId)) return null;
+  const win=await waWindowOpenAt(env, leadId).catch(()=>null);
+  if(!win?.open) return null;
+  if(!await waConvIsStale(env, clientId, convId)){
+    const d=await fetchWithTimeout(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}`, {headers:{api_access_token:c.chatwoot_token}}, 3000)
+      .then(r=>r.ok?r.json():null).catch(()=>null);
+    if(d?.can_reply!==false) return null;
+    await waMarkStaleConv(env, clientId, convId);
+  }
+  const lead=await chatSendLoadLead(env, clientId, leadId);
+  if(!lead?.Phone||engineIsInstagramLeadKey(lead.Phone)) return null;
+  const inbox=win.inbox||String(lead.InboxId||'');
+  const conv=await chatwootCurrentConversationFor(c, {...lead, InboxId:inbox}, convId, {open:true}).catch(()=>0);
+  if(!conv&&!inbox&&metaHasSeveralNumbers(c)) return null; // not known which number to send from
+  console.warn('[chat-route] lead', leadId, 'conversation', convId, 'is out of date — using', conv||'WhatsApp directly');
+  return {lead, inbox, conv, why:waExplain(staleWindowText(win.last_in_at, 'conversation cannot be replied to'))};
+}
 export async function chatSendWithRecovery(env, c, clientId, {convId, leadId, outText, inboxId}){
   // The salesperson picked which of the account's numbers to reply from (Chats "Replying from"):
   // that number's conversation with this customer, else straight from that number. Not picked: the
@@ -5301,6 +5325,20 @@ export async function chatSendWithRecovery(env, c, clientId, {convId, leadId, ou
   if(inboxId){
     const lead=await chatSendLoadLead(env, clientId, leadId);
     if(lead&&String(lead.InboxId||'')!==String(inboxId)) return chatSendFromNumber(env, c, clientId, lead, String(inboxId), outText);
+  }
+  const route=await chatOpenRoute(env, c, clientId, leadId, convId);
+  if(route){
+    if(route.conv){
+      const r=await chatwootPostText(c, route.conv, outText);
+      if(r.ok){
+        const data=await r.json().catch(()=>({}));
+        await WINDOW_GUARD_DEPS.saveConv(env, leadId, String(route.conv));
+        return {via:'chatwoot', conv_id:String(route.conv), inbox_id:route.inbox, data};
+      }
+    }
+    const sent=await metaDirectSend(env, c, clientId, route.inbox, route.lead.Phone, {type:'text', text:{body:outText}});
+    if(sent.ok) return {via:'whatsapp', conv_id:String(convId), inbox_id:route.inbox, data:{id:sent.wamid, via:'whatsapp'}, fallback_reason:route.why};
+    if(sent.error) throw sent.error;
   }
   let r=await chatwootPostText(c, convId, outText);
   if(r.ok){
@@ -6257,6 +6295,25 @@ export async function chatSendFileWithRecovery(env, c, clientId, {convId, leadId
         return {ok:false, error:sent.error};
       }
     }
+  }
+  const route=await chatOpenRoute(env, c, clientId, leadId, convId);
+  if(route){
+    if(route.conv){
+      const r=await chatwootPostFile(c, route.conv, file, caption);
+      if(r.ok){
+        const data=await r.json().catch(()=>({}));
+        await WINDOW_GUARD_DEPS.saveConv(env, leadId, String(route.conv));
+        return {ok:true, via:'chatwoot', data:{...data, conv_id:String(route.conv)}};
+      }
+      // A timeout may still have delivered the file: don't send it a second time another way.
+      if(r.status===504){ const e=await chatwootErrorText(r); return {ok:false, error:Object.assign(new Error(e), {status:504, detail:waExplain(e)})}; }
+    }
+    const sent=await metaDirectSendFile(env, c, clientId, route.inbox, route.lead.Phone, file, {caption, voice});
+    if(sent.ok){
+      const url=sent.media_id?await ipMediaUrl(env, env.INBOX_PRO_PUBLIC_URL||env.PUBLIC_WORKER_URL||'https://leadvyne-api-proxy.leadvyne.workers.dev', clientId, sent.media_id, route.inbox).catch(()=>''):'';
+      return {ok:true, via:'whatsapp', data:{id:sent.wamid, via:'whatsapp', attachments:url?[{file_type:sent.type==='document'?'file':sent.type, data_url:url}]:[]}, fallback_reason:route.why};
+    }
+    if(sent.error) return {ok:false, error:sent.error};
   }
   let r=await chatwootPostFile(c, convId, file, caption);
   if(r.ok){
@@ -39835,8 +39892,20 @@ async function engineRqHandover(env, c, clientId, convId, state, routing, userTe
 // (wa-window-guard.js): sent again to the customer's current conversation, else straight to WhatsApp.
 const WINDOW_GUARD_DEPS={
   loadLead:(env, clientId, leadId)=>chatSendLoadLead(env, clientId, leadId),
-  currentConv:(c, lead, dead)=>chatwootCurrentConversationFor(c, lead, dead),
+  currentConv:(c, lead, dead)=>chatwootCurrentConversationFor(c, lead, dead, {open:true}),
   postText:(c, convId, text)=>chatwootPostText(c, convId, text),
+  // The photo / file of a refused message, fetched back from its link (40 MB at most).
+  loadFile:async att=>{
+    const r=await fetchWithTimeout(att.url, {}, 30000);
+    if(!r.ok||Number(r.headers.get('content-length')||0)>40e6) return null;
+    const b=await r.arrayBuffer();
+    if(!b.byteLength) return null;
+    const type=String(/\//.test(att.type||'')?att.type:r.headers.get('content-type')||att.mime||'').split(';')[0].trim();
+    return new File([b], att.name||(att.kind==='voice'?'voice.ogg':'file'), {type});
+  },
+  postFile:(c, convId, file, caption)=>chatwootPostFile(c, convId, file, caption),
+  metaSendFile:(env, c, clientId, inbox, phone, file, o)=>metaDirectSendFile(env, c, clientId, inbox, phone, file, o),
+  wait:ms=>new Promise(r=>setTimeout(r, ms)),
   metaSend:(env, c, clientId, inbox, phone, msg)=>metaDirectSend(env, c, clientId, inbox, phone, msg),
   isInstagram:phone=>engineIsInstagramLeadKey(phone),
   saveConv:async(env, leadId, convId)=>{

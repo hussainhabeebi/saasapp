@@ -904,3 +904,14 @@ NocoDB/D1 busy or a stopped Worker dropped the message, after Meta had already b
 and retried until it is in the chat; files are copied to storage on arrival and retried.
 **Don't revert:** matching on text alone, or answering Meta before the hold, loses messages again.
 **Tested:** `wa-message-guard.test.js`, `inbox-pro.test.js`, `chatwoot-history.test.js`.
+
+### 50 — [backend] Photos sent from Chats failed with "Sent to an out-of-date conversation"
+**Area:** `wa-window-guard.js`, `chatOpenRoute`, `chatSendWithRecovery`, `chatSendFileWithRecovery` (`worker.js`)
+**Broke:** Chatwoot accepts a reply to an old conversation and refuses it afterwards ("24-hour window
+closed") although the customer just wrote. The automatic resend covered text only, never photos,
+voice notes or files; and after a rescue straight to WhatsApp the chat kept pointing at the dead
+conversation, so the next message (and Retry) failed the same way.
+**Fix:** Before sending, an open window with Chatwoot's `can_reply:false` (or a refusal in the last
+day, `wa_stale_convs`) sends to the customer's current conversation, else straight to WhatsApp.
+The resend after a refusal now covers one-file messages too. A timeout is never sent twice.
+**Tested:** `wa-window-guard.test.js`, `chat-send-recovery.test.js`.

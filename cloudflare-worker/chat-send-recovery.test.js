@@ -240,3 +240,39 @@ test('the customer last wrote to the lead\'s own number: its conversation is use
   assert.equal(r.conv_id, '100');
   assert.ok(!calls.some(x=>x.url.startsWith('https://nc.test')), 'no lead lookup needed');
 });
+
+// ── An out-of-date conversation is spotted BEFORE sending (chatOpenRoute) ──
+// The customer wrote `ago` ms ago on inbox 3; Chatwoot says whether conversation 100 can be replied to.
+function openRouteSetup({ago=60e3, canReply=false, convs}={}){
+  cw.dead.clear();
+  if(convs) cw.convs=convs;
+  const prev=globalThis.fetch;
+  globalThis.fetch=async(url, init={})=>/\/conversations\/100$/.test(String(url))?(calls.push({url:String(url), method:'GET'}), ok({id:100, can_reply:canReply})):prev(url, init);
+  const ts=new Date(Date.now()-ago).toISOString();
+  const st=sql=>({bind:()=>st(sql), run:async()=>({meta:{changes:1}}), all:async()=>({results:[]}),
+    first:async()=>/role='user'/.test(sql)?{ts, inbox:'3'}:/SELECT inbox_id FROM conversations/.test(sql)?{inbox_id:'3'}:null});
+  return {...env, DB:{prepare:st, batch:async()=>[]}};
+}
+const posts=()=>calls.filter(x=>x.method==='POST'&&/\/messages$/.test(x.url)).map(x=>x.url.replace(/^.*(conversations\/\d+|PH1)\/messages$/, '$1'));
+const img=()=>new File(['x'], 'p.png', {type:'image/png'});
+
+test('window open but Chatwoot counts the conversation as closed: a photo goes to the current one, never the dead one', async()=>{
+  const e=openRouteSetup();
+  const r=await chatSendFileWithRecovery(e, c, 7, {convId:'100', leadId:55, file:img()});
+  assert.equal(r.ok, true);
+  assert.deepEqual(posts(), ['conversations/130']);
+  assert.ok(calls.some(x=>x.method==='PATCH'&&/"ConversationID":"130"/.test(x.body)), 'the chat now points there');
+});
+test('no usable conversation: photo and text go straight to WhatsApp', async()=>{
+  const e=openRouteSetup({convs:[{id:100, inbox_id:3}, {id:130, inbox_id:3, can_reply:false}]});
+  assert.equal((await chatSendFileWithRecovery(e, c, 7, {convId:'100', leadId:55, file:img()})).via, 'whatsapp');
+  assert.equal((await chatSendWithRecovery(e, c, 7, {convId:'100', leadId:55, outText:'hi'})).via, 'whatsapp');
+  assert.deepEqual([...new Set(posts())], ['PH1']);
+});
+test('a healthy conversation, or a window that really closed, is sent as before', async()=>{
+  await chatSendWithRecovery(openRouteSetup({canReply:true}), c, 7, {convId:'100', leadId:55, outText:'hi'});
+  assert.deepEqual(posts(), ['conversations/100']);
+  calls.length=0;
+  await chatSendWithRecovery(openRouteSetup({ago:3*864e5}), c, 7, {convId:'100', leadId:55, outText:'hi'});
+  assert.deepEqual(posts(), ['conversations/100']);
+});

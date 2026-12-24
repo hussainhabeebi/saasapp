@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { chatsV2Ready, chatsV2MessageStatus } from './chats-v2.js';
-import { waWindowGuard, waIsWindowRefusal, waWindowOpenAt } from './wa-window-guard.js';
+import { waWindowGuard, waIsWindowRefusal, waWindowOpenAt, waConvIsStale } from './wa-window-guard.js';
 import { waExplain } from './wa-errors.js';
 
 function d1(db){
@@ -120,4 +120,41 @@ test('chatsV2MessageStatus hands a fresh failure to the guard hook', async()=>{
   await chatsV2MessageStatus(env, 7, {cwId:906, status:'failed', error:CHATWOOT_ERR}, {afterFail:f=>seen.push(f)});
   assert.equal(seen.length, 1);
   assert.equal(seen[0].cwId, 906);
+});
+
+const photo=(cw)=>{ put('user', 'hi', 120e3, {meta:'{"inbox":"3"}'}); put('assistant', 'Happy birthday', 30e3, {cw_id:cw, kind:'image', status:'failed'});
+  raw.prepare(`UPDATE lead_messages SET attachment=? WHERE cw_id=?`).run(JSON.stringify({kind:'image', url:'https://cw/p.png', name:'p.png', cw_id:cw}), cw); };
+const fileDeps=(over={})=>({...deps(over), loadFile:async a=>{ calls.push(['load', a.url]); return over.noFile?null:{name:a.name}; },
+  postFile:async(c, conv, f, cap)=>{ calls.push(['postFile', conv, f.name, cap]); return new Response(JSON.stringify({id:556}), {status:over.fileStatus||200}); },
+  metaSendFile:async(env, c, cid, inbox, phone, f, o)=>{ calls.push(['metaFile', inbox, f.name, o.caption]); return {ok:true, wamid:'w'}; }});
+const run=(cw, d)=>waWindowGuard(env, d, C, {cwId:cw, convId:100, error:CHATWOOT_ERR});
+
+test('a photo is resent too, keeps one bubble, and the dead conversation is remembered', async()=>{
+  photo(910);
+  // The webhook of the new copy got there first.
+  raw.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts, kind, attachment, cw_id) VALUES (11,7,'assistant','',?,'image','{"kind":"image","cw_id":556}',556)`).run(iso(0));
+  const r=await run(910, fileDeps());
+  assert.equal(r.resent, true);
+  assert.deepEqual(calls.find(x=>x[0]==='postFile'), ['postFile', 200, 'p.png', 'Happy birthday']);
+  assert.deepEqual(row(), {cw_id:556, status:'sent', error:''});
+  assert.equal(raw.prepare(`SELECT COUNT(*) n FROM lead_messages WHERE role='assistant'`).get().n, 1);
+  assert.equal(await waConvIsStale(env, 7, 100), true);
+  assert.equal(await waConvIsStale(env, 7, 200), false);
+});
+test('a photo with no other conversation goes straight to WhatsApp; after a timeout it is not sent twice', async()=>{
+  photo(911);
+  assert.equal((await run(911, fileDeps({conv:0}))).via, 'whatsapp');
+  assert.deepEqual(calls.at(-1), ['metaFile', '3', 'p.png', 'Happy birthday']);
+  calls=[]; photo(912);
+  assert.equal((await run(912, fileDeps({fileStatus:504}))).resent, false);
+  assert.ok(!calls.some(x=>x[0]==='metaFile'));
+});
+test('a photo that cannot be fetched back stays marked not delivered', async()=>{
+  photo(913);
+  assert.equal((await run(913, fileDeps({noFile:true}))).resent, false);
+  assert.equal(row().status, 'failed');
+});
+test('refused before its row was written: the guard waits for it', async()=>{
+  const d={...deps(), wait:async()=>{ put('user', 'Hi', 60e3, {meta:'{"inbox":"3"}'}); put('assistant', 'hi', 30e3, {cw_id:914}); }};
+  assert.equal((await run(914, d)).resent, true);
 });
