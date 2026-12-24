@@ -20,7 +20,7 @@ const DATA = () => [
   { Id: 7, Name: 'Booked', Phone: '919800000007', Date: ago(90), Stage: 'won', TravelStatus: 'booking_closed', Owner: ME },
   { Id: 8, Name: 'Removed', Phone: '919800000008', Date: ago(90), Stage: 'new', OffPipeline: 'Yes', Owner: ME },
 ];
-async function open(page, { kmc = true, data = DATA(), noScript = () => false } = {}) {
+async function open(page, { kmc = true, data = DATA(), noScript = () => false, mock = () => false } = {}) {
   await page.setViewportSize({ width: 390, height: 844 });
   const patches = [], wa = [], errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => { localStorage.setItem('lv_cid', '9'); localStorage.setItem('lv_session', 't'); });
@@ -28,6 +28,7 @@ async function open(page, { kmc = true, data = DATA(), noScript = () => false } 
     const req = route.request(), url = new URL(req.url());
     if (url.pathname.endsWith('/kmc-phone.js') && noScript()) return route.abort();
     if (url.protocol === 'file:') return route.continue();
+    if (mock(route, url, req)) return;
     if (url.pathname === '/session/me') return route.fulfill({ json: { email: ME, client: { authentik_email: ME, client_name: 'KMC', industry: 'travel', ...(kmc ? { custom_dashboard: 'kmc' } : {}) } } });
     if (url.pathname === '/kmc/stages') return route.fulfill({ json: { stages: STAGES } });
     if (url.pathname === '/chats/v2/list') return route.fulfill({ json: { rows: [] } });
@@ -111,15 +112,22 @@ test('phone Home: upcoming trips with money and shortcuts into KMC', async ({ pa
 });
 
 test('No answer changes the tag in the open Chats list without a refresh', async ({ page }) => {
-  const data = DATA(); await open(page, { data });
+  const data = DATA();
   const LIST = [['new', 'New Enquiry', '#64748B'], ['not_reachable', 'Not Reachable', '#D97706']].map(([key, label, color]) => ({ key, label, color, icon: '', grp: 'gray', outcome: 'open' }));
   let version = 0;
   const rows = () => { const k = data[0].TravelStatus || 'new'; return [{ lead_id: 1, client_id: 9, channel: 'whatsapp', name: 'Older New', phone: '919800000001', conv_id: '501', inbox_id: '9', status: 'open', handover: 'No', labels: '', labels_key: ',', pinned: 0, unread_count: 0,
     last_message_id: 1, last_message_at: ago(1), last_message_preview: 'hello', last_message_dir: 'in', last_customer_at: ago(1), synced: 1, updated_at: ago(0), stage: 'new', board_stage: k, board_stage_label: LIST.find(s => s.key === k).label, board_stage_grp: 'gray' }]; };
-  await page.route('**/chats/v2/**', r => { const p = new URL(r.request().url()).pathname;
-    return r.fulfill({ json: p.endsWith('/bootstrap') ? { version: 'v1', me: { email: ME }, travel: true, board_stages: LIST, agents: [], labels: [], inboxes: [], canned: [], settings: {}, views: [], macros: [] } : p.endsWith('/counts') ? { all: 1, by_stage: { [data[0].TravelStatus || 'new']: { whatsapp: 1, instagram: 0 } } } : p.endsWith('/list') ? { rows: rows(), cursor: null } : {} }); });
-  // As the Worker does (kmc-crm.js kmcOnCallSaved): the saved outcome moves the stage.
-  await page.route(/\/records$/, async r => { if (r.request().method() !== 'PATCH') return r.fallback(); const b = r.request().postDataJSON(), l = data.find(x => x.Id === b.Id); Object.assign(l, b); if (b.CallLog && log(l)[0].outcome === 'No Answer') { l.TravelStatus = 'not_reachable'; version++; } return r.fulfill({ json: { Id: b.Id } }); });
+  const chats = p => p.endsWith('/bootstrap') ? { version: 'v1', me: { email: ME }, travel: true, board_stages: LIST, agents: [], labels: [], inboxes: [], canned: [], settings: {}, views: [], macros: [] }
+    : p.endsWith('/counts') ? { all: 1, by_stage: { [data[0].TravelStatus || 'new']: { whatsapp: 1, instagram: 0 } } } : p.endsWith('/list') ? { rows: rows(), cursor: null } : {};
+  // In place before the page opens: the app loads Chats in the background as soon as it is idle.
+  await open(page, { data, mock: (r, url, req) => {
+    if (url.pathname.includes('/chats/v2/')) { r.fulfill({ json: chats(url.pathname) }); return true; }
+    if (!/\/records$/.test(url.pathname) || req.method() !== 'PATCH') return false;
+    // As the Worker does (kmc-crm.js kmcOnCallSaved): the saved outcome moves the stage.
+    const b = req.postDataJSON(), l = data.find(x => x.Id === b.Id); Object.assign(l, b);
+    if (b.CallLog && log(l)[0].outcome === 'No Answer') { l.TravelStatus = 'not_reachable'; version++; }
+    r.fulfill({ json: { Id: b.Id } }); return true;
+  } });
   await page.evaluate(() => go('chats'));
   const tag = page.frameLocator('#chatsFrame').locator('.contact .lbl.stg'); await expect(tag).toHaveText('New Enquiry');
   await expect.poll(() => page.evaluate(() => chatsReady)).toBe(true);
