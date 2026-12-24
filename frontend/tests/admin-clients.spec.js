@@ -448,3 +448,27 @@ test('Tools → D1 load: the heaviest queries, refusals and today\'s retries', a
   await expect(page.locator('#d1-rr tbody tr').first()).toContainText('lead_messages');
   await expect(page.locator('#d1-over tbody tr').first()).toContainText('9');
 });
+
+test('Tools → NocoDB copy: schedule, what is waiting, Copy now', async ({ page }) => {
+  const posts = [];
+  const state = (running) => ({ ok: true, running, nocodb_down: false, failed: { leads: 2, modules: 0 }, pending: { leads: 340, modules: 12, clients: 3, accounts: 1 },
+    settings: { mode: 'scheduled', mode_from: 'wrangler', schedule: 'nightly', time: '01:30', window_until: running ? Date.now() + 3600e3 : 0, last_started: Date.now() - 86400e3, last_finished: Date.now() - 80000e3, last_stats: { by: 'schedule', minutes: 6, total_left: 0 } } });
+  let running = false;
+  await login(page, (p, body) => {
+    if (p !== '/admin/nc-copy') return null;
+    if (body) { posts.push(body); if (body.action === 'run') running = true; }
+    return { json: state(running) };
+  });
+  await page.locator('#nav-tools').click();
+  await expect(page.locator('[data-tool-stat="nccopy"]')).toContainText('Nightly 01:30 UAE · 356 waiting');
+  await page.locator('#cl-nccopy').click();
+  await expect(page.locator('#nc-pending')).toContainText('340 lead changes');
+  await expect(page.locator('#nc-pending')).toContainText('2 refused by NocoDB');
+  await page.locator('#nc-schedule').selectOption('weekly');
+  await page.locator('#nc-time').fill('02:00');
+  await page.locator('#nc-save').click();
+  await expect.poll(() => posts.find((x) => x.action === 'settings')).toEqual({ action: 'settings', mode: 'scheduled', schedule: 'weekly', time: '02:00' });
+  await page.locator('#nc-run').click();
+  await expect(page.locator('#nc-sum')).toContainText('Copying to NocoDB now');
+  await expect(page.locator('#nc-stop')).toBeVisible();
+});

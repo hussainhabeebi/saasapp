@@ -133,26 +133,43 @@ async function clients(env){
 // NocoDB not answering: the last layout it gave (kept in D1), so leads are still served. With no
 // saved layout either, `{optional:true}` callers get null (D1-created leads are then served as
 // stored); everyone else falls back to NocoDB as before.
+const COLS_WAIT_MS=1200;
+// The names in the layout last saved in D1 ([] when none).
+export async function ldSavedColumns(env){
+  try{ return JSON.parse((await env.DB.prepare(`SELECT json FROM leads_d1_cols WHERE k='leads'`).first())?.json||'[]').map(c=>c?.title).filter(Boolean); }
+  catch(e){ return []; }
+}
 async function columns(env, deps, {optional=false}={}){
   if(_cols && Date.now()-_colsAt<300000) return _cols;
-  let info=null;
-  try{
-    const r=await deps.rawFetch(env, `api/v2/meta/tables/${deps.leadsTable}`);
-    if(r?.ok) info=await r.json().catch(()=>null);
-  }catch(e){}
-  const fresh=Array.isArray(info?.columns) && info.columns.length;
-  if(fresh){
-    env.DB.prepare(`INSERT INTO leads_d1_seq (k, v) VALUES ('cols_at', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(Date.now()).run().catch(()=>{});
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS leads_d1_cols (k TEXT PRIMARY KEY, json TEXT NOT NULL)`).run()
-      .then(()=>env.DB.prepare(`INSERT INTO leads_d1_cols (k, json) VALUES ('leads', ?) ON CONFLICT(k) DO UPDATE SET json=excluded.json`).bind(JSON.stringify(info.columns.map(c=>({title:c.title, uidt:c.uidt, system:!!c.system})))).run()).catch(()=>{});
-  }else{
-    const saved=await env.DB.prepare(`SELECT json FROM leads_d1_cols WHERE k='leads'`).first().catch(()=>null);
-    try{ info={columns:JSON.parse(saved?.json||'[]')}; }catch(e){ info={columns:[]}; }
-  }
+  const live=(async()=>{
+    try{
+      const r=await deps.rawFetch(env, `api/v2/meta/tables/${deps.leadsTable}`);
+      const info=r?.ok?await r.json().catch(()=>null):null;
+      if(!Array.isArray(info?.columns) || !info.columns.length) return null;
+      env.DB.prepare(`INSERT INTO leads_d1_seq (k, v) VALUES ('cols_at', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(Date.now()).run().catch(()=>{});
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS leads_d1_cols (k TEXT PRIMARY KEY, json TEXT NOT NULL)`).run()
+        .then(()=>env.DB.prepare(`INSERT INTO leads_d1_cols (k, json) VALUES ('leads', ?) ON CONFLICT(k) DO UPDATE SET json=excluded.json`).bind(JSON.stringify(info.columns.map(c=>({title:c.title, uidt:c.uidt, system:!!c.system})))).run()).catch(()=>{});
+      return keepColumns(info.columns, true);
+    }catch(e){ return null; }
+  })();
+  // A slow NocoDB never holds a customer's message here (it did, up to 25 s, every 5 minutes): after
+  // COLS_WAIT_MS the layout saved in D1 is used, and NocoDB's answer replaces it whenever it comes.
+  // With none saved, NocoDB is waited for as before.
+  let timer; const late=Symbol();
+  const first=await Promise.race([live, new Promise(r=>{ timer=setTimeout(()=>r(late), COLS_WAIT_MS); })]);
+  clearTimeout(timer);
+  if(first && first!==late) return first;
+  const saved=await env.DB.prepare(`SELECT json FROM leads_d1_cols WHERE k='leads'`).first().catch(()=>null);
+  let list=[]; try{ list=JSON.parse(saved?.json||'[]'); }catch(e){}
+  const m=(list.length?keepColumns(list, false):null) || (first===late?await live:null);
+  if(!m){ if(optional) return null; pass('no columns'); }
+  return m;
+}
+function keepColumns(list, live){
   const m=new Map();
-  for(const c of info?.columns||[]) if(c?.title) m.set(c.title, {uidt:String(c.uidt||''), computed:COMPUTED.has(String(c.uidt||'')), system:!!c.system});
-  if(!m.size){ if(optional) return null; pass('no columns'); }
-  _cols=m; _colsAt=Date.now(); _colsLive=!!fresh;
+  for(const c of list||[]) if(c?.title) m.set(c.title, {uidt:String(c.uidt||''), computed:COMPUTED.has(String(c.uidt||'')), system:!!c.system});
+  if(!m.size) return null;
+  _cols=m; _colsAt=Date.now(); _colsLive=live;
   return m;
 }
 
@@ -918,6 +935,8 @@ export async function ldDrain(env, deps, {batches=6}={}){
   let pushed=0, failed=0;
   // NocoDB marked down: nothing can be sent — don't touch the queue (it only grows reads).
   if(deps.ncDown?.()) return {pushed:0, skipped:'nocodb down'};
+  // Scheduled NocoDB copy (nc-copy.js): outside a copy window the queue waits.
+  if(deps.copyOpen && !(await deps.copyOpen(env))) return {pushed:0, skipped:'scheduled'};
   for(let b=0;b<batches;b++){
     const nowMs=Date.now(), now=iso(nowMs);
     const claim=Math.random().toString(36).slice(2)+nowMs.toString(36);

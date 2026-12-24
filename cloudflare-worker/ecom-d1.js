@@ -485,6 +485,8 @@ async function pushOnce(env, deps, ob, row, timeoutMs, cols){
 async function drain(env, deps, {rowIds=null, kind=null, limit=50, timeoutMs=20000, now=Date.now()}={}){
   const out={sent:0, retry:0, failed:0};
   if(!await ecEnsure(env)) return out;
+  // Scheduled NocoDB copy (nc-copy.js): outside a copy window the queue waits.
+  if(deps.copyOpen && !(await deps.copyOpen(env))) return out;
   let sql=`SELECT * FROM ecom_d1_outbox WHERE status IN ('pending','sending') AND (status='pending' OR claimed_until<?)`, args=[now];
   if(rowIds){ sql+=` AND kind=? AND row_id IN (${rowIds.map(()=>'?').join(',')})`; args.push(kind, ...rowIds); }
   else{ sql+=` AND next_at<=?`; args.push(now); }
