@@ -167,47 +167,66 @@ export function travelCrmParseEchoes(body){
   return out;
 }
 const normText=s=>String(s||'').toLowerCase().replace(/\s+/g,' ').trim();
-// Already in the thread? (Chatwoot may deliver the same reply, or a replayed webhook.)
-export function travelCrmEchoSeen(text, recent){
+// The same reply already in the thread through the other road (Chatwoot can deliver it too)? Only a
+// row that could be that copy counts: no WhatsApp id of its own, a person's, and sent at about the
+// same time. A second "Ok" or "Thank you" later in the chat is a new message, never a copy.
+const ECHO_COPY_MS=3*60*1000;
+export function travelCrmEchoSeen(text, recent, ts=''){
   const n=normText(text);
   if(!n) return true;
-  return (recent||[]).some(r=>{ const x=normText(r?.content); return x && (x===n || (n.length>=20 && x.includes(n))); });
+  const at=Date.parse(ts||'');
+  return (recent||[]).some(r=>{
+    if(normText(r?.content)!==n || rowWamid(r)) return false;
+    if(r?.sender_type && r.sender_type!=='agent') return false;
+    const t=Date.parse(r?.ts||'');
+    return !Number.isFinite(at) || !Number.isFinite(t) || Math.abs(t-at)<=ECHO_COPY_MS;
+  });
 }
-// Same WhatsApp message already saved? (by its wamid, kept on media rows' attachment)
+const parseObj=v=>{ if(typeof v==='string'){ try{ v=JSON.parse(v); }catch(e){ v=null; } } return v||{}; };
+const rowWamid=r=>String(parseObj(r?.attachment).wamid||parseObj(r?.meta).wamid||'');
+// Same WhatsApp message already saved? (by its wamid: on a file's attachment, on a text's meta)
 export function travelCrmEchoWamidSeen(id, recent){
-  if(!id) return false;
-  return (recent||[]).some(r=>{ let a=r?.attachment; if(typeof a==='string'){ try{ a=JSON.parse(a); }catch(e){ a=null; } } return a?.wamid===id; });
+  return !!id && (recent||[]).some(r=>rowWamid(r)===id);
 }
 // deps.clientForPhoneNumberId(pid) → client row | null
 // deps.leadForPhone(clientId, digits) → lead {Id} | null
-// deps.recentAssistant(leadId) → [{content, attachment}] latest assistant rows
+// deps.recentAssistant(leadId, ts) → [{content, attachment, meta, ts, sender_type}] assistant rows around ts
 // deps.mediaUrl(client, phone_number_id, media_id) → a URL Chats can open ('' when it can't)
-// deps.insert(leadId, clientId, msg); deps.markAgentReply(leadId, ts)
+// deps.insert(leadId, clientId, msg) → false when the row did not land; deps.markAgentReply(leadId, ts)
+// deps.keepMedia(url, {id, client_id}) copies the file to storage (optional)
+// One parsed echo → {ok:true, saved} once it is in the chat, or {reason} when it is not (the
+// message guard, wa-message-guard.js, then tries it again).
+export async function travelCrmSaveEcho(e, deps, clients=new Map()){
+  if(!clients.has(e.phone_number_id)) clients.set(e.phone_number_id, await deps.clientForPhoneNumberId(e.phone_number_id).catch(()=>null));
+  const c=clients.get(e.phone_number_id);
+  if(!c) return {reason:'no_account'};
+  const client_id=Number(c.Id)||0;
+  const lead=await deps.leadForPhone(c.Id, e.to).catch(()=>null);
+  if(!lead?.Id) return {reason:'no_lead', client_id};
+  const recent=await deps.recentAssistant(lead.Id, e.ts).catch(()=>[]);
+  if(travelCrmEchoWamidSeen(e.id, recent)) return {ok:true, saved:false, client_id};
+  const msg={role:'assistant', content:e.text, ts:e.ts, sender_type:'agent', sender_name:TCRM_APP_SENDER, ...(e.id?{wamid:e.id}:{})};
+  let fileUrl='';
+  if(e.media){
+    const {media_id, mime, ...att}=e.media;
+    if(media_id){
+      const url=deps.mediaUrl?await deps.mediaUrl(c, e.phone_number_id, media_id).catch(()=>''):'';
+      if(!url){ msg.content=e.text?`[${att.kind}] ${e.text}`:`[${att.kind}]`; }
+      else{ fileUrl=url; msg.attachment={...att, url, ...(mime?{mime}:{}), ...(e.id?{wamid:e.id}:{})}; }
+    } else msg.attachment={...att, ...(e.id?{wamid:e.id}:{})};
+  } else if(travelCrmEchoSeen(e.text, recent, e.ts)) return {ok:true, saved:false, client_id};
+  if(await deps.insert(lead.Id, c.Id, msg)===false) return {reason:'not_written', client_id};
+  try{ await deps.markAgentReply(lead.Id, e.ts); }catch(err){}
+  // Meta deletes the file after about a week: copy it now, not when someone first opens it.
+  if(fileUrl&&deps.keepMedia) try{ await deps.keepMedia(fileUrl, {id:e.id||e.media.media_id, client_id}); }catch(err){}
+  return {ok:true, saved:true, client_id};
+}
 export async function travelCrmProcessEchoes(body, deps){
   const echoes=travelCrmParseEchoes(body);
   let saved=0;
   const clients=new Map();
-  for(const e of echoes){
-    if(!clients.has(e.phone_number_id)) clients.set(e.phone_number_id, await deps.clientForPhoneNumberId(e.phone_number_id).catch(()=>null));
-    const c=clients.get(e.phone_number_id);
-    if(!c) continue;
-    const lead=await deps.leadForPhone(c.Id, e.to).catch(()=>null);
-    if(!lead?.Id) continue;
-    const recent=await deps.recentAssistant(lead.Id).catch(()=>[]);
-    const msg={role:'assistant', content:e.text, ts:e.ts, sender_type:'agent', sender_name:TCRM_APP_SENDER};
-    if(e.media){
-      if(travelCrmEchoWamidSeen(e.id, recent)) continue;
-      const {media_id, mime, ...att}=e.media;
-      if(media_id){
-        const url=deps.mediaUrl?await deps.mediaUrl(c, e.phone_number_id, media_id).catch(()=>''):'';
-        if(!url){ msg.content=e.text?`[${att.kind}] ${e.text}`:`[${att.kind}]`; }
-        else msg.attachment={...att, url, ...(mime?{mime}:{}), ...(e.id?{wamid:e.id}:{})};
-      } else msg.attachment={...att, ...(e.id?{wamid:e.id}:{})};
-    } else if(travelCrmEchoSeen(e.text, recent)) continue;
-    await deps.insert(lead.Id, c.Id, msg);
-    try{ await deps.markAgentReply(lead.Id, e.ts); }catch(err){}
-    saved++;
-  }
+  // One message that fails must not take the rest of the delivery with it.
+  for(const e of echoes) if((await travelCrmSaveEcho(e, deps, clients).catch(()=>null))?.saved) saved++;
   return {received:echoes.length, saved};
 }
 

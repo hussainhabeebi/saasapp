@@ -889,3 +889,18 @@ for voice vs audio, sticker → image). The parser keeps the attachment (`mediaA
 contact becomes a readable line for the bot plus a map / contact card in the thread. The media
 row is written even with no caption, and on every path that saves the turn.
 **Tested:** `chat-media.test.js`.
+
+### 49 — [backend] Messages and photos sent from the WhatsApp Business app went missing in Chats
+**Area:** `wa-message-guard.js`, `travelCrmSaveEcho` / `travelCrmEchoSeen` (`travel-crm.js`),
+`d1InsertLeadMessage(s)`, `leadMessageClashInsert`, `engineStaffCopyRows`, `engineAppendAgentReply`,
+`engineRecordOutgoingChatwootMedia` (`worker.js`), `ipWebhook`, `ipInbound`, `ipDrainMirror` (`inbox-pro.js`)
+**Broke:** Only part of what was sent from the phone showed. (1) `lead_messages` is unique on lead +
+time + role and WhatsApp times are whole seconds, so of several photos sent together only the first
+was kept. (2) A repeated short reply ("Ok") was taken for a copy of the earlier one. (3) No lead yet,
+NocoDB/D1 busy or a stopped Worker dropped the message, after Meta had already been told "OK".
+(4) A photo's caption from the phone was left out. (5) Unsupported types vanished silently.
+**Fix:** A clash with a different message moves on by a millisecond; copies are matched by message id
+(text only for a row with no id, close in time); every message is held in D1 before Meta is answered
+and retried until it is in the chat; files are copied to storage on arrival and retried.
+**Don't revert:** matching on text alone, or answering Meta before the hold, loses messages again.
+**Tested:** `wa-message-guard.test.js`, `inbox-pro.test.js`, `chatwoot-history.test.js`.
