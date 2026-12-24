@@ -1588,9 +1588,17 @@ const TA_ADDED_COLUMNS={
   ],
 };
 const _taColumnsChecked=new Set();
+// NocoDB's columns for the newer catalogue fields. The catalogue itself lives in D1 (every field is
+// kept there), so this is tidy-up for the NocoDB backup copy and must never block a save: it waits
+// at most 4 s, and a NocoDB that is slow or refuses ("database is locked", 504…) only means it's
+// tried again on the next save. (It used to stop the save with "Couldn't add the … column".)
 async function taEnsureColumns(key){
+  if(!TA_ADDED_COLUMNS[key]||_taColumnsChecked.has(key)) return;
+  const work=taEnsureColumnsNow(key).catch(e=>console.warn('[catalogue] NocoDB columns not added yet:', e?.message||e));
+  await Promise.race([work, new Promise(r=>setTimeout(r, 4000))]);
+}
+async function taEnsureColumnsNow(key){
   const add=TA_ADDED_COLUMNS[key];
-  if(!add||_taColumnsChecked.has(key)) return;
   await taWithRepair(key,async id=>{
     const info=await ncGet(`${CONFIG.NOCODB_BASE}/api/v2/meta/tables/${id}`);
     const have=new Set((info.columns||[]).map(c=>c.title));
@@ -1766,7 +1774,7 @@ async function taConfirmImport(){
   if(!valid.length) return;
   const btn=$id('taImportConfirmBtn'), msg=$id('taImportMsg');
   btn.disabled=true;
-  try{ await taEnsureColumns(schema.taKey); }catch(e){ msg.textContent=e.message; btn.disabled=false; return; }
+  await taEnsureColumns(schema.taKey);   // never blocks the import (see taEnsureColumns)
   let done=0, failed=0;
   for(const r of valid){
     msg.textContent=`Importing… ${done+failed}/${valid.length}`;
