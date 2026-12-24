@@ -96,7 +96,7 @@ import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
-import {ldClientReady,ldRecent,ldDuplicatePhones,ldCopyQueue,ldSetMode,ldMode,ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor,ldFallbackList, ldIsRefusal, ldQueueRefused, ldReviveFailed, ldClearMisses, ldFindByPhoneTail, ldRemoveLead} from './leads-d1.js';
+import {ldSavedColumns,ldClientReady,ldRecent,ldDuplicatePhones,ldCopyQueue,ldSetMode,ldMode,ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor,ldFallbackList, ldIsRefusal, ldQueueRefused, ldReviveFailed, ldClearMisses, ldFindByPhoneTail, ldRemoveLead} from './leads-d1.js';
 import {plPark,plParkMessage,plDrain,plPendingCount,plPeek} from './pending-leads.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
@@ -1355,6 +1355,9 @@ async function ensureLeadsColumns(env, names){
   if(Date.now()-_leadsColsAt>LEADS_COLS_TTL_MS){ _leadsColsKnown=new Set(); _leadsColsAt=Date.now(); }
   const todo=names.filter(n=>!_leadsColsKnown.has(n));
   if(!todo.length) return;
+  // The layout saved in D1 already has them → no trip to NocoDB in the middle of a customer's message.
+  const saved=env?.DB?new Set(await ldSavedColumns(env)):new Set();
+  if(todo.every(n=>saved.has(n))){ for(const n of saved) _leadsColsKnown.add(n); return; }
   const {info, names:existing}=await ncTableMeta(env, DEFAULT_LEADS_TABLE);
   if(!Array.isArray(info?.columns)) return;
   for(const n of existing) _leadsColsKnown.add(n);
@@ -24009,7 +24012,9 @@ async function engineGeminiGenerate(env, systemText, userText, opts={}){
     };
     if(systemText) reqBody.systemInstruction={parts:[{text:systemText}]};
     const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${env.GEMINI_API_KEY}`, {
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(reqBody)
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(reqBody),
+      // It had no limit: one stuck call held the customer's reply for as long as Gemini kept it open.
+      signal:AbortSignal.timeout(opts.timeoutMs||((opts.maxOutputTokens||0)>2000?90000:AI_CALL_TIMEOUT_MS))
     });
     if(!r.ok) return null;
     const data=await r.json().catch(()=>({}));
@@ -24038,7 +24043,7 @@ function engineArrayBufferToBase64(buf){
 async function engineFetchWithRetry(url, options){
   for(let attempt=0; ; attempt++){
     let r, thrown=null;
-    try{ r=await fetch(url, options); }catch(e){ thrown=e; }
+    try{ r=await fetch(url, {signal:AbortSignal.timeout(20000), ...options}); }catch(e){ thrown=e; }
     const transient=thrown || r.status===429 || r.status>=500;
     if(!transient || attempt>=1) { if(thrown) throw thrown; return r; }
     await new Promise(res=>setTimeout(res, 400));
@@ -24261,7 +24266,8 @@ async function engineSharedGenerate(env, c, systemText, userText, opts={}){
       body:JSON.stringify({
         model:'google/gemini-2.5-flash', temperature:opts.temperature??0.3, max_tokens:opts.maxOutputTokens||300,
         messages:[...(systemText?[{role:'system', content:systemText}]:[]), {role:'user', content:userText}]
-      })
+      }),
+      signal:AbortSignal.timeout(opts.timeoutMs||AI_CALL_TIMEOUT_MS)
     });
     if(!r.ok) return null;
     const data=await r.json().catch(()=>({}));
@@ -27727,6 +27733,16 @@ export function engineIsPersonalContact(lead){
 // brand-new lead with no history, and the bot answered each one with the welcome intro again
 // ("Welcome to …! How can I help you today?" for "Yes", "Ai accounting", a button tap…).
 // A lookup that fails is now reported as lookupFailed, never as "no lead".
+// How long a customer's message waits for NocoDB to say who they are; then D1's own records answer.
+// Only accounts whose leads aren't in D1 yet get here (Fast Leads answers without NocoDB). Not
+// shorter: the chats copy used after it doesn't know the lead's stage or opt-out.
+export const ENGINE_LEAD_LOOKUP_WAIT_MS=6000;
+async function engineLeadRowsSoon(env, where){
+  let timer;
+  const rows=engineLeadRows(env, where).catch(()=>null);
+  try{ return await Promise.race([rows, new Promise(r=>{ timer=setTimeout(()=>r(null), ENGINE_LEAD_LOOKUP_WAIT_MS); })]); }
+  finally{ clearTimeout(timer); }
+}
 async function engineLeadRows(env, where){
   const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${where}&limit=100`);
   if(!r.ok) return null;
@@ -27763,10 +27779,11 @@ export async function engineLeadFromD1Chats(env, clientId, phone){
 export async function engineGetLeadState(env, clientId, phone, identityField='Phone'){
   const key=encodeURIComponent(phone);
   let lookupFailed=false, lead=null, isDuplicate=false, d1History=null;
-  const scoped=/^\d+$/.test(String(clientId))?await engineLeadRows(env, `(ClientId,eq,${clientId})~and(${identityField},eq,${key})`).catch(()=>null):null;
-  lead=scoped?.find(l=>String(l.ClientId)===String(clientId))||null;
-  // A lead created in D1 (ncCreateLeadD1) is D1's: found here even before NocoDB has its copy.
-  if(!lead && identityField==='Phone') lead=await ldFindLocal(env, clientId, phone);
+  // A lead created in D1 (ncCreateLeadD1) is D1's: found here even before NocoDB has its copy, and
+  // without asking NocoDB at all.
+  if(identityField==='Phone') lead=await ldFindLocal(env, clientId, phone);
+  const scoped=!lead && /^\d+$/.test(String(clientId))?await engineLeadRowsSoon(env, `(ClientId,eq,${clientId})~and(${identityField},eq,${key})`):null;
+  if(!lead) lead=scoped?.find(l=>String(l.ClientId)===String(clientId))||null;
   // The same customer with the phone in another format, or a lead NocoDB couldn't be asked about:
   // matched in D1 by the last 10 digits, never a second lead (lead-merge.js merges older ones).
   if(!lead && identityField==='Phone') lead=await ldFindByPhoneTail(env, clientId, phone);
@@ -27779,7 +27796,8 @@ export async function engineGetLeadState(env, clientId, phone, identityField='Ph
   else{
     // Not found for this client (or the scoped read failed): the original lookup, which also tells
     // whether another account already has this number (IsDuplicate on a new lead).
-    const rows=await engineLeadRows(env, `(${identityField},eq,${key})`).catch(()=>null);
+    // (NocoDB didn't answer the first question → it isn't asked a second one.)
+    const rows=scoped||!/^\d+$/.test(String(clientId))?await engineLeadRowsSoon(env, `(${identityField},eq,${key})`):null;
     if(rows){
       lead=rows.find(l=>String(l.ClientId)===String(clientId))||null;
       isDuplicate=rows.some(l=>String(l.ClientId)!==String(clientId));
@@ -27875,7 +27893,7 @@ export function engineImageMimeType(contentType){
 async function engineGeminiDescribeImage(env, mediaUrl, prompt=ENGINE_IMAGE_DESCRIBE_PROMPT){
   if(!env.GEMINI_API_KEY || !mediaUrl) return null;
   try{
-    const imgR=await fetch(mediaUrl);
+    const imgR=await fetch(mediaUrl, {signal:AbortSignal.timeout(20000)});
     if(!imgR.ok){ await reportOpsError(env, 'engineGeminiDescribeImage — image fetch failed', new Error(`HTTP ${imgR.status}`), {mediaUrl:String(mediaUrl).slice(0,200)}); return null; }
     const mimeType=engineImageMimeType(imgR.headers.get('content-type'));
     const buf=await imgR.arrayBuffer();
@@ -27887,7 +27905,7 @@ async function engineGeminiDescribeImage(env, mediaUrl, prompt=ENGINE_IMAGE_DESC
     ]}]});
     let r=null;
     for(let attempt=0; attempt<2; attempt++){
-      r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${ENGINE_GEMINI_MODEL}:generateContent?key=${env.GEMINI_API_KEY}`, {method:'POST', headers:{'Content-Type':'application/json'}, body});
+      r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${ENGINE_GEMINI_MODEL}:generateContent?key=${env.GEMINI_API_KEY}`, {method:'POST', headers:{'Content-Type':'application/json'}, body, signal:AbortSignal.timeout(20000)});
       if(r.ok || !(r.status===429 || r.status>=500)) break;
       await new Promise(res=>setTimeout(res, 800));
     }
@@ -32679,7 +32697,7 @@ async function b2bAiTurn(env,c,st,cfg,text,{state,agency}){
   if(cfg.ai===false||c.lt_flyindo_ai===false)return null;
   const p=b2bBuildAiPrompt(st,cfg,{text,agency,mainPrompt:c.main_prompt||'',kb:engineSelectKb(c.kb_summary||'','QUESTION'),history:state.activeHistory||state.history||[]});
   const system=engineWithContacts(p.system,await bcForBot(env,c).catch(()=>null));
-  const raw=await engineGeminiGenerateWithFallback(env,c,system,p.user,{json:true,maxOutputTokens:400,temperature:0.3,caller:'b2b_leads'}).catch(()=>null);
+  const raw=await engineGeminiGenerateWithFallback(env,c,system,p.user,{json:true,maxOutputTokens:400,temperature:0.3,caller:'b2b_leads',timeoutMs:8000}).catch(()=>null);
   const ai=b2bParseAiReply(raw);
   if(ai?.answer)ai.answer=await engineGuardContacts(env,c,ai.answer,system,p.user).catch(()=>ai.answer);
   return ai;
@@ -36807,6 +36825,7 @@ async function enginePersistFirstGreetingTurn(env,c,clientId,state,userText,mess
     }
     if(replyText) await engineDropBotPartRows(env,resolvedLeadId,replyText,new Date(startMs).toISOString(),{clientId,convId:state.convId}).catch(()=>{});
     await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'assistant',sender_type:'bot',content:replyText,ts:new Date().toISOString(),...inboxTag,...(routing.quickReplies?.length?{options:routing.quickReplies}:{})});
+    ctx?.turnSaved?.();
     await engineMemoryIndexConversationTurn(env,clientId,resolvedLeadId,userText,replyText);
     if(built.body.Stage&&built.body.Stage!==state.stage) await engineJournalStageChange(env,clientId,resolvedLeadId,state.stage,built.body.Stage);
     await engineBroadcastUpdate(env,clientId,{type:'message',lead_id:resolvedLeadId,channel:state.channel||'whatsapp',at:new Date().toISOString()});
@@ -36974,6 +36993,7 @@ export function engineReplyEchoesCustomer(reply, customerLines){
 // Main customer replies run on shared Claude Haiku 5.5 when the Worker has ANTHROPIC_API_KEY, with
 // shared Gemini as the backup. REPLY_AI=gemini (Worker variable) switches back to Gemini only.
 export const ENGINE_CLAUDE_REPLY_MODEL='claude-haiku-5-5';
+export const ENGINE_REPLY_HEDGE_MS=4000, ENGINE_GEMINI_REPLY_TIMEOUT_MS=12000;
 export const ENGINE_CLAUDE_REPLY_TIMEOUT_MS=12000; // then Gemini answers, so the customer isn't left waiting
 export function engineSharedClaudeReplyOn(env){
   return !!env?.ANTHROPIC_API_KEY && String(env?.REPLY_AI||'').trim().toLowerCase()!=='gemini';
@@ -37009,8 +37029,10 @@ async function engineCallLlmOnce(env, c, systemPrompt, userText, maxTokens){
   // the backup when Claude fails, times out or declines. Skipped when the client's own provider
   // already is Leadvyne Claude (it just failed — straight to Gemini).
   const ownRt=own?await aiLoadClientRuntime(env, c):null;
-  if(engineSharedClaudeReplyOn(env) && ownRt?.provider!=='leadvyne_claude'){
-    t0=Date.now();
+  const g0={at:0, p:null};
+  const askGemini=()=>g0.p||(g0.at=Date.now(), g0.p=engineGeminiGenerate(env, systemPrompt, userText, {temperature:0.5, maxOutputTokens:maxTokens||300, model:ENGINE_REPLY_MODEL, caller:'reply', usageClientId:c?.Id, timeoutMs:ENGINE_GEMINI_REPLY_TIMEOUT_MS}).catch(()=>null));
+  const askClaude=async()=>{
+    const t0=Date.now();
     const res=await aiProviderCall({provider:'leadvyne_claude', base_url:null, model:ENGINE_CLAUDE_REPLY_MODEL, apiKey:env.ANTHROPIC_API_KEY},
       systemPrompt, userText, {maxOutputTokens:maxTokens||300, caller:'reply', timeoutMs:ENGINE_CLAUDE_REPLY_TIMEOUT_MS});
     await aiUsageRecord(env, c?.Id, res.model||ENGINE_CLAUDE_REPLY_MODEL, 'reply', res.usage);
@@ -37020,9 +37042,24 @@ async function engineCallLlmOnce(env, c, systemPrompt, userText, maxTokens){
       console.log('[ai-shared-claude-call]', JSON.stringify({caller:'reply', model:ENGINE_CLAUDE_REPLY_MODEL, clientId:c?.Id, ts:new Date().toISOString()}));
       return claudeReply;
     }
+    return '';
+  };
+  if(engineSharedClaudeReplyOn(env) && ownRt?.provider!=='leadvyne_claude'){
+    // Claude normally answers in 1-3 s. Not there after ENGINE_REPLY_HEDGE_MS → Gemini is asked too,
+    // and the customer gets whichever good answer comes first.
+    const claude=askClaude().catch(()=>'');
+    let timer; const slow=Symbol();
+    const first=await Promise.race([claude, new Promise(r=>{ timer=setTimeout(()=>r(slow), ENGINE_REPLY_HEDGE_MS); })]);
+    clearTimeout(timer);
+    if(first!==slow){ if(first) return first; }
+    else{
+      const backup=askGemini().then(clean).catch(()=>'');
+      const quick=await Promise.race([claude.then(v=>v||backup), backup.then(v=>v||claude)]);
+      if(quick){ botTrace(c,'ai_hedged',{reason:`Claude took over ${ENGINE_REPLY_HEDGE_MS/1000} s — Gemini was asked too, first good answer used`}); return quick; }
+    }
   }
-  t0=Date.now();
-  const geminiRaw=await engineGeminiGenerate(env, systemPrompt, userText, {temperature:0.5, maxOutputTokens:maxTokens||300, model:ENGINE_REPLY_MODEL, caller:'reply', usageClientId:c?.Id});
+  const geminiRaw=await askGemini();
+  t0=g0.at;
   const geminiReply=await clean(geminiRaw);
   botTrace(c,'ai_shared_gemini',{model:ENGINE_REPLY_MODEL,ok:!!geminiReply,took_ms:Date.now()-t0,chars:geminiRaw?String(geminiRaw).length:0,error:!geminiRaw?'no text returned (API error, quota, timeout or safety block)':undefined,leak_cut:geminiRaw&&!geminiReply?'whole reply removed as leaked instructions':undefined,prompt_chars:String(systemPrompt||'').length});
   if(geminiReply) return geminiReply;
@@ -37035,7 +37072,8 @@ async function engineCallLlmOnce(env, c, systemPrompt, userText, maxTokens){
   try{
     const r=await fetch('https://openrouter.ai/api/v1/chat/completions', {
       method:'POST', headers:{Authorization:`Bearer ${c.openrouter_key}`, 'Content-Type':'application/json'},
-      body:JSON.stringify({model:c.model||'google/gemini-2.5-flash', max_tokens:maxTokens||300, messages:[{role:'system',content:systemPrompt},{role:'user',content:userText}]})
+      body:JSON.stringify({model:c.model||'google/gemini-2.5-flash', max_tokens:maxTokens||300, messages:[{role:'system',content:systemPrompt},{role:'user',content:userText}]}),
+      signal:AbortSignal.timeout(15000)
     });
     const data=await r.json().catch(()=>({}));
     await aiUsageRecord(env, c?.Id, data?.model||c.model||'google/gemini-2.5-flash', 'reply', bhUsageFromResponse('openai', data));
@@ -45853,10 +45891,6 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       let qa={}; try{ qa=JSON.parse(leadBody.QualAnswers||state.lead?.QualAnswers||'{}')||{}; }catch(e){}
       leadBody.QualAnswers=JSON.stringify({...qa, ...babyQa});
     }
-    const newSummary=await engineMaybeSummarizeHistory(env, c, fullHistory, state.summary);
-    if(newSummary) leadBody.ConvSummary=newSummary;
-    const newFacts=await engineMaybeExtractCustomerFacts(env, c, fullHistory, state.lead?.['Customer Facts']);
-    if(newFacts) leadBody['Customer Facts']=newFacts;
     // A rep can mark the lead Won/Lost or take the chat over while this turn is still running —
     // re-read it so the upsert below doesn't put back the stage this turn started from.
     if(method==='PATCH' && leadId){
@@ -46019,6 +46053,16 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // order-detection branch above (not here) so it goes out in "description, then media" order
     // rather than trailing the whole turn after testimonials/promos.
 
+    ctx?.turnSaved?.();   // answered and saved: the customer's next message can start (ClientUpdatesHub.runGroup)
+    if(resolvedLeadId){
+      // After the reply, not in front of the save: these ask the AI.
+      const extra={};
+      const newSummary=await engineMaybeSummarizeHistory(env, c, fullHistory, state.summary);
+      if(newSummary) extra.ConvSummary=newSummary;
+      const newFacts=await engineMaybeExtractCustomerFacts(env, c, fullHistory, state.lead?.['Customer Facts']);
+      if(newFacts) extra['Customer Facts']=newFacts;
+      if(Object.keys(extra).length) await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:resolvedLeadId, ...extra}}).catch(()=>{});
+    }
     // Awaited, not fire-and-forget — this Worker's fetch handler has no `ctx.waitUntil`, so a
     // background promise left running past the returned Response risks being cut off mid-flight.
     await engineLogAnalytics(env, {
@@ -60221,7 +60265,7 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
 }
 
 export class ClientUpdatesHub{
-  constructor(state, env){ d1Guard(env); this.state=state; this.env=env; this.running=new Map(); ipBind(env, IP_DEPS);
+  constructor(state, env){ d1Guard(env); this.state=state; this.env=env; this.running=new Map(); this.saved=new Map(); ipBind(env, IP_DEPS);
     // Chats asks "ping" every 10-20 s to notice a connection that died silently; answered by
     // Cloudflare itself, without waking this object.
     try{ state.setWebSocketAutoResponse?.(new WebSocketRequestResponsePair('ping', 'pong')); }catch(e){}
@@ -60352,15 +60396,20 @@ export class ClientUpdatesHub{
   }
   runGroup(group){
     const key=String(group.key||'');
-    const prev=this.running.get(key)||Promise.resolve();
-    const p=prev.then(()=>this.processGroup(group))
+    const prev=this.saved.get(key)||Promise.resolve();
+    // The customer's next message starts once this one is answered and saved (ctx.turnSaved) — not
+    // after the log, the counters and the other bookkeeping behind it, which a slow NocoDB can
+    // stretch to 10-20 s.
+    let release; const saved=new Promise(r=>{ release=r; });
+    this.saved.set(key,saved);
+    const p=prev.then(()=>this.processGroup(group,{turnSaved:release}))
       .catch(e=>reportOpsError(this.env,'aggregated conversation processing failed',e).catch(()=>{}))
-      .finally(()=>{ if(this.running.get(key)===p) this.running.delete(key); });
-    this.running.set(key,p);
+      .finally(()=>{ release(); this.running.delete(group); if(this.saved.get(key)===saved) this.saved.delete(key); });
+    this.running.set(group,p);
     try{ this.state.waitUntil?.(p); }catch(e){}
     return p;
   }
-  async processGroup(group){
+  async processGroup(group,ctx=null){
     const body=group.solo?group.items?.[0]?.body:engineCombineBufferedChatwootBodies(group.items);
     const secret=group.items?.[group.items.length-1]?.secret;
     if(!body||!secret) return;
@@ -60371,7 +60420,7 @@ export class ClientUpdatesHub{
     const soloStart=Date.now();
     if(solo) await logEngineSkip(this.env,group.clientId,solo.phone,solo.convId,'direct-media-start',`${solo.mediaType} handed to the bot`);
     try{
-      const res=await handleEngineWebhook(new Request(`https://internal/engine/webhook/${secret}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),this.env,secret);
+      const res=await handleEngineWebhook(new Request(`https://internal/engine/webhook/${secret}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),this.env,secret,ctx);
       if(solo){
         const out=await res?.clone?.().json().catch(()=>null);
         const how=out?.skipped?`skipped: ${out.skipped}`:out?.handled?`handled: ${out.handled}`:`route: ${out?.route||'?'} · sent: ${out?.sent===undefined?'?':!!out.sent}`;
