@@ -5999,6 +5999,8 @@ const ROLES = {
         <option value="No Answer">📵 No Answer</option>
         <option value="Voicemail">📬 Voicemail</option>
         <option value="Callback Requested">🔁 Callback Requested</option>
+        <option value="Interested" data-kmc hidden disabled>👍 Interested</option>
+        <option value="Not Interested" data-kmc hidden disabled>👎 Not Interested</option>
       </select>
     </div>
     <div class="form-group"><label class="form-label">Duration (minutes)</label><input class="form-input" id="callDuration" type="number" min="0" placeholder="5" /></div>
@@ -12490,7 +12492,7 @@ function renderDetailCalls(lead){
   $id('detailCalls').innerHTML=(badge?`<div style="margin-bottom:8px">${badge}</div>`:'')+(calls.length
     ?calls.map(c=>{
         const by=c.by?(getTeamMembers().find(m=>m.email===c.by)?.name||c.by):'';
-        return `<div class="call-item"><div class="call-icon">${c.outcome==='Answered'?'✅':c.outcome==='No Answer'?'📵':/callback/i.test(c.outcome||'')?'🔁':'📬'}</div><div class="call-body"><b>${esc(c.outcome)}</b>${c.duration?' · '+c.duration+' min':''}<div class="call-meta">${esc(c.notes||'')} ${c.date||''}${by?' · '+esc(by):''}${c.src==='manual'?' · ✍️ logged without dialing':''}</div></div></div>`;
+        return `<div class="call-item"><div class="call-icon">${callAnswered(c)?'✅':c.outcome==='No Answer'?'📵':/callback/i.test(c.outcome||'')?'🔁':'📬'}</div><div class="call-body"><b>${esc(c.outcome)}</b>${c.duration?' · '+c.duration+' min':''}<div class="call-meta">${esc(c.notes||'')} ${c.date||''}${by?' · '+esc(by):''}${c.src==='manual'?' · ✍️ logged without dialing':''}</div></div></div>`;
       }).join('')
     :'<div style="color:var(--muted);font-size:13px;margin-bottom:8px">No calls logged.</div>');
 }
@@ -12525,7 +12527,7 @@ function leadTimelineEvents(lead, extra={}){
   calls.forEach((c,i)=>{
     const ts=_ltlTs(c.at||c.date);
     const gap=i===0&&arrived&&ts?' · '+_ltlGap(ts-arrived)+' after arrival':'';
-    const tone=c.outcome==='Answered'?'ok':/no answer/i.test(c.outcome||'')?'bad':'warn';
+    const tone=callAnswered(c)?'ok':/no answer/i.test(c.outcome||'')?'bad':'warn';
     add(ts,'📞',`${_ltlOrd(i+1)} call — ${c.outcome||'logged'}`,[c.duration?c.duration+' min':'',who(c.by)?'by '+who(c.by):'',c.notes||''].filter(Boolean).join(' · ')+gap,tone);
   });
   (extra.followups||[]).forEach(h=>{
@@ -12574,10 +12576,16 @@ async function openLeadTimeline(leadId){
 // leadId is optional — passed by the Call buttons on the Leads list/table/detail-panel so the
 // modal opens against that row even if it isn't the currently-open detail lead yet; omitted, it
 // falls back to whatever currentLead already is (the pre-existing "+ Log Call" button's case).
+// KMC logs whether the customer is interested too: both options, everywhere a call is logged.
+const isKmcClient=()=>String(clientRecord?.custom_dashboard||'').trim().toLowerCase()==='kmc';
+function kmcCallOptions(){ const on=isKmcClient(); document.querySelectorAll('#modalCall [data-kmc],#powerDialer [data-kmc]').forEach(e=>{ e.hidden=!on; e.disabled=!on; }); }
+// The customer picked up: "Interested" / "Not Interested" count as answered calls.
+const callAnswered=c=>['Answered','Interested','Not Interested'].includes(c?.outcome);
 function openCallLog(leadId){
   // A lead not in allLeads (still loading, filtered out) must not leave the form on whichever lead
   // was open before — appendCallLog re-reads the CallLog from the server, so the Id is enough.
   if(leadId) currentLead=allLeads.find(x=>x.Id===leadId)||(currentLead?.Id===leadId?currentLead:{Id:leadId});
+  kmcCallOptions();
   openModal('modalCall');
   // pre-fill stage-keyed notes template if textarea is empty
   const notes=$id('callNotes');
@@ -12865,7 +12873,7 @@ function showInlineOutcomeChips(leadId){
   const elapsed=callTimerElapsed(leadId);
   // Stored outcome values must match modalCall's dropdown ("Callback Requested", not "Callback") —
   // scheduleCallback and the Call Tracking report key off the exact string.
-  [['✅','Answered','#059669'],['📵','No Answer','#D97706'],['📬','Voicemail','#6B7280'],['🔁','Callback Requested','#7C3AED','Callback']].forEach(([emoji,outcome,color,label])=>{
+  [['✅','Answered','#059669'],['📵','No Answer','#D97706'],['📬','Voicemail','#6B7280'],['🔁','Callback Requested','#7C3AED','Callback'],...(isKmcClient()?[['👍','Interested','#2563EB'],['👎','Not Interested','#DC2626']]:[])].forEach(([emoji,outcome,color,label])=>{
     const b=document.createElement('button');
     b.className='outcome-chip';
     b.style.cssText=`background:${color};color:#fff`;
@@ -13047,7 +13055,7 @@ function pdIsOpen(){ return $id('powerDialer')?.style.display==='flex'; }
 
 function pdSetState(state){
   const pd=$id('powerDialer'); if(!pd) return;
-  pd.dataset.state=state;
+  pd.dataset.state=state; kmcCallOptions();
   if(state==='outcome'&&_pdCallStart&&!_pdCallEnd){ _pdCallEnd=Date.now(); _pdSaveState(); }
   if(state==='live') _pdStartTimer(); else _pdStopTimer();
   _pdPaintTimer();
@@ -13354,7 +13362,7 @@ document.addEventListener('keydown',(e)=>{
     return;
   }
   const state=pd.dataset.state, k=e.key.toLowerCase();
-  const OUT={'1':'Answered','2':'No Answer','3':'Voicemail','4':'Callback Requested'};
+  const OUT={'1':'Answered','2':'No Answer','3':'Voicemail','4':'Callback Requested',...(isKmcClient()?{'5':'Interested','6':'Not Interested'}:{})};
   if(state==='idle'){
     if(k==='enter'){ e.preventDefault(); pdStartCall(); }
     else if(k==='arrowright') pdNext();
@@ -23102,7 +23110,7 @@ function renderCallTrackingReport(){
   leadCalls.forEach(calls=>{ calls.slice().reverse().forEach((c,i)=>allCalls.push({...c, ordinal:i+1})); });
 
   const totalCalls=allCalls.length;
-  const answered=allCalls.filter(c=>c.outcome==='Answered').length;
+  const answered=allCalls.filter(callAnswered).length;
   const firstCallLeads=leadCalls.filter(c=>c.length>=1).length;
   const secondCallLeads=leadCalls.filter(c=>c.length>=2).length;
 
@@ -23121,7 +23129,7 @@ function renderCallTrackingReport(){
   const rows=members.map(m=>{
     const mine=allCalls.filter(c=>c.by===m.email);
     const outcomeCounts={Answered:0,'No Answer':0,Voicemail:0,'Callback Requested':0};
-    mine.forEach(c=>{ if(outcomeCounts[c.outcome]!==undefined) outcomeCounts[c.outcome]++; });
+    mine.forEach(c=>{ const o=callAnswered(c)?'Answered':c.outcome; if(outcomeCounts[o]!==undefined) outcomeCounts[o]++; });
     const durations=mine.map(c=>Number(c.duration)||0).filter(n=>n>0);
     const avgDuration=durations.length?Math.round(durations.reduce((s,n)=>s+n,0)/durations.length):0;
     const first=mine.filter(c=>c.ordinal===1).length;
@@ -23957,7 +23965,7 @@ function renderReportsTeamReport(){
   const allCalls=[];
   leadCalls.forEach(calls=>{ calls.slice().reverse().forEach((c,i)=>allCalls.push({...c, ordinal:i+1})); });
   const totalCalls=allCalls.length;
-  const answeredCalls=allCalls.filter(c=>c.outcome==='Answered').length;
+  const answeredCalls=allCalls.filter(callAnswered).length;
   const firstCallLeads=leadCalls.filter(c=>c.length>=1).length;
   const secondCallLeads=leadCalls.filter(c=>c.length>=2).length;
   if(callStatsEl) callStatsEl.innerHTML=`
@@ -23970,7 +23978,7 @@ function renderReportsTeamReport(){
   const callRows=members.map(m=>{
     const mine=allCalls.filter(c=>c.by===m.email);
     const outcomeCounts={Answered:0,'No Answer':0,Voicemail:0,'Callback Requested':0};
-    mine.forEach(c=>{ if(outcomeCounts[c.outcome]!==undefined) outcomeCounts[c.outcome]++; });
+    mine.forEach(c=>{ const o=callAnswered(c)?'Answered':c.outcome; if(outcomeCounts[o]!==undefined) outcomeCounts[o]++; });
     const durations=mine.map(c=>Number(c.duration)||0).filter(n=>n>0);
     const avgDuration=durations.length?Math.round(durations.reduce((s,n)=>s+n,0)/durations.length):0;
     return {member:m, total:mine.length, outcomeCounts, avgDuration, first:mine.filter(c=>c.ordinal===1).length, second:mine.filter(c=>c.ordinal===2).length};
@@ -28526,6 +28534,8 @@ if('serviceWorker' in navigator){
         <button class="pd-row" onclick="pdLogOutcome('No Answer')"><span>No answer</span><kbd>2</kbd></button>
         <button class="pd-row" onclick="pdLogOutcome('Voicemail')"><span>Voicemail</span><kbd>3</kbd></button>
         <button class="pd-row" onclick="pdLogOutcome('Callback Requested')"><span>Call back later</span><kbd>4</kbd></button>
+        <button class="pd-row" data-kmc hidden disabled onclick="pdLogOutcome('Interested')"><span>Interested</span><kbd>5</kbd></button>
+        <button class="pd-row" data-kmc hidden disabled onclick="pdLogOutcome('Not Interested')"><span>Not interested</span><kbd>6</kbd></button>
         <button class="pd-row pd-row-wa" onclick="pdOpenWaSheet()"><span>Continue on WhatsApp</span><kbd>W</kbd></button>
       </div>
     </div>

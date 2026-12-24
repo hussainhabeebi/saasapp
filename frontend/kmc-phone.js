@@ -10,6 +10,7 @@ const KmcPhone=(()=>{
  const NOANS=new Set(['No Answer','Voicemail','Busy','Switched Off']);
  const OUT=[['No Answer','📵 No answer'],['Callback Requested','🔁 Call back'],['Interested','👍 Interested'],['Not Interested','👎 Not interested'],['Answered','✅ Spoke, decide later']];
  const F={status:'',stage:'',agent:'',from:'',to:''},stagesKey=`lv_m_kmc_stages_${clientId}`;
+ const STAGE_FIELDS=['Stage','TravelStatus','TravelStatusAt','TravelStatusBy','TravelStatusLog','TravelFollowUpAt','ReminderDate'];
  let tab='new',open=false,shown=8,stages=[],pending=Promise.resolve(),outcome='';
  try{stages=JSON.parse(localStorage.getItem(stagesKey)||'[]')}catch{}
  const pad=n=>String(n).padStart(2,'0'),local=(d=new Date())=>`${localDay(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -74,6 +75,11 @@ const KmcPhone=(()=>{
   log=change(log);const CallLog=JSON.stringify(log);
   await apiSend(leadsUrl(),'PATCH',{Id:l.Id,CallLog,...extra},{appendCall:entry,label:'Call log'});
   Object.assign(l,extra,{CallLog});delete l._called;delete l._last;
+  // The Worker moves the stage to match the outcome (kmc-crm.js kmcCallPatch): show it here and in Chats now.
+  if(entry.outcome!=='Attempted'){
+   try{const f=await api(`${leadsUrl()}/${l.Id}?fields=${STAGE_FIELDS.join(',')}`);for(const k of STAGE_FIELDS)if(f&&k in f)l[k]=f[k]}catch{}
+   if(frame())post({sync:l.Id});
+  }
  }
  const same=(a,b)=>a.at===b.at&&sameEmail(a.by,b.by);
  function attempt(l,start){
@@ -102,12 +108,12 @@ const KmcPhone=(()=>{
  async function save(l,start){
   const err=t=>{$id('kpErr').textContent=t},b=$id('csSave'),extra={},had=fu(l);let when='';
   if(outcome==='Callback Requested'){when=$id('kpWhen').value.slice(0,16);if(!when||when<=local())return err('Choose a date and time in the future.');extra.ReminderDate=when;if(l.TravelStatus==='follow_up_pending')extra.TravelFollowUpAt=when}
-  if(outcome==='Interested'&&$id('kpStage').value!==stageKey(l))Object.assign(extra,stagePatch(l,$id('kpStage').value));
-  if(outcome==='Not Interested'){const to=$id('kpNo').value;if(!to)return err('Choose the new status.');if(to!==stageKey(l))Object.assign(extra,stagePatch(l,to,stage(to)?.outcome==='lost'?{TravelLostReason:'Not interested'}:{}))}
+  if(outcome==='Interested'){const to=$id('kpStage').value;Object.assign(extra,to!==stageKey(l)?stagePatch(l,to):{TravelStatus:to})} // the stage chosen here is always sent, so the Worker never picks one
+  if(outcome==='Not Interested'){const to=$id('kpNo').value;if(!to)return err('Choose the new status.');Object.assign(extra,to!==stageKey(l)?stagePatch(l,to,stage(to)?.outcome==='lost'?{TravelLostReason:'Not interested'}:{}):{TravelStatus:to})}
   // They were reached: the callback or follow-up that was due is done. No answer leaves it waiting.
   if(['Interested','Not Interested','Answered'].includes(outcome)&&had&&(overdue(l)||had.slice(0,10)===localDay()||outcome==='Not Interested'))Object.assign(extra,{ReminderDate:'',TravelFollowUpAt:''});
   b.disabled=true;err('');await pending;
-  const e={outcome,duration:'',notes:$id('csNotes').value.trim(),date:new Date(start||Date.now()).toLocaleString(),at:new Date(start||Date.now()).toISOString(),by:myEmail,outcomeAt:new Date().toISOString(),...(when?{callback:when}:{}),...(start?{src:'dial',secs:Math.max(0,Math.round((Date.now()-start)/1000))}:{src:'manual'})};
+  const e={outcome,duration:'',notes:$id('csNotes').value.trim(),date:new Date(start||Date.now()).toLocaleString(),at:new Date(start||Date.now()).toISOString(),by:myEmail,outcomeAt:extra.TravelStatusAt||new Date().toISOString(),...(when?{callback:when}:{}),...(start?{src:'dial',secs:Math.max(0,Math.round((Date.now()-start)/1000))}:{src:'manual'})};
   try{
    if(!l.Owner)await claimIfUnowned(l,'Call log');
    await writeLog(l,log=>{const i=log.findIndex(x=>same(x,e));return i<0?[e,...log]:log.map((x,j)=>j===i?{...x,...e}:x)},e,extra);

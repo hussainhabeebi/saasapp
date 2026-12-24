@@ -3033,6 +3033,7 @@ window.addEventListener('message',async e=>{
  const {channel:ch,leadId}=e.data;
  // m.html: the phone's Back button closes the open chat; Home's tiles open a filtered list.
  if(e.data.close){if($('ddMenu')||($('chatMenu')&&!$('chatMenu').classList.contains('hidden'))){closeDd();toggleMenu(false)}else if(current)closeConversation();return}
+ if(e.data.sync)queueSync([e.data.sync]); // a call was saved in the phone app: this chat's stage may have moved
  if(ch&&ch!==channel)setChannel(ch);
  if(e.data.filter&&e.data.filter!==filter)setFilter(e.data.filter);
  if(!leadId)return;
@@ -3062,6 +3063,6 @@ if('serviceWorker'in navigator){navigator.serviceWorker.register('sw.js').catch(
 <script src="lv-ecom-cache.js?v=2"></script>
 <script src="chats-commerce.js?v=2"></script>
 <script src="kmc-docs.js?v=2"></script>
-<script src="chats-travel.js?v=10"></script>
+<script src="chats-travel.js?v=11"></script>
 </body>
 </html>

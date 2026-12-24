@@ -306,3 +306,17 @@ test('an untouched notes box saves no notes', async ({ page }) => {
   const r = await page.evaluate(() => ({ notes: JSON.parse(allLeads[0].CallLog)[0].notes, sent: window.__notes.length }));
   expect(r).toEqual({ notes: '', sent: 0 });
 });
+
+test('KMC: Interested and Not interested are in the dialer, the Log Call form and the row buttons; other accounts are unchanged', async ({ page }) => {
+  const pd = await openDialer(page);
+  await page.evaluate(() => pdSetState('outcome'));
+  await expect(pd.locator('.pd-row:visible')).toHaveCount(5);
+  await page.evaluate(() => { clientRecord = { custom_dashboard: 'kmc' }; pdSetState('outcome'); });
+  await expect(pd.getByRole('button', { name: 'Interested 5' })).toBeVisible();
+  await pd.getByRole('button', { name: 'Not interested 6' }).click();
+  await expect.poll(() => page.evaluate(() => window.__patches.some(p => /"outcome":"Not Interested"/.test(p.CallLog || '')))).toBe(true);
+  const options = () => page.evaluate(() => { openCallLog(1); return [...document.querySelectorAll('#callOutcome option')].filter(o => !o.disabled).map(o => o.value); });
+  expect(await options()).toEqual(['Answered', 'No Answer', 'Voicemail', 'Callback Requested', 'Interested', 'Not Interested']);
+  await page.evaluate(() => { clientRecord = {}; });
+  expect(await options()).toEqual(['Answered', 'No Answer', 'Voicemail', 'Callback Requested']);
+});

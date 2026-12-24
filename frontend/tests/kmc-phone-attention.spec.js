@@ -20,13 +20,15 @@ const DATA = () => [
   { Id: 7, Name: 'Booked', Phone: '919800000007', Date: ago(90), Stage: 'won', TravelStatus: 'booking_closed', Owner: ME },
   { Id: 8, Name: 'Removed', Phone: '919800000008', Date: ago(90), Stage: 'new', OffPipeline: 'Yes', Owner: ME },
 ];
-async function open(page, { kmc = true, data = DATA() } = {}) {
+async function open(page, { kmc = true, data = DATA(), noScript = () => false, mock = () => false } = {}) {
   await page.setViewportSize({ width: 390, height: 844 });
   const patches = [], wa = [], errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => { localStorage.setItem('lv_cid', '9'); localStorage.setItem('lv_session', 't'); });
   await page.route('**/*', route => {
     const req = route.request(), url = new URL(req.url());
+    if (url.pathname.endsWith('/kmc-phone.js') && noScript()) return route.abort();
     if (url.protocol === 'file:') return route.continue();
+    if (mock(route, url, req)) return;
     if (url.pathname === '/session/me') return route.fulfill({ json: { email: ME, client: { authentik_email: ME, client_name: 'KMC', industry: 'travel', ...(kmc ? { custom_dashboard: 'kmc' } : {}) } } });
     if (url.pathname === '/kmc/stages') return route.fulfill({ json: { stages: STAGES } });
     if (url.pathname === '/chats/v2/list') return route.fulfill({ json: { rows: [] } });
@@ -107,4 +109,54 @@ test('phone Home: upcoming trips with money and shortcuts into KMC', async ({ pa
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(await page.locator('#kmcTrips [onclick]').evaluateAll(b => b.map(x => x.getAttribute('onclick').match(/kmc:([\w-]+)/)[1]))).toEqual(['do-pay', 'do-update', 'do-dues', 'do-pax', 'trips', 'dep-7', 'money-7']);
   expect(errors).toEqual([]);
+});
+
+test('No answer changes the tag in the open Chats list without a refresh', async ({ page }) => {
+  const data = DATA();
+  const LIST = [['new', 'New Enquiry', '#64748B'], ['not_reachable', 'Not Reachable', '#D97706']].map(([key, label, color]) => ({ key, label, color, icon: '', grp: 'gray', outcome: 'open' }));
+  let version = 0;
+  const rows = () => { const k = data[0].TravelStatus || 'new'; return [{ lead_id: 1, client_id: 9, channel: 'whatsapp', name: 'Older New', phone: '919800000001', conv_id: '501', inbox_id: '9', status: 'open', handover: 'No', labels: '', labels_key: ',', pinned: 0, unread_count: 0,
+    last_message_id: 1, last_message_at: ago(1), last_message_preview: 'hello', last_message_dir: 'in', last_customer_at: ago(1), synced: 1, updated_at: ago(0), stage: 'new', board_stage: k, board_stage_label: LIST.find(s => s.key === k).label, board_stage_grp: 'gray' }]; };
+  const chats = p => p.endsWith('/bootstrap') ? { version: 'v1', me: { email: ME }, travel: true, board_stages: LIST, agents: [], labels: [], inboxes: [], canned: [], settings: {}, views: [], macros: [] }
+    : p.endsWith('/counts') ? { all: 1, by_stage: { [data[0].TravelStatus || 'new']: { whatsapp: 1, instagram: 0 } } } : p.endsWith('/list') ? { rows: rows(), cursor: null } : {};
+  // In place before the page opens: the app loads Chats in the background as soon as it is idle.
+  await open(page, { data, mock: (r, url, req) => {
+    if (url.pathname.includes('/chats/v2/')) { r.fulfill({ json: chats(url.pathname) }); return true; }
+    if (!/\/records$/.test(url.pathname) || req.method() !== 'PATCH') return false;
+    // As the Worker does (kmc-crm.js kmcOnCallSaved): the saved outcome moves the stage.
+    const b = req.postDataJSON(), l = data.find(x => x.Id === b.Id); Object.assign(l, b);
+    if (b.CallLog && log(l)[0].outcome === 'No Answer') { l.TravelStatus = 'not_reachable'; version++; }
+    r.fulfill({ json: { Id: b.Id } }); return true;
+  } });
+  await page.evaluate(() => go('chats'));
+  const tag = page.frameLocator('#chatsFrame').locator('.contact .lbl.stg'); await expect(tag).toHaveText('New Enquiry');
+  await expect.poll(() => page.evaluate(() => chatsReady)).toBe(true);
+  // Stop the list's own 12-second refresh, so only the call can bring the new tag.
+  await page.frames().find(f => f.url().includes('chats.html')).evaluate(() => { for (let i = 1; i < 9999; i++) clearInterval(i); });
+  await page.evaluate(() => { go('home'); openCallSheet(1, 0); });
+  await page.locator('#callSheet [data-o="No Answer"]').click(); await page.locator('#csSave').click();
+  await expect.poll(() => version).toBe(1);
+  await page.evaluate(() => go('chats'));
+  await expect(tag).toHaveText('Not Reachable', { timeout: 4000 });
+  expect(await page.evaluate(() => findLead(1).TravelStatus)).toBe('not_reachable');
+});
+
+const OUTCOMES = page => page.locator('#callSheet .oc button').evaluateAll(b => b.map(x => x.dataset.o));
+test('Interested and Not Interested are always there: the KMC script arriving late, or never', async ({ page }) => {
+  let block = true;
+  const data = DATA(); await open(page, { data, noScript: () => block }).catch(() => {});   // no KMC list on Home without its script
+  await expect.poll(() => page.evaluate(() => allLeads.length)).toBe(8);
+  await page.evaluate(() => openCallSheet(1, 0));
+  await expect(page.locator('#callSheet h2')).toHaveText('How did the call go?');
+  expect(await OUTCOMES(page)).toEqual(expect.arrayContaining(['Interested', 'Not Interested', 'Answered', 'No Answer', 'Voicemail', 'Callback Requested']));
+  await page.locator('#callSheet [data-o="Not Interested"]').click(); await page.locator('#csSave').click();
+  await expect.poll(() => data[0].CallLog && log(data[0])[0].outcome).toBe('Not Interested');
+  block = false; await page.evaluate(() => openCallSheet(2, 0));
+  await expect(page.locator('#callSheet h2')).toHaveText('What happened?');
+  expect(await OUTCOMES(page)).toEqual(expect.arrayContaining(['Interested', 'Not Interested']));
+  await expect(page.locator('.kp-tabs')).toBeVisible();
+});
+test('other accounts keep the four call outcomes', async ({ page }) => {
+  await open(page, { kmc: false }); await page.evaluate(() => openCallSheet(1, 0));
+  expect(await OUTCOMES(page)).toEqual(['Answered', 'No Answer', 'Voicemail', 'Callback Requested']);
 });

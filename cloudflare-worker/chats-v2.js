@@ -273,8 +273,10 @@ export const KMC_STAGE_COLORS={new:'#64748B', not_reachable:'#D97706', c_qualifi
 const KMC_EXTRA=[{key:'c_qualified',label:'Qualified',icon:'✅',grp:'blue',outcome:'open',hidden:false}, {key:'c_no_response',label:'No Response',icon:'🔕',grp:'amber',outcome:'open',hidden:false}];
 const stageColor=v=>/^#[0-9a-f]{6}$/i.test(String(v||''))?String(v).toUpperCase():'';
 export function chatsV2Board(c){
-  if(String(c?.industry||'')!=='travel') return null;
+  // KMC runs on these stages whatever its account's industry says; without this its Inbox showed the
+  // general lead stages ("New enquiry", "Needs agent") and never followed a KMC stage change.
   const kmc=chatsV2IsKmc(c);
+  if(!kmc&&String(c?.industry||'')!=='travel') return null;
   const base=TS_BASE.map(([key,label,icon,grp])=>({key,label:kmc&&key==='booking_closed'?'Confirmed':label,icon,grp,outcome:TS_WON_BASE.has(key)?'won':TS_LOST_BASE.has(key)?'lost':'open',hidden:false}));
   const cfg=parse(c?.flow_json, {})?.travelStages;
   let list=base;
@@ -296,13 +298,14 @@ export function chatsV2Board(c){
     for(const x of KMC_EXTRA){ if(list.some(o=>o.key===x.key)) continue;
       const at=list.findIndex(o=>o.outcome!=='open'); list.splice(at<0?list.length:at, 0, {...x, color:KMC_STAGE_COLORS[x.key]}); }
   }
-  return {list, won:list.filter(x=>x.outcome==='won').map(x=>x.key), lost:list.filter(x=>x.outcome==='lost').map(x=>x.key), byKey:Object.fromEntries(list.map(x=>[x.key,x]))};
+  // A lead marked Lost with no lost status of its own: KMC's stage for that is Lost (kmc.js stageOf).
+  return {list, lostKey:kmc?'lost':'booking_not_done', won:list.filter(x=>x.outcome==='won').map(x=>x.key), lost:list.filter(x=>x.outcome==='lost').map(x=>x.key), byKey:Object.fromEntries(list.map(x=>[x.key,x]))};
 }
 // The Status Board status of a conversation row (JS twin of boardSql).
 export function chatsV2BoardStage(row, board){
   const ts=String(row?.travel_status||''), st=String(row?.stage||'');
   if((st==='won'||st==='converted')&&!board.won.includes(ts)) return 'booking_closed';
-  if(st==='lost'&&!board.lost.includes(ts)) return 'booking_not_done';
+  if(st==='lost'&&!board.lost.includes(ts)) return board.lostKey||'booking_not_done';
   return board.byKey[ts]?ts:'new';
 }
 // The same as SQL, for filters and counts. Travel: the board status; anyone else: the Stage.
@@ -310,7 +313,7 @@ function boardSql(board){
   if(!board) return {sql:'stage', vals:[]};
   const ph=a=>a.length?a.map(()=>'?').join(','):"''";
   const known=Object.keys(board.byKey);
-  return {sql:`(CASE WHEN stage IN ('won','converted') AND travel_status NOT IN (${ph(board.won)}) THEN 'booking_closed' WHEN stage='lost' AND travel_status NOT IN (${ph(board.lost)}) THEN 'booking_not_done' WHEN travel_status IN (${ph(known)}) THEN travel_status ELSE 'new' END)`,
+  return {sql:`(CASE WHEN stage IN ('won','converted') AND travel_status NOT IN (${ph(board.won)}) THEN 'booking_closed' WHEN stage='lost' AND travel_status NOT IN (${ph(board.lost)}) THEN '${board.lostKey==='lost'?'lost':'booking_not_done'}' WHEN travel_status IN (${ph(known)}) THEN travel_status ELSE 'new' END)`,
     vals:[...board.won, ...board.lost, ...known]};
 }
 // Rows sent to the inbox carry their board status, label and colour group (travel accounts only).

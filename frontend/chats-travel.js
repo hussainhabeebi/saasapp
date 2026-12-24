@@ -664,7 +664,7 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
     const all=stages(), k=all.some(s=>s.key===l?.TravelStatus)?l.TravelStatus:'';
     const o=k?all.find(s=>s.key===k).outcome:'';
     if(stageWon(l)&&o!=='won') return 'booking_closed';
-    if(l?.Stage==='lost'&&o!=='lost') return 'booking_not_done';
+    if(l?.Stage==='lost'&&o!=='lost') return isKmc()?'lost':'booking_not_done';
     if(k) return k;
     try{ if(parseCallLog(l.CallLog).length) return 'first_call'; }catch(_){}
     return 'new';
