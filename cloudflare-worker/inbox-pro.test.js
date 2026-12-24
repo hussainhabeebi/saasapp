@@ -11,7 +11,7 @@ import {
   ipIsDirectConvId, ipReadiness, ipCron, ipPrimaryChanging, ipDirectConvFor, ipAppSecrets, ipCredsForget, ipNoteChatwootDelivery, ipChannels, IP_OVERRIDE_RETRY, ipDrainMirror, ipReplayDelivery, IP_MIRROR_DELAY_MS, ipDirectRecent,
   ipNoteSendHealth, ipSendAlert, ipSendFailSweep, ipCredsStale, IP_SENDFAIL_RECHECK_MS,
 } from './inbox-pro.js';
-import { engineParseChatwootPayload } from './worker.js';
+import { engineParseChatwootPayload, chatSendWithRecovery, chatSendFileWithRecovery, chatDirectConvId } from './worker.js';
 
 function d1(db){
   const prep=sql=>{
@@ -787,6 +787,41 @@ describe('each WhatsApp number on its own', ()=>{
     const sent=calls.find(c=>c.url.endsWith('/messages'));
     assert.match(sent.url, /\/PHONE3\/messages$/);
     assert.equal(sent.init.headers.Authorization, 'Bearer TOK13');
+  });
+  test('a chat still pointing at its old Chatwoot conversation: photo and text go out directly, never through Chatwoot', async ()=>{
+    await put({enabled:true});
+    db.exec(`ALTER TABLE lead_messages ADD COLUMN meta TEXT DEFAULT '{}'`);
+    db.exec(`ALTER TABLE conversations ADD COLUMN inbox_id TEXT DEFAULT ''`);
+    db.prepare(`INSERT INTO conversations (lead_id, client_id, phone, conv_id, inbox_id) VALUES (55, ?, '919999988888', '100', '13')`).run(CID);
+    db.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts, meta) VALUES (55, ?, 'user', 'hi', ?, '{"inbox":"13"}')`).run(CID, new Date().toISOString());
+    const g=graph; graph=async (u, i)=>u.endsWith('/media')?Response.json({id:'M1'}):g(u, i);
+    calls=[];
+    const c={...CLIENT};
+    const f=await chatSendFileWithRecovery(env, c, CID, {convId:'100', leadId:55, file:new File(['x'], 'p.png', {type:'image/png'})});
+    assert.equal(f.ok, true); assert.equal(f.via, 'whatsapp');
+    const t=await chatSendWithRecovery(env, c, CID, {convId:'100', leadId:55, outText:'hi'});
+    assert.ok(ipIsDirectConvId(t.conv_id));
+    const sent=calls.filter(x=>x.url.endsWith('/messages'));
+    assert.deepEqual(sent.map(x=>[/PHONE3/.test(x.url), JSON.parse(x.init.body).type]), [[true, 'image'], [true, 'text']]);
+    assert.ok(!calls.some(x=>/cw\.example\.com.*conversations/.test(x.url)));
+    // Database overloaded: "unknown" is never taken as "not direct" — nothing goes to Chatwoot.
+    const busy=new Error('D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window');
+    const failing=re=>({...env, DB:{...env.DB, prepare:q=>{ if(!re.test(q)) return env.DB.prepare(q); const st={bind:()=>st}; for(const k of ['run','all','first']) st[k]=async()=>{ throw busy; }; return st; }}});
+    calls=[];
+    await assert.rejects(chatSendWithRecovery(failing(/ip_channels/), c, CID, {convId:'100', leadId:55, outText:'hi'}), e=>e.status===503&&e.detail.action==='retry');
+    const bf=await chatSendFileWithRecovery(failing(/ip_channels/), c, CID, {convId:'100', leadId:55, file:new File(['x'], 'p.png', {type:'image/png'})});
+    assert.equal(bf.ok, false); assert.equal(bf.error.status, 503);
+    ipStateForget(CID);
+    await assert.rejects(chatSendWithRecovery(failing(/ip_settings/), c, CID, {convId:'100', leadId:55, outText:'hi'}), e=>e.status===503);
+    assert.equal(calls.length, 0, 'not sent anywhere, so Retry is safe');
+    // A busy read keeps the last known answer instead of switching the account to "off".
+    ipStateForget(CID); await ipState(env, CID);
+    const now=Date.now; Date.now=()=>now()+40e3;
+    try{ assert.equal((await ipState(failing(/ip_settings/), CID)).enabled, true); } finally{ Date.now=now; }
+    ipStateForget(CID);
+    // A number left on Chatwoot is not touched.
+    await put({channels:{'13':false}});
+    assert.equal(await chatDirectConvId(env, c, CID, 55, '100'), '');
   });
   test('one number switched off stays on Chatwoot; the others stay direct', async ()=>{
     await put({enabled:true});

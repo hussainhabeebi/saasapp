@@ -19,6 +19,7 @@ import {onceForKey, schemaMarked} from './isolate-once.js';
 //
 // Imports nothing from worker.js; worker.js passes helpers in as `deps` (IP_DEPS).
 
+import { D1_BUSY_MESSAGE, d1IsOverloaded } from './d1-guard.js';
 import {waExplain,waStatusErrorText} from './wa-errors.js';
 import {wagHoldDelivery,wagFinishDelivery,wagHoldMedia,wagStatus,wagLastEcho} from './wa-message-guard.js';
 
@@ -171,9 +172,11 @@ const SCHEMA=[
   `CREATE TABLE IF NOT EXISTS ip_timing (msg_id INTEGER PRIMARY KEY, received_ms INTEGER NOT NULL DEFAULT 0, handed_ms INTEGER NOT NULL DEFAULT 0)`,
 ];
 const ready=new WeakMap();
+const isBusy=e=>!!e?.d1Overloaded||d1IsOverloaded(e);
+let schemaBusy=false; // why the last schema check failed: the database was overloaded
 export function ipEnsure(env){
   if(!env?.DB) return Promise.resolve(false);
-  const p=onceForKey(ready, env.DB, ()=>schemaMarked(env.DB, 'inbox-pro', SCHEMA, async()=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); await migrateConvs(env); return true; }).catch(e=>{ ready.delete(env.DB); console.error('[inbox-pro] schema', e?.message||e); return false; }));
+  const p=onceForKey(ready, env.DB, ()=>schemaMarked(env.DB, 'inbox-pro', SCHEMA, async()=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); await migrateConvs(env); return true; }).catch(e=>{ ready.delete(env.DB); schemaBusy=isBusy(e); console.error('[inbox-pro] schema', e?.message||e); return false; }));
   return p;
 }
 // First release kept one direct conversation per customer phone; conversations are now per
@@ -202,10 +205,14 @@ export async function ipState(env, cid){
   const hit=stateCache.get(cid);
   if(hit&&Date.now()-hit.at<STATE_TTL) return hit.v;
   let v={enabled:false, config:ipConfig({}), direct_status:'off'};
-  if(await ipEnsure(env)){
-    const r=await env.DB.prepare('SELECT * FROM ip_settings WHERE client_id=?').bind(cid).first().catch(()=>null);
+  let failed=!await ipEnsure(env), busy=failed&&schemaBusy;
+  if(!failed){
+    const r=await env.DB.prepare('SELECT * FROM ip_settings WHERE client_id=?').bind(cid).first().catch(e=>{ failed=true; busy=isBusy(e); return null; });
     if(r) v={...r, enabled:!!r.enabled, config:ipConfig(r.config)};
   }
+  // The database did not answer (overloaded): that is not "off". Keep what was last known, else say
+  // it is unknown, and ask again in 3 seconds rather than 30.
+  if(failed){ v=hit?hit.v:{...v, unknown:busy}; stateCache.set(cid, {at:Date.now()-STATE_TTL+3000, v}); return v; }
   stateCache.set(cid, {at:Date.now(), v});
   return v;
 }
@@ -1097,13 +1104,14 @@ export async function ipPrimaryChanging(env, deps, c){
 }
 // A customer's direct conversation on one of the account's numbers, when that number comes straight
 // to Leadvyne (Inbox Pro): its conversation id, created if the customer never wrote to it. null when
-// the number goes through Chatwoot.
+// the number goes through Chatwoot. Throws when the database can't say which it is.
 export async function ipDirectConvFor(env, c, phone, inbox){
   const cid=Number(c.Id); inbox=String(inbox||'');
   if(!inbox||!digits(phone)) return null;
-  const st=await ipState(env, cid).catch(()=>null);
-  if(!st?.enabled) return null;
-  const ch=await channelRow(env, cid, inbox);
+  const st=await ipState(env, cid);
+  if(st.unknown) throw Object.assign(new Error(D1_BUSY_MESSAGE), {status:503, d1Overloaded:true});
+  if(!st.enabled) return null;
+  const ch=await env.DB.prepare('SELECT status FROM ip_channels WHERE client_id=? AND inbox_id=?').bind(cid, inbox).first();
   if(ch?.status!=='on') return null;
   if(inbox===mainInbox(c)){
     const old=await env.DB.prepare(`SELECT id FROM ip_convs WHERE client_id=? AND inbox_id='' AND phone=?`).bind(cid, digits(phone)).first().catch(()=>null);
