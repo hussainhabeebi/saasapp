@@ -16,7 +16,7 @@ import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPh
 import {bhSettings,bhShouldHandOff,bhHandoffMessage,bhPickPerson} from './buyer-handoff.js';
 import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts,bpStrictConfig,bpStrictMediaReply,bpIsSilentReply,bpBotMode,bpReceptionFields,bpModePromptBlock,bpReceptionHandoffReply} from './bot-persona.js';
 import {vxConfig,vxVoiceFor,vxApplyPronounce,vxSpeakPrices,vxIsMostlyLatin,vxDetectScriptLang,vxSplitChunks,vxIsClosingMessage,vxSpokenStyle,vxStats,vxCacheKeyText} from './voice-settings.js';
-import {bqConfig,bqPromptBlock,bqMergeFacts,bqOpenMemory,bqMemoryJson,bqReturningLine,bqExtractTags,bqHandoverTrigger,bqHandoverReply,bqStaffNote,bqFailedTwice,bqDropRepeatAsk,bqIsDeadEndReply,bqNextStepButtons,bqCorrectionPair,bqPickCorrections,BQ_CORRECTIONS_MAX,bqLimitsConfig,bqLimitHit,bqDayKey,bqLimitNote,bqScoreChats,bqScoreSummary,bqWeakestChats,bqMaskPhone} from './bot-quality.js';
+import {bqConfig,bqPromptBlock,bqMergeFacts,bqOpenMemory,bqMemoryJson,bqReturningLine,bqExtractTags,bqStripHandover,bqHandoverTrigger,bqHandoverReply,bqStaffNote,bqFailedTwice,bqDropRepeatAsk,bqIsDeadEndReply,bqNextStepButtons,bqCorrectionPair,bqPickCorrections,BQ_CORRECTIONS_MAX,bqLimitsConfig,bqLimitHit,bqDayKey,bqLimitNote,bqScoreChats,bqScoreSummary,bqWeakestChats,bqMaskPhone} from './bot-quality.js';
 import {adminConsoleGuard,adminConsoleHandleRoute,adminConsoleOwnsPath,adminActivityRecord,adminShouldLog,adminSafeEqual} from './admin-console.js';
 import {bhCost as bhCostForAdmin} from './bot-health.js';
 import {bhConfig,bhPromptBlock,bhHumanize,bhDropRepeated,bhAnalyzeRows,bhCountKinds,bhExamples,bhHours,bhScore,bhUsageFromResponse,bhUsageSummary,bhStaffQuality,bhStaffHours,bhHoursSaved,bhEvalTestCase,bhRecentTimings,BH_KIND_LABEL,BH_MIN_TEST_HOURS,BH_MAX_TEST_CASES,BH_DAYS} from './bot-health.js';
@@ -37621,6 +37621,8 @@ export function engineMarkdownToWhatsApp(text){
 }
 
 function engineFormatBotText(c, text){
+  // The last step before every bot text goes out: the AI's note to the team is never part of it.
+  if(typeof text==='string' && text.includes('HANDOVER')) text=bqStripHandover(text);
   return ltLiveAgencyEnabled(c)?engineMarkdownToWhatsApp(text):toWhatsApp(text);
 }
 
@@ -40309,14 +40311,15 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
     } else if(tg.check) finalText=tg.text||finalText;
   }
   const _bqd=bqConfig(c);
-  if(_bqd.facts_only || _bqd.smart_handover){
+  // A HANDOVER: line is taken out for every account; with these switches off the team still gets the note.
+  if(_bqd.facts_only || _bqd.smart_handover || bqStripHandover(finalText)!==finalText){
     const tg=bqExtractTags(finalText);
     const check=_bqd.facts_only?tg.check:'';
     if(tg.handover || check){
       const said=tg.text||(check?bpCheckReply(langCode):bqHandoverReply('other', langCode));
       // "Let me check" (🧠 Smarter agent) keeps its own CHECK: line when facts only is off.
       finalText=tg.check && !check?`CHECK: ${tg.check}\n${said}`:said;
-      await engineBqHandover(env, c, clientId, convId, null, c.handover_enabled==='No'?null:{}, '', langCode, ctx,
+      await engineBqHandover(env, c, clientId, convId, null, c.handover_enabled==='No'||!_bqd.any?null:{}, '', langCode, ctx,
         {reason:tg.handover?'not_sure':'facts_check', detail:tg.handover||check}).catch(()=>{});
     }
   }
@@ -40338,7 +40341,8 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   }
   let quoteId=smart.wa_quote?engineBpTakeQuote(convId):'';
   if(rqConfig(c).any){
-    const g=await engineRqGuardOutgoing(env, c, clientId, convId, trimmed, {langCode, quickReplies});
+    // finalText, never the draft: what was taken out above (HANDOVER: / CHECK: lines, prices) stays out.
+    const g=await engineRqGuardOutgoing(env, c, clientId, convId, finalText, {langCode, quickReplies});
     if(g.drop) return false;
     finalText=g.text;
     if(g.replaced){ quickReplies=g.quickReplies; imageUrl=null; }
@@ -45765,6 +45769,17 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       if(rv1IsStyle(c)) reply=rv1StripPrices(reply, await taPropertiesForClient(env, clientId).catch(()=>[]));
       // 🎯 Closing Mode: never send a price below the owner's floor (closing-mode.js cmGuardReply).
       if(state.closing){ const g=cmEngineGuard(state.closing, reply); if(g.blocked){ botTrace(c, 'closing_floor_guard', {before:reply, after:g.reply}); reply=g.reply; } }
+      // The AI was not sure (HANDOVER:) or the fact is not in our data (CHECK:): the same as a FAQ answer —
+      // the customer gets only the line meant for them, the team gets the note and the chat.
+      let _objHand=null;
+      {
+        const _ob=bqConfig(c), tg=bqExtractTags(reply);
+        if((tg.handover && (_ob.smart_handover || bqStripHandover(reply)!==reply)) || (tg.check && _ob.facts_only)){
+          _objHand=tg.handover?{reason:'not_sure', detail:tg.handover}:{reason:'facts_check', detail:tg.check};
+          reply=tg.text||(tg.handover?bqHandoverReply('other', replyLang):bpCheckReply(replyLang));
+          if(!tg.text && !['en','ml','ta','hi'].includes(replyLang)) reply=await engineLocalizeReply(env, c, reply, replyLang);
+        }
+      }
       routing.reply=reply; sentText=reply;
       // A customer who just raised an objection benefits from explicit, one-tap next steps
       // alongside the LLM's own answer, rather than only ever reachable by typing something a
@@ -45775,7 +45790,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       // that the next turn's classifier reads normally (AFFIRMATIVE / QUESTION respectively) — no
       // new intent handling needed for either. Opt-out via the same bot_config a client already
       // uses for the other handover/objection toggles.
-      const quickReplies=botConfig.quick_reply_buttons_enabled!==false && !state.babyShopCtx?[
+      const quickReplies=botConfig.quick_reply_buttons_enabled!==false && !state.babyShopCtx && !_objHand?[
         {title:"I'm convinced", value:"Okay, I'm convinced — let's proceed"},
         {title:'Another question', value:'I have another question'},
         {title:'Talk to a human', value:'Talk to a human'},
@@ -45788,6 +45803,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       // engineSendChatwootQuickReply's own comment for why that distinction matters.
       const sentReply=await engineDeliverReply(env, c, clientId, convId, sentText, {mediaType, langCode:replyLang, quickReplies, ctx});
       routing.quickReplies=quickReplies?.length ? sentReply : null;
+      if(_objHand) await engineBqHandover(env, c, clientId, convId, state, c.handover_enabled==='No'||!bqConfig(c).any?null:routing, userText, replyLang, ctx, _objHand);
       if(c.google_maps_url&&c.google_maps_url.trim()&&isLocationDirectionsQuery(userText)) await engineSendGoogleMapsButton(env,c,clientId,convId,phone,state.inboxId).catch(()=>{});
     }
     // People & Contacts: the question was answered above — now the contact they also asked for.

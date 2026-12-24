@@ -240,6 +240,11 @@ export function bqExtractTags(text){
   return {text:c.text, handover:h.hit?(h.value||'not sure'):'', check:c.hit?(c.value||'not in our data'):''};
 }
 
+// Only the AI's HANDOVER: line out; any other text is returned exactly as it was. Capitals only: this
+// runs for every account, and "Handover: Q4 2027" is a real line in a property's details.
+const HANDOVER_CAPS_RE=new RegExp(HANDOVER_LINE_RE.source, 'gm');
+export function bqStripHandover(text){ const h=takeTag(text, HANDOVER_CAPS_RE); return h.hit?h.text:text; }
+
 // ── Smart handover: what in the customer's message needs a person ───────────────────────────────
 const ASK_HUMAN_RES=[
   /\b(?:talk|speak|chat|connect|transfer|put me through)\b[^.?!\n]{0,30}\b(?:human|person|agent|staff|someone|somebody|representative|executive|manager|owner|real person|team member|customer care|support team)\b/i,
