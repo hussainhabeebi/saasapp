@@ -183,7 +183,8 @@ export function kmcMovePatch(lead, to, board, {rule='', now=Date.now(), note=''}
 
 /* ── A call's outcome moves the stage, so every stage tag (Inbox, Leads, KMC) follows the call ──
    No Answer / Voicemail / Busy / Switched Off → Not Reachable · Call back → Follow-up Pending ·
-   Answered → First call done (from a stage that means "not reached yet"). Quotation Sent and later,
+   Answered → First call done (from a stage that means "not reached yet") · Interested → Qualified ·
+   Not Interested → Lost (the phone app asks for the stage itself and sends it). Quotation Sent and later,
    Confirmed and Lost never move back, and a stage set after the call is left alone. */
 const NOT_REACHED=new Set(['No Answer','Voicemail','Busy','Switched Off']);
 const callAt=e=>ms(e?.outcomeAt)||ms(e?.at);
@@ -194,8 +195,12 @@ export function kmcCallPatch(lead, board, {now=Date.now()}={}){
   if(NOT_REACHED.has(e.outcome)&&[...early,KMC_QUALIFIED,'follow_up_pending'].includes(from)) to='not_reachable';
   else if(e.outcome==='Callback Requested'&&[...early,KMC_QUALIFIED].includes(from)) to='follow_up_pending';
   else if(e.outcome==='Answered'&&(early.includes(from)||(from==='follow_up_pending'&&!kmcNextFollowUp(lead)))) to='first_call';
+  else if(e.outcome==='Interested'&&[...early,'follow_up_pending'].includes(from)) to=KMC_QUALIFIED;
+  else if(e.outcome==='Not Interested'&&board.byKey[from]?.outcome==='open') to='lost';
   if(!to||to===from||!board.byKey[to]) return null;
-  return {...kmcMovePatch(lead,to,board,{rule:`Call: ${e.outcome}`,now:at}), ...(to==='follow_up_pending'?{TravelFollowUpAt:String(e.callback||'')}:{})};
+  // Reached: a follow-up that was due is done; none is owed to someone who said no.
+  const f=kmcNextFollowUp(lead), done=to==='lost'||(to===KMC_QUALIFIED&&f&&f.slice(0,10)<=kmcLocal(at).slice(0,10));
+  return {...kmcMovePatch(lead,to,board,{rule:`Call: ${e.outcome}`,now:at}), ...(to==='follow_up_pending'?{TravelFollowUpAt:String(e.callback||'')}:{}), ...(done?{ReminderDate:'',TravelFollowUpAt:''}:{}), ...(to==='lost'?{TravelLostReason:'Not interested'}:{})};
 }
 // Calls were just saved on these leads (worker, after the LEADS write).
 export async function kmcOnCallSaved(env,c,ids,deps,now=Date.now()){
@@ -307,8 +312,9 @@ export async function kmcTick(env,c,deps,now=Date.now()){
   const [settings,held,rules,leads]=await Promise.all([kmcCrmSettings(env,cid),kmcHeld(env,cid,now),kmcRules(env,cid),deps.listLeads(env,cid)]);
   const open=leads.filter(l=>l.OptOut!=='Yes'&&l.HandoverOutcome!=='Spam'&&l.OffPipeline!=='Yes');
   // Recent calls whose stage never followed (saved before that existed, or the write failed). A customer
-  // who has written since the call is left to the reply rule.
-  const late=open.map(l=>{ const at=callAt(kmcCalls(l)[0]); return at>now-14*24*H&&at>ms(l.LastCustomerMsgAt)?kmcCallPatch(l,board,{now}):null; }).filter(Boolean).slice(0,100);
+  // who has written since the call is left to the reply rule; an Interested / Not Interested call to the
+  // stage chosen with it.
+  const late=open.map(l=>{ const e=kmcCalls(l)[0], at=callAt(e); return !/Interested$/.test(e?.outcome||'')&&at>now-14*24*H&&at>ms(l.LastCustomerMsgAt)?kmcCallPatch(l,board,{now}):null; }).filter(Boolean).slice(0,100);
   if(late.length){
     try{ await deps.patchLeads(env,late); for(const p of late) Object.assign(open.find(l=>Number(l.Id)===p.Id),p); await kmcTold(env,c,late,deps,now); }
     catch(e){ console.error('[kmc-crm] call stages', e.message); }

@@ -208,6 +208,10 @@ test('a call outcome picks the stage; later stages and newer choices are never u
   assert.equal(to({Stage:'human_handover'},'No Answer'),'not_reachable');
   assert.equal(to({TravelStatus:'not_reachable'},'Answered'),'first_call');
   assert.equal(to({TravelStatus:'c_qualified'},'Answered'),null);
+  for(const x of ['','not_reachable','follow_up_pending','first_call']) assert.equal(to({TravelStatus:x},'Interested'),'c_qualified',x);
+  assert.equal(to({TravelStatus:'quote_sent'},'Interested'),null); assert.equal(to({Stage:'won'},'Not Interested'),null);
+  const no=kmcCallPatch({Id:1,TravelStatus:'quote_sent',ReminderDate:'2026-12-30',CallLog:callOf('Not Interested')},board,{now:NOW});
+  assert.deepEqual([no.TravelStatus,no.Stage,no.TravelLostReason,no.ReminderDate],['lost','lost','Not interested','']);
   assert.equal(to({},'Attempted'),null); assert.equal(to({},'Moved to WhatsApp'),null); assert.equal(kmcCallPatch({Id:1},board),null);
   for(const l of [{TravelStatus:'quote_sent'},{TravelStatus:'payment_pending'},{Stage:'won'},{Stage:'lost'}]) for(const o of ['No Answer','Callback Requested','Answered']) assert.equal(to(l,o),null);
   assert.equal(to({TravelStatus:'new',TravelStatusBy:'a@kmc.org',TravelStatusAt:ago(0.5)},'No Answer'),null,'moved by hand after the call');
@@ -216,9 +220,9 @@ test('a call outcome picks the stage; later stages and newer choices are never u
   assert.equal(kmcCallPatch({Id:1,TravelStatus:'follow_up_pending',TravelFollowUpAt:'2026-12-24T15:00',CallLog:callOf('No Answer')},board,{now:NOW}).ReminderDate,'2026-12-24T15:00','the promised time is kept');
 });
 test('the 15-minute run catches up recent calls only, once, and not over a customer reply', async()=>{
-  const leads=[{Id:1,CallLog:callOf('No Answer',5)},{Id:2,CallLog:callOf('No Answer',5),LastCustomerMsgAt:ago(1)},{Id:3,CallLog:callOf('No Answer',24*20)},{Id:4,CallLog:callOf('No Answer',5),OptOut:'Yes'}];
+  const leads=[{Id:1,CallLog:callOf('No Answer',5)},{Id:2,CallLog:callOf('No Answer',5),LastCustomerMsgAt:ago(1)},{Id:3,CallLog:callOf('No Answer',24*20)},{Id:4,CallLog:callOf('No Answer',5),OptOut:'Yes'},{Id:5,TravelStatus:'follow_up_pending',TravelStatusAt:ago(5.01),CallLog:callOf('Not Interested',5)}];
   const {env,deps,casts}=setup(leads); await kmcTick(env,C,deps,NOW);
-  assert.deepEqual(leads.map(l=>l.TravelStatus||''),['not_reachable','','','']); assert.equal(casts.filter(m=>m.type==='lead_updated').length,1);
+  assert.deepEqual(leads.map(l=>l.TravelStatus||''),['not_reachable','','','','follow_up_pending']); assert.equal(casts.filter(m=>m.type==='lead_updated').length,1);
   const at=leads[0].TravelStatusLog; await kmcTick(env,C,deps,NOW+9e5); assert.equal(leads[0].TravelStatusLog,at);
 });
 test('KMC uses its own stages in the Inbox whatever its industry says', ()=>{

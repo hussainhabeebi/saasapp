@@ -769,7 +769,7 @@ function chatLead(l){
  if(l.ConversationID)openChats({leadId:String(l.Id),channel:String(l.Channel||'').toLowerCase()==='instagram'?'instagram':'whatsapp'});
  else{const d=String(l.Phone||'').replace(/[^0-9]/g,'');if(d)window.open('https://wa.me/'+d,'_blank');else toast('No phone number on this lead')}
 }
-const OUTCOME_ICON={'Answered':'✅','No Answer':'📵','Voicemail':'📬','Callback Requested':'🔁','Moved to WhatsApp':'💬'};
+const OUTCOME_ICON={'Answered':'✅','No Answer':'📵','Voicemail':'📬','Callback Requested':'🔁','Moved to WhatsApp':'💬','Interested':'👍','Not Interested':'👎'};
 const DETAIL_FIELDS=[['Stage','Stage'],['Score','Score'],['Owner','Owner'],['Source','Source'],['LeadSource','Source'],['Campaign','Campaign'],['Email','Email'],['City','City'],['Location','Location'],['Product','Product'],['Interest','Interest'],['Budget','Budget'],['DealValue','Deal value'],['Notes','Notes']];
 function fmtWhen(v){const d=new Date(v||0);return v&&!isNaN(d)?d.toLocaleString([],{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):''}
 function openLeadSheet(l){
@@ -912,13 +912,18 @@ function startCall(l){
 }
 function pendingCall(){try{const c=JSON.parse(localStorage.getItem(callKey())||'null');if(c&&Date.now()-c.start<3*3600e3)return c;localStorage.removeItem(callKey())}catch{}return null}
 let callOutcome='',callStart=0,callLeadId='';
-function openCallSheet(id,start){
+// KMC's own call sheet. Its script may not have arrived (weak signal): it is asked for again when a
+// call is logged, and the plain sheet below has KMC's Interested / Not interested too if it still can't.
+let kmcLoading=null;
+function loadKmc(){return window.KmcPhone?Promise.resolve():kmcLoading||=loadScript('kmc-phone.js?v=3').catch(()=>{}).then(()=>{kmcLoading=null;if(window.KmcPhone)renderAttention()})}
+async function openCallSheet(id,start){
+ if(isKmc()&&!window.KmcPhone)await Promise.race([loadKmc(),new Promise(r=>setTimeout(r,2500))]);
  if(window.KmcPhone)return KmcPhone.sheet(id,start);
  const l=findLead(id);if(!l)return;callLeadId=String(id);callStart=start||0;callOutcome='';
  const mins=start?Math.max(0,Math.round((Date.now()-start)/60000)):'';
  $id('callSheet').innerHTML=`<div class="grab"></div>
   <div class="ls-head"><span class="av" style="${avStyle(l.Name||l.Phone)}">${esc((String(l.Name||l.Phone||'?').trim()[0]||'?').toUpperCase())}</span><div style="min-width:0"><h2>How did the call go?</h2><small>${esc(l.Name||'')} · ${esc(l.Phone||'')}</small></div><button class="icon ls-x" title="Close" onclick="dismissCall()">✕</button></div>
-  <div class="oc">${['Answered','No Answer','Voicemail','Callback Requested'].map(o=>`<button data-o="${o}" onclick="pickOutcome(this)">${OUTCOME_ICON[o]} ${o==='Callback Requested'?'Call back':o}</button>`).join('')}</div>
+  <div class="oc">${['Answered','No Answer','Voicemail','Callback Requested',...(isKmc()?['Interested','Not Interested']:[])].map(o=>`<button data-o="${o}" onclick="pickOutcome(this)">${OUTCOME_ICON[o]} ${o==='Callback Requested'?'Call back':o}</button>`).join('')}</div>
   <div class="kv" style="border:0"><span>Duration (minutes)</span><input id="csDur" type="number" min="0" inputmode="numeric" style="width:90px" value="${mins}"></div>
   <textarea class="cs-notes" id="csNotes" placeholder="Notes (optional)"></textarea>
   <button class="cs-save" id="csSave" disabled onclick="saveCall()">Save call</button>`;
@@ -1046,7 +1051,7 @@ async function loadMe(){
   // Leadvyne Admin → Edit client → "Custom dashboard": this client works in its own page (same as dashboard.html).
   // KMC works in this phone app (its own pages are in More → KMC).
   {const sk={'flight-crm':'flight-crm.html','scallops':'scallops.html'}[String(c.custom_dashboard||'').trim()];if(sk&&!LV_CLASSIC){location.replace(sk);return true}}
-  if(isKmc())await loadScript('kmc-phone.js?v=3').catch(()=>{});
+  if(isKmc())await loadKmc();
   try{if(myEmail)localStorage.setItem('lv_me_email',myEmail)}catch{}
   try{$('recoverBtn').classList.toggle('hidden',!seesAllLeads())}catch{}
   const mine=getTeamMembers().find(m=>sameEmail(m.email,myEmail));

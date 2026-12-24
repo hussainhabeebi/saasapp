@@ -108,12 +108,12 @@ const KmcPhone=(()=>{
  async function save(l,start){
   const err=t=>{$id('kpErr').textContent=t},b=$id('csSave'),extra={},had=fu(l);let when='';
   if(outcome==='Callback Requested'){when=$id('kpWhen').value.slice(0,16);if(!when||when<=local())return err('Choose a date and time in the future.');extra.ReminderDate=when;if(l.TravelStatus==='follow_up_pending')extra.TravelFollowUpAt=when}
-  if(outcome==='Interested'&&$id('kpStage').value!==stageKey(l))Object.assign(extra,stagePatch(l,$id('kpStage').value));
-  if(outcome==='Not Interested'){const to=$id('kpNo').value;if(!to)return err('Choose the new status.');if(to!==stageKey(l))Object.assign(extra,stagePatch(l,to,stage(to)?.outcome==='lost'?{TravelLostReason:'Not interested'}:{}))}
+  if(outcome==='Interested'){const to=$id('kpStage').value;Object.assign(extra,to!==stageKey(l)?stagePatch(l,to):{TravelStatus:to})} // the stage chosen here is always sent, so the Worker never picks one
+  if(outcome==='Not Interested'){const to=$id('kpNo').value;if(!to)return err('Choose the new status.');Object.assign(extra,to!==stageKey(l)?stagePatch(l,to,stage(to)?.outcome==='lost'?{TravelLostReason:'Not interested'}:{}):{TravelStatus:to})}
   // They were reached: the callback or follow-up that was due is done. No answer leaves it waiting.
   if(['Interested','Not Interested','Answered'].includes(outcome)&&had&&(overdue(l)||had.slice(0,10)===localDay()||outcome==='Not Interested'))Object.assign(extra,{ReminderDate:'',TravelFollowUpAt:''});
   b.disabled=true;err('');await pending;
-  const e={outcome,duration:'',notes:$id('csNotes').value.trim(),date:new Date(start||Date.now()).toLocaleString(),at:new Date(start||Date.now()).toISOString(),by:myEmail,outcomeAt:new Date().toISOString(),...(when?{callback:when}:{}),...(start?{src:'dial',secs:Math.max(0,Math.round((Date.now()-start)/1000))}:{src:'manual'})};
+  const e={outcome,duration:'',notes:$id('csNotes').value.trim(),date:new Date(start||Date.now()).toLocaleString(),at:new Date(start||Date.now()).toISOString(),by:myEmail,outcomeAt:extra.TravelStatusAt||new Date().toISOString(),...(when?{callback:when}:{}),...(start?{src:'dial',secs:Math.max(0,Math.round((Date.now()-start)/1000))}:{src:'manual'})};
   try{
    if(!l.Owner)await claimIfUnowned(l,'Call log');
    await writeLog(l,log=>{const i=log.findIndex(x=>same(x,e));return i<0?[e,...log]:log.map((x,j)=>j===i?{...x,...e}:x)},e,extra);

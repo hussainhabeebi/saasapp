@@ -20,12 +20,13 @@ const DATA = () => [
   { Id: 7, Name: 'Booked', Phone: '919800000007', Date: ago(90), Stage: 'won', TravelStatus: 'booking_closed', Owner: ME },
   { Id: 8, Name: 'Removed', Phone: '919800000008', Date: ago(90), Stage: 'new', OffPipeline: 'Yes', Owner: ME },
 ];
-async function open(page, { kmc = true, data = DATA() } = {}) {
+async function open(page, { kmc = true, data = DATA(), noScript = () => false } = {}) {
   await page.setViewportSize({ width: 390, height: 844 });
   const patches = [], wa = [], errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => { localStorage.setItem('lv_cid', '9'); localStorage.setItem('lv_session', 't'); });
   await page.route('**/*', route => {
     const req = route.request(), url = new URL(req.url());
+    if (url.pathname.endsWith('/kmc-phone.js') && noScript()) return route.abort();
     if (url.protocol === 'file:') return route.continue();
     if (url.pathname === '/session/me') return route.fulfill({ json: { email: ME, client: { authentik_email: ME, client_name: 'KMC', industry: 'travel', ...(kmc ? { custom_dashboard: 'kmc' } : {}) } } });
     if (url.pathname === '/kmc/stages') return route.fulfill({ json: { stages: STAGES } });
@@ -130,4 +131,24 @@ test('No answer changes the tag in the open Chats list without a refresh', async
   await page.evaluate(() => go('chats'));
   await expect(tag).toHaveText('Not Reachable', { timeout: 4000 });
   expect(await page.evaluate(() => findLead(1).TravelStatus)).toBe('not_reachable');
+});
+
+const OUTCOMES = page => page.locator('#callSheet .oc button').evaluateAll(b => b.map(x => x.dataset.o));
+test('Interested and Not Interested are always there: the KMC script arriving late, or never', async ({ page }) => {
+  let block = true;
+  const data = DATA(); await open(page, { data, noScript: () => block }).catch(() => {});   // no KMC list on Home without its script
+  await expect.poll(() => page.evaluate(() => allLeads.length)).toBe(8);
+  await page.evaluate(() => openCallSheet(1, 0));
+  await expect(page.locator('#callSheet h2')).toHaveText('How did the call go?');
+  expect(await OUTCOMES(page)).toEqual(expect.arrayContaining(['Interested', 'Not Interested', 'Answered', 'No Answer', 'Voicemail', 'Callback Requested']));
+  await page.locator('#callSheet [data-o="Not Interested"]').click(); await page.locator('#csSave').click();
+  await expect.poll(() => data[0].CallLog && log(data[0])[0].outcome).toBe('Not Interested');
+  block = false; await page.evaluate(() => openCallSheet(2, 0));
+  await expect(page.locator('#callSheet h2')).toHaveText('What happened?');
+  expect(await OUTCOMES(page)).toEqual(expect.arrayContaining(['Interested', 'Not Interested']));
+  await expect(page.locator('.kp-tabs')).toBeVisible();
+});
+test('other accounts keep the four call outcomes', async ({ page }) => {
+  await open(page, { kmc: false }); await page.evaluate(() => openCallSheet(1, 0));
+  expect(await OUTCOMES(page)).toEqual(['Answered', 'No Answer', 'Voicemail', 'Callback Requested']);
 });
