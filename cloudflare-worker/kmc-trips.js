@@ -40,6 +40,7 @@
 
 import {kmcCrmRoute, kmcCrmSchema, kmcPassengerTraveller, kmcTravellerRename, kmcReceiptPdf} from './kmc-crm.js';
 import {kmcRecipient, kmcSendPdf, kmcQuoteRoute} from './kmc-docs.js';
+import {kmcTemplatesRoute} from './kmc-templates.js';
 import {kmcAccPost, kmcAccUndo} from './kmc-link.js';
 
 const nowIso=()=>new Date().toISOString();
@@ -282,7 +283,7 @@ export async function handleKmc(request, env, {requireSession, getClient, json, 
     const by=email;
     // Trip Accounts follows the ledger (kmc-link.js).
     const post=id=>kmcAccPost(env,c,cid,id,by,{nccLatest,currency:settings.currency}), undo=(id,why)=>kmcAccUndo(env,c,cid,id,by,why);
-    if(crm){ const r=await kmcCrmRoute({env,c,cid,path,method,body,url,email,role,json,deps:crm}); if(r) return r; }
+    if(crm){ const r=await kmcCrmRoute({env,c,cid,path,method,body,url,email,role,json,deps:crm})||await kmcTemplatesRoute({env,c,cid,path,method,body,need,json,deps:crm}); if(r) return r; }
 
     if(path==='/me'&&method==='GET') return json({role, can, email, settings:role==='admin'?settings:{...settings, roles:undefined}});
 

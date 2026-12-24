@@ -26217,6 +26217,9 @@ export async function runTravelStaleFollowupsForAllClients(env, now=new Date()){
 const KMC_LEAD_FIELDS=['Id','Name','Phone','Owner','Date','CreatedAt','Stage','Destination','OptOut','HandoverOutcome','InboxId','Source','LeadSource','AdCampaign','CreatedVia','CallLog','LastMsgAt','LastCustomerMsgAt',
   'TravelStatus','TravelStatusAt','TravelStatusBy','TravelStatusLog','TravelFollowUpAt','ReminderDate','TravelAutoFuCount','TravelAutoFuLastAt','OffPipeline'];
 const KMC_CRM_DEPS={
+  // Message Library templates (kmc-templates.js).
+  templateCreds:async (env, c)=>{ const k=FOLLOWUP_V3_DEPS.metaCreds(c); return k?.waba_id&&k?.wa_token?k:await resolveOrDetectMetaCredentials(env, c, c.Id); },
+  inboxTemplates:c=>FOLLOWUP_V3_DEPS.inboxTemplates(c),
   listLeads:async (env, cid)=>{
     await ensureLeadsColumns(env, KMC_LEAD_FIELDS.filter(f=>!['Id','CreatedAt'].includes(f)));
     const where=encodeURIComponent(`(ClientId,eq,${cid})`), out=[];
