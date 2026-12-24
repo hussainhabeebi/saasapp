@@ -1,4 +1,4 @@
-import {d1Guard,d1GuardStats,d1GuardOnGiveUp,d1IsOverloaded,D1_BUSY_MESSAGE} from './d1-guard.js';
+import {d1Guard,d1GuardStats,d1GuardOnGiveUp,d1IsOverloaded,D1_BUSY_MESSAGE,d1LoadTake,d1LoadSize} from './d1-guard.js';
 import {isolateOnce,onceForKey} from './isolate-once.js';
 import {esoParseCsv,esoHeaders,esoNotifyKind,esoTemplateConfig,esoTemplateVars,esoPhone} from './ecom-sheet-orders.js';
 import {cmOwn,cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning,cmCreateLocal,cmIsPendingCreate,cmPendingCreates,cmCreateDone,cmCreateFailed,cmMetaGet,cmMetaSet,cmTrusted} from './clients-d1.js';
@@ -1741,7 +1741,11 @@ async function getClientById(env, clientId){
 async function getClientByIdFresh(env, clientId){
   // D1 is the store: the Worker's copy answers first (with every save made in D1). NocoDB is only
   // asked for a client the copy doesn't hold yet.
-  const d1=await cmGet(env, clientId);
+  // D1 busy even after the retries (d1-guard): a read may use NocoDB's copy while NocoDB is healthy
+  // (the bot keeps answering); otherwise the busy error goes up — never "no such client".
+  let busyErr=null;
+  const d1=await cmGet(env, clientId).catch(e=>{ if(e?.d1Overloaded){ busyErr=e; return null; } throw e; });
+  if(busyErr && ncIsUnhealthy()) throw busyErr;
   if(d1?.Id){
     // A save NocoDB's backup copy hasn't got yet is sent by the every-minute queue — a read never
     // waits on NocoDB (Phase 5C).
@@ -1766,6 +1770,7 @@ async function getClientByIdFresh(env, clientId){
     // (handleAdminClientDelete → cmDelete), and one deleted in NocoDB leaves it at the next sync.
     if(r && !r.ok) console.warn('[clients-mirror] NocoDB answered HTTP', r.status, 'for client', clientId);
   }
+  if(busyErr) throw busyErr;   // D1 busy and NocoDB had no answer: busy, not "no such client"
   const copy=await cmGet(env, clientId);
   if(copy) console.warn('[clients-mirror] client', clientId, 'served from the Worker copy (NocoDB unavailable)');
   else console.error('[client-lookup] client', clientId, 'not in NocoDB nor the Worker copy');
@@ -4195,8 +4200,10 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   // D1 is the store for the client row: the dashboard's own-row read (Settings load, the save's
   // merge base and its read-back check) is answered from the Worker's copy, not NocoDB.
   if(singleClientRecord && request.method==='GET'){
-    const d1=await getClientByIdFresh(env, payload.cid).catch(()=>null);
+    let busy=false;
+    const d1=await getClientByIdFresh(env, payload.cid).catch(e=>{ if(e?.d1Overloaded) busy=true; return null; });
     if(d1?.Id) return new Response(JSON.stringify(d1), {status:200, headers:{'Content-Type':'application/json', 'x-store':'d1'}});
+    if(busy) return json({error:D1_BUSY_MESSAGE, code:'D1_BUSY'}, 503);
   }
 
   // Orders are read and changed through /ecom/orders, which decides who may see which; this generic
@@ -4414,7 +4421,11 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
     const rows=[].concat(parsedBody);
     if(rows.length!==1 || String(rows[0]?.Id)!==String(payload.cid)) return json({error:'client_id mismatch'}, 403);
     const {Id:_id, ...fields}=rows[0];
-    cmHit=await cmServeClientPatch(env, payload.cid, fields).catch(e=>{ console.error('[clients-mirror] D1-first save failed, using NocoDB:', e?.message||e); return null; });
+    let busy=false;
+    cmHit=await cmServeClientPatch(env, payload.cid, fields).catch(e=>{ if(e?.d1Overloaded){ busy=true; return null; } console.error('[clients-mirror] D1-first save failed, using NocoDB:', e?.message||e); return null; });
+    // D1 busy even after the retries: say so (the dashboard tries again) — never a save that lands
+    // only in NocoDB, the backup copy.
+    if(busy) return json({error:D1_BUSY_MESSAGE, code:'D1_BUSY'}, 503);
   }else if(isClientPatch && parsedBody && [].concat(parsedBody).some(x=>String(x?.Id)!==String(payload.cid))){
     return json({error:'client_id mismatch'}, 403);
   }
@@ -60233,17 +60244,69 @@ function d1GuardInstall(env){
   d1Guard(env); _d1Env=env;
   d1GuardFlush(env);
 }
+const _d1Isolate=Math.random().toString(36).slice(2, 10);
 function d1GuardFlush(env){
   const st=d1GuardStats();
   const add={retries:st.retries-_d1Sent.retries, gaveUp:st.gaveUp-_d1Sent.gaveUp};
-  if((!add.retries && !add.gaveUp) || !env?.MATRI_CACHE || Date.now()-_d1FlushedAt<60000) return;
+  if((!add.retries && !add.gaveUp && !d1LoadSize()) || !env?.MATRI_CACHE || Date.now()-_d1FlushedAt<60000) return;
   _d1FlushedAt=Date.now(); _d1Sent={retries:st.retries, gaveUp:st.gaveUp};
+  d1LoadStore(env, d1LoadTake());
+  if(!add.retries && !add.gaveUp) return;
   const key=`d1busy:${new Date(Date.now()+4*3600e3).toISOString().slice(0, 10)}`;
   (async()=>{
     const cur=JSON.parse(await env.MATRI_CACHE.get(key).catch(()=>null)||'{}');
     const next={retries:(cur.retries||0)+add.retries, gaveUp:(cur.gaveUp||0)+add.gaveUp, last:st.lastAt||cur.last||null, lastSql:st.lastSql||cur.lastSql||''};
     await env.MATRI_CACHE.put(key, JSON.stringify(next), {expirationTtl:7*86400});
   })().catch(()=>{});
+}
+// Query load per hour (Admin → Tools → D1 load): one KV key per isolate per hour, so isolates never
+// overwrite each other; the Admin view adds them up.
+const d1HourKey=(ms=Date.now())=>new Date(ms).toISOString().slice(0, 13);
+function d1LoadStore(env, rows){
+  if(!rows.length || !env?.MATRI_CACHE) return;
+  const key=`d1load:${d1HourKey()}:${_d1Isolate}`;
+  (async()=>{
+    const cur=JSON.parse(await env.MATRI_CACHE.get(key).catch(()=>null)||'{}');
+    for(const [k, v] of rows){
+      const e=cur[k]||{n:0, rr:0, rw:0, ms:0, over:0, max:0};
+      e.n+=v.n; e.rr+=v.rr; e.rw+=v.rw; e.ms+=v.ms; e.over+=v.over; e.max=Math.max(e.max, v.max);
+      cur[k]=e;
+    }
+    // Keep the 150 heaviest shapes per isolate-hour (KV values stay small).
+    const keep=Object.entries(cur).sort((a, b)=>(b[1].rr+b[1].ms*50)-(a[1].rr+a[1].ms*50)).slice(0, 150);
+    await env.MATRI_CACHE.put(key, JSON.stringify(Object.fromEntries(keep)), {expirationTtl:2*86400});
+  })().catch(()=>{});
+}
+// GET /admin/d1-load?hours=2 — the heaviest kinds of D1 query over the last hours, all isolates.
+async function handleAdminD1Load(request, env, url){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  if(!env.MATRI_CACHE) return json({error:'KV (MATRI_CACHE) is not bound'}, 500);
+  d1GuardFlush(env);
+  const hours=Math.max(1, Math.min(24, Number(url.searchParams.get('hours'))||2));
+  const tot=new Map(); let isolates=0;
+  for(let h=0; h<hours; h++){
+    const prefix=`d1load:${d1HourKey(Date.now()-h*3600e3)}:`;
+    let cursor;
+    do{
+      const l=await env.MATRI_CACHE.list({prefix, cursor});
+      const vals=await Promise.all(l.keys.map(k=>env.MATRI_CACHE.get(k.name).catch(()=>null)));
+      for(const v of vals){
+        if(!v) continue; isolates++;
+        let o={}; try{ o=JSON.parse(v); }catch(e){}
+        for(const [k, e] of Object.entries(o)){
+          const t=tot.get(k)||{n:0, rr:0, rw:0, ms:0, over:0, max:0};
+          t.n+=e.n; t.rr+=e.rr; t.rw+=e.rw; t.ms+=e.ms; t.over+=e.over; t.max=Math.max(t.max, e.max);
+          tot.set(k, t);
+        }
+      }
+      cursor=l.list_complete?undefined:l.cursor;
+    }while(cursor);
+  }
+  const rows=[...tot.entries()].map(([sql, e])=>({sql, ...e, avg_ms:e.n?Math.round(e.ms/e.n):0}));
+  const sum=rows.reduce((a, r)=>({n:a.n+r.n, rr:a.rr+r.rr, rw:a.rw+r.rw, ms:a.ms+r.ms, over:a.over+r.over}), {n:0, rr:0, rw:0, ms:0, over:0});
+  const top=(f)=>rows.slice().sort((a, b)=>b[f]-a[f]).slice(0, 15);
+  const busy=JSON.parse(await env.MATRI_CACHE.get(`d1busy:${new Date(Date.now()+4*3600e3).toISOString().slice(0, 10)}`).catch(()=>null)||'{}');
+  return json({ok:true, hours, isolates, total:sum, busy_today:busy, by_rows_read:top('rr'), by_time:top('ms'), by_count:top('n'), by_overload:top('over').filter(r=>r.over)});
 }
 // A request that stayed refused after the retries: counted at once (the next flush sends it).
 d1GuardOnGiveUp(()=>{ _d1FlushedAt=0; if(_d1Env) d1GuardFlush(_d1Env); });
@@ -60810,6 +60873,7 @@ export default {
       else if(url.pathname==='/admin/ops-alerts' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminOpsAlerts(request, env); }
       else if(url.pathname==='/admin/storage-report' && request.method==='GET'){ res=await handleAdminStorageReport(request, env); }
       else if(url.pathname==='/admin/leads/duplicates' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminLeadDuplicates(request, env); }
+      else if(url.pathname==='/admin/d1-load' && request.method==='GET'){ res=await handleAdminD1Load(request, env, url); }
       else if((url.pathname==='/admin/backups' && (request.method==='GET'||request.method==='POST')) || (url.pathname==='/admin/backups/download' && request.method==='GET') || (url.pathname==='/admin/backups/restore' && request.method==='POST')){ res=await handleAdminBackups(request, env, url); }
       else if(url.pathname==='/admin/clients/delete' && request.method==='POST'){ res=await handleAdminClientDelete(request, env); }
       else if(url.pathname==='/admin/whatsapp/shared-accounts' && request.method==='GET'){ res=await handleAdminWaSharedAccounts(request, env); }

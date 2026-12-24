@@ -435,3 +435,16 @@ test('Custom dashboard shown from D1\'s copy of the client but never saved to D1
     expect(calls.find((c) => c.path === '/admin/custom-dashboard' && c.body)?.body).toMatchObject({ custom_dashboard: 'flight-crm' });
   } finally { CLIENTS[0].custom_dashboard = prev; }
 });
+
+test('Tools → D1 load: the heaviest queries, refusals and today\'s retries', async ({ page }) => {
+  await login(page, (p) => p === '/admin/d1-load' ? { json: { ok: true, hours: 2, isolates: 3, total: { n: 12000, rr: 9800000, rw: 4000, ms: 90000, over: 14 }, busy_today: { retries: 40, gaveUp: 2 },
+    by_rows_read: [{ sql: 'SELECT * FROM lead_messages WHERE client_id=?', n: 300, rr: 7000000, rw: 0, ms: 40000, over: 9, avg_ms: 133 }],
+    by_time: [], by_count: [], by_overload: [{ sql: 'SELECT * FROM lead_messages WHERE client_id=?', n: 300, rr: 7000000, rw: 0, ms: 40000, over: 9, avg_ms: 133 }] } } : null);
+  await page.locator('#nav-tools').click();
+  await expect(page.locator('[data-tool-stat="d1load"]')).toContainText('14 refused as overloaded');
+  await page.locator('#cl-d1load').click();
+  await expect(page.locator('#d1-summary')).toContainText('9,800,000 rows read');
+  await expect(page.locator('#d1-summary')).toContainText('2 still failed today');
+  await expect(page.locator('#d1-rr tbody tr').first()).toContainText('lead_messages');
+  await expect(page.locator('#d1-over tbody tr').first()).toContainText('9');
+});

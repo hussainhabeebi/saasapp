@@ -887,6 +887,28 @@ export async function ldReviveFailed(env){
   return n;
 }
 
+// The next queued changes to send (up to 50 rows), cheaply: the due, unclaimed rows come from the
+// (status, next_at) index (at most 200), then — per lead — only the rows before that lead's first
+// row that isn't due / is claimed are kept, so a lead's changes still reach NocoDB in order.
+// (The single UPDATE … NOT EXISTS it replaces read the whole queue on every run: 2.2M rows per run,
+// 4.5B a day — 68% of all D1 time, the cause of "D1 DB is overloaded", 2026-12-24.)
+export async function ldPickDue(env, now, limit=50){
+  const cand=(await env.DB.prepare(`SELECT id, lead_id FROM leads_d1_outbox WHERE status='pending' AND next_at<=? AND (claimed_until IS NULL OR claimed_until<?) ORDER BY next_at, id LIMIT 200`).bind(now, now).all()).results||[];
+  if(!cand.length) return [];
+  const free=new Set(cand.map(r=>Number(r.id)));
+  const leads=[...new Set(cand.map(r=>Number(r.lead_id)))];
+  const byLead=new Map();
+  for(const part of chunk(leads, 90)){
+    const rs=(await env.DB.prepare(`SELECT id, lead_id FROM leads_d1_outbox WHERE status='pending' AND lead_id IN (${part.map(()=>'?').join(',')})`).bind(...part).all()).results||[];
+    for(const r of rs){ const l=Number(r.lead_id); (byLead.get(l)||byLead.set(l, []).get(l)).push(Number(r.id)); }
+  }
+  const out=[];
+  for(const l of leads){
+    for(const id of (byLead.get(l)||[]).sort((a, b)=>a-b)){ if(!free.has(id)) break; out.push(id); }
+    if(out.length>=limit) break;
+  }
+  return out.sort((a, b)=>a-b).slice(0, Math.max(limit, 1));
+}
 export async function ldDrain(env, deps, {batches=6}={}){
   if(!env?.DB) return {pushed:0};
   if(Date.now()-_revivedAt>=LD_REVIVE_MS){ _revivedAt=Date.now(); await ldReviveFailed(env).catch(()=>{}); }
@@ -894,13 +916,17 @@ export async function ldDrain(env, deps, {batches=6}={}){
   const any=await env.DB.prepare(`SELECT 1 AS x FROM leads_d1_outbox WHERE status='pending' LIMIT 1`).first().catch(()=>null);
   if(!any) return {pushed:0};
   let pushed=0, failed=0;
+  // NocoDB marked down: nothing can be sent — don't touch the queue (it only grows reads).
+  if(deps.ncDown?.()) return {pushed:0, skipped:'nocodb down'};
   for(let b=0;b<batches;b++){
     const nowMs=Date.now(), now=iso(nowMs);
     const claim=Math.random().toString(36).slice(2)+nowMs.toString(36);
-    await env.DB.prepare(`UPDATE leads_d1_outbox SET claim=?, claimed_until=? WHERE id IN (
-        SELECT o.id FROM leads_d1_outbox o WHERE o.status='pending' AND o.next_at<=? AND (o.claimed_until IS NULL OR o.claimed_until<?)
-          AND NOT EXISTS (SELECT 1 FROM leads_d1_outbox p WHERE p.lead_id=o.lead_id AND p.status='pending' AND p.id<o.id AND (p.next_at>? OR p.claimed_until>=?))
-        ORDER BY o.id LIMIT 50)`).bind(claim, iso(nowMs+90000), now, now, now, now).run();
+    const ids=await ldPickDue(env, now);
+    if(!ids.length) break;
+    // Claimed only if still free (another drain may have taken some meanwhile).
+    for(const part of chunk(ids, 90))
+      await env.DB.prepare(`UPDATE leads_d1_outbox SET claim=?, claimed_until=? WHERE id IN (${part.map(()=>'?').join(',')}) AND status='pending' AND (claimed_until IS NULL OR claimed_until<?)`)
+        .bind(claim, iso(nowMs+90000), ...part, now).run();
     const rows=(await env.DB.prepare(`SELECT * FROM leads_d1_outbox WHERE claim=? ORDER BY id`).bind(claim).all()).results||[];
     if(!rows.length) break;
     // One merged PATCH per lead, in order; a refresh after it.

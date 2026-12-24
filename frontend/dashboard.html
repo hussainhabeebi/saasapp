@@ -17816,18 +17816,29 @@ async function mergeBotConfigFields(fields){
   }
   return {...fields,bot_config:JSON.stringify(fresh)};
 }
+// The database busy for a moment (HTTP 503 — D1 overloaded): wait and try again (2 s, then 4 s)
+// before showing the error, so a settings save goes through instead of failing.
+async function whenNotBusy(fn){
+  for(let i=0; ; i++){
+    try{ return await fn(); }
+    catch(e){
+      if(i>=2 || !/busy|HTTP 50[234]/i.test(String(e?.message||''))) throw e;
+      await new Promise(r=>setTimeout(r, 2000*(i+1)));
+    }
+  }
+}
 async function patchClient(fields){
   fields=await mergeBotConfigFields(fields);
   const MAX_ATTEMPTS=3;
   let lastError=null;
   for(let attempt=1; attempt<=MAX_ATTEMPTS; attempt++){
-    const res=await ncPatch(`${CONFIG.NOCODB_BASE}/api/v2/tables/${CONFIG.CLIENTS_TABLE_ID}/records`,{Id:Number(clientId),...fields});
+    const res=await whenNotBusy(()=>ncPatch(`${CONFIG.NOCODB_BASE}/api/v2/tables/${CONFIG.CLIENTS_TABLE_ID}/records`,{Id:Number(clientId),...fields}));
     if(Array.isArray(res)&&res.length===0) throw new Error('Save did not match the client record');
     // NocoDB's bulk PATCH only echoes back the Id, not the saved fields, so a field that
     // silently no-ops (e.g. the column doesn't exist yet, or exists but the schema cache hasn't
     // caught up — see above) looks identical to a real save. Re-fetch and compare so that case
     // surfaces as a clear error (after retrying) instead of "looks saved".
-    const fresh=await ncGet(`${CONFIG.NOCODB_BASE}/api/v2/tables/${CONFIG.CLIENTS_TABLE_ID}/records/${Number(clientId)}`);
+    const fresh=await whenNotBusy(()=>ncGet(`${CONFIG.NOCODB_BASE}/api/v2/tables/${CONFIG.CLIENTS_TABLE_ID}/records/${Number(clientId)}`));
     const stuck=Object.keys(fields).filter(k=>String(fresh[k]??'')!==String(fields[k]??''));
     if(!stuck.length){ Object.assign(clientRecord,fresh); return; }
     lastError=new Error(`Save didn't take effect for: ${stuck.join(', ')} — check these columns exist in NocoDB (see SETUP.md)`);

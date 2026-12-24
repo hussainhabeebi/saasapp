@@ -136,3 +136,27 @@ test('a copy refused earlier for a column NocoDB lacks is sent again, without th
   assert.equal(nc.rows[0].Stage, 'won');
   assert.equal(db.prepare(`SELECT COUNT(*) n FROM leads_d1_outbox`).get().n, 0);
 });
+
+test('the copy queue picks due changes cheaply and keeps each lead\'s changes in order', async()=>{
+  const { ldPickDue }=await import('./leads-d1.js');
+  db.prepare(`DELETE FROM leads_d1_outbox`).run();
+  const past='2000-01-01T00:00:00.000Z', future='2999-01-01T00:00:00.000Z', now=new Date().toISOString();
+  const add=(lead, next, claimed=null)=>db.prepare(`INSERT INTO leads_d1_outbox (lead_id, client_id, op, fields_json, next_at, created_at, claimed_until) VALUES (?,7,'patch','{}',?,?,?)`).run(lead, next, now, claimed).lastInsertRowid;
+  const a1=add(1, past), a2=add(1, past);                   // lead 1: both due
+  const b1=add(2, future), b2=add(2, past);                  // lead 2: first waits (retry later) → second must wait too
+  const c1=add(3, past, future), c2=add(3, past);            // lead 3: first is being sent elsewhere → second waits
+  for(let i=0;i<300;i++) add(1000+i, future);                // a big backlog that isn't due yet
+  const ids=await ldPickDue(env, now);
+  assert.deepEqual(ids, [Number(a1), Number(a2)]);
+  assert.ok(!ids.includes(Number(b2)) && !ids.includes(Number(c2)));
+});
+
+test('NocoDB marked down: the drain doesn\'t read the queue at all', async()=>{
+  let reads=0;
+  const spy={...env, DB:{prepare:(sql)=>{ if(/leads_d1_outbox/.test(sql)) reads++; return env.DB.prepare(sql); }, batch:(s)=>env.DB.batch(s)}};
+  await send('PATCH', '', {Id:1, Stage:'won'});
+  const before=reads;
+  const r=await ldDrain(spy, {...deps, ncDown:()=>true});
+  assert.equal(r.skipped, 'nocodb down');
+  assert.ok(reads-before<=1, 'at most the cheap "anything queued?" check');
+});

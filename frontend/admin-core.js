@@ -810,6 +810,36 @@ function renderDups(body, d) {
 document.getElementById('cl-dups').addEventListener('click', () => openDupsModal());
 // ── Backups — every account's leads to R2 (worker backups.js). Auto on/off and time (UAE), back up
 // now, progress while a run is going, past runs, and one account's backup as a .ndjson.gz download.
+// ── D1 load — the heaviest kinds of D1 query over the last hours (worker d1-guard.js counts them;
+// /admin/d1-load adds every server's counts up). Used to find what makes D1 "overloaded".
+toolDefine('d1load', { title: 'D1 load — heaviest queries', path: '/admin/d1-load?hours=2', render: renderD1Load,
+  stat: d => d.total && { level: d.busy_today?.gaveUp ? 'fail' : d.total.over ? 'warn' : 'ok',
+    text: `${Number(d.total.n).toLocaleString('en-GB')} queries in 2 h${d.total.over ? ` · ${d.total.over} refused as overloaded` : ' · none overloaded'}` } });
+function renderD1Load(body, d) {
+  const n = (v) => Number(v || 0).toLocaleString('en-GB');
+  const t = d.total || {}, b = d.busy_today || {};
+  const table = (rows, id) => rows?.length ? `<div style="overflow:auto"><table class="small" style="width:100%;border-collapse:collapse" id="${id}">
+    <thead><tr style="text-align:left"><th>Query (numbers and text blanked)</th><th style="text-align:right">Runs</th><th style="text-align:right">Rows read</th><th style="text-align:right">Rows written</th><th style="text-align:right">Time (s)</th><th style="text-align:right">Avg ms</th><th style="text-align:right">Refused</th></tr></thead>
+    <tbody>${rows.map((r) => `<tr style="border-top:1px solid var(--line,#e5e7eb)"><td class="muted" style="word-break:break-word;font-family:monospace;font-size:11px">${escHtml(r.sql)}</td><td style="text-align:right">${n(r.n)}</td><td style="text-align:right"><b>${n(r.rr)}</b></td><td style="text-align:right">${n(r.rw)}</td><td style="text-align:right">${(Number(r.ms || 0) / 1000).toFixed(1)}</td><td style="text-align:right">${n(r.avg_ms)}</td><td style="text-align:right">${r.over ? `<b>${n(r.over)}</b>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted small">Nothing recorded yet — counts appear within a minute of use.</p>';
+  body.innerHTML = `
+    <div class="health-sum" id="d1-summary">
+      <span><b>${n(t.n)}</b> queries (2 h)</span><span><b>${n(t.rr)}</b> rows read</span><span><b>${n(t.rw)}</b> rows written</span>
+      <span><b>${n(t.over)}</b> refused as overloaded</span><span><b>${n(b.retries)}</b> retried today</span><span><b>${n(b.gaveUp)}</b> still failed today</span>
+    </div>
+    <p class="muted small">D1 refuses work past a limit per 10 seconds. The queries reading the most rows are usually the cause — fixing the top few of the first list makes "overloaded" go away. Counts come from ${n(d.isolates)} server(s); a new server's counts appear within a minute.</p>
+    ${d.by_overload?.length ? `<div class="modal-section-label">Refused as overloaded</div>${table(d.by_overload, 'd1-over')}` : ''}
+    <div class="modal-section-label">Most rows read</div>${table(d.by_rows_read, 'd1-rr')}
+    <div class="modal-section-label">Most time</div>${table(d.by_time, 'd1-time')}
+    <div class="modal-section-label">Run most often</div>${table(d.by_count, 'd1-count')}
+    <div class="filter-bar" style="margin-top:.6rem"><button class="btn-mini" id="d1-copy">${icon('copy')}Copy as text</button></div>`;
+  document.getElementById('d1-copy').addEventListener('click', () => {
+    const line = (r) => `${r.n} runs · ${r.rr} rows read · ${r.rw} written · ${(r.ms / 1000).toFixed(1)} s · avg ${r.avg_ms} ms · refused ${r.over} — ${r.sql}`;
+    const txt = [`D1 load, last ${d.hours} h: ${t.n} queries, ${t.rr} rows read, ${t.over} refused; today retried ${b.retries || 0}, failed ${b.gaveUp || 0}`,
+      '', 'Most rows read:', ...(d.by_rows_read || []).map(line), '', 'Most time:', ...(d.by_time || []).map(line), '', 'Refused:', ...(d.by_overload || []).map(line)].join('\n');
+    navigator.clipboard?.writeText(txt).then(() => showToast('Copied'), () => showToast('Copy failed', 'error'));
+  });
+}
+document.getElementById('cl-d1load').addEventListener('click', () => toolOpen('d1load'));
 toolDefine('backups', { title: 'Backups — leads to private storage (R2)', path: '/admin/backups', render: renderBackups,
   stat: d => d.settings && { level: !d.configured ? 'warn' : ({ ok: 'ok', warn: 'warn', fail: 'fail' })[d.health?.status] || '', text: !d.configured ? 'Storage not set up yet' : (d.runs || []).some(r => r.status === 'running') ? 'Backing up now…' : `${d.settings.auto ? 'Auto ' + d.settings.time + ' UAE' : 'Auto backup off'}${d.runs?.[0] ? ' · last ' + d.runs[0].day : ''}` } });
 function openBackupsModal(opts) { clearTimeout(_bkTimer); return toolOpen('backups', opts); }

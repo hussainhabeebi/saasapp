@@ -953,7 +953,9 @@ async function ipStatuses(env, deps, c, statuses){
   for(const s of statuses){
     const wamid=String(s.id||''), status=String(s.status||'');
     if(!wamid||!['sent','delivered','read','failed'].includes(status)) continue;
-    const row=await env.DB.prepare('SELECT id, conv_id, content, status FROM ip_msgs WHERE wamid=?').bind(wamid).first().catch(()=>null);
+    // "AND wamid<>''" lets SQLite use the partial unique index ux_ip_msgs_wamid; without it every
+    // lookup scanned the whole table (224M rows a day, 2026-12-24).
+    const row=await env.DB.prepare('SELECT id, conv_id, content, status FROM ip_msgs WHERE wamid=? AND wamid<>\'\'').bind(wamid).first().catch(()=>null);
     if(!row) continue;
     const next=ipNextStatus(row.status, status);
     if(!next) continue;
@@ -1593,7 +1595,7 @@ export async function ipNoteChatwootDelivery(env, deps, c, body, parsed, ctx, {w
     // Direct deliveries are flowing: wait briefly for the direct copy of this same message.
     const until=Date.now()+waitMs;
     for(;;){
-      const hit=await env.DB.prepare('SELECT id FROM ip_msgs WHERE wamid=?').bind(wamid).first().catch(()=>null);
+      const hit=await env.DB.prepare('SELECT id FROM ip_msgs WHERE wamid=? AND wamid<>\'\'').bind(wamid).first().catch(()=>null);
       if(hit){
         if(deps.logRoute) await deps.logRoute(env, cid, parsed.phone, parsed.convId, 'inbox-pro-duplicate', 'Same WhatsApp message already answered through Leadvyne direct — Chatwoot copy ignored').catch(()=>{});
         return 'duplicate';
