@@ -2665,7 +2665,7 @@ function pkgAiItinerary(id){
   $id('aiItinAdults').value=Math.max(1,parseInt(p.pax_min)||2);
   ['aiItinChildren','aiItinInfants','aiItinAges','aiItinInterestsMore','aiItinDests'].forEach(f=>{$id(f).value='';});
   $id('aiItinPace').value='';
-  $id('aiItinPlan').value=(String(p.notes||'').match(/(?:^|[^a-z])day\s*[-–:#]?\s*0*\d{1,2}(?!\d)/gi)||[]).length>1?String(p.notes).trim():'';
+  $id('aiItinPlan').value=(String(p.notes||'').match(/(?:^|[^a-z])(?:day\s*[-–:#]?\s*0*\d{1,2}(?!\d)|\d{1,2}(?:st|nd|rd|th)\s+day\b|day\s+(?:one|two|three|four|five|six|seven|eight|nine|ten)\b)|^\s*\W*D[ -]?\d{1,2}\b/gim)||[]).length>1?String(p.notes).trim():'';
   $id('aiItinInterests').innerHTML=AI_ITIN_INTERESTS.map(x=>`<label class="chip" style="cursor:pointer;display:inline-flex;gap:5px;align-items:center;font-size:12px"><input type="checkbox" value="${escAttr(x)}" style="margin:0">${esc(x)}</label>`).join('');
   openModal('modalAiItin');
 }

@@ -62,3 +62,11 @@ test('without day headings the AI may only split: invented lines are dropped, om
   assert.equal(taGroundDays(JSON.stringify({days:[{title:'Paris',items:['Eiffel Tower']}]}),text),null);
   assert.match((await taAiItinerary({name:'H'},async()=>'{"days":[{"title":"Paris","items":["Louvre"]}]}',{plan:text})).error,/Write "Day 1"/);
 });
+
+test('other ways to write a day heading, and several days on one line', ()=>{
+  const T=t=>taGivenPlan(t)?.days.map(d=>[d.day_no,d.title,...d.items.map(i=>i.description)]);
+  for(const [a,b] of [['1st Day: Manali','2nd Day: Chika'],['D1 Manali','D2 Chika'],['D-1: Manali','D-2: Chika'],['Day One: Manali','Day Two - Chika'],['*DAY 01* Manali','*DAY 02* Chika']]) assert.deepEqual(T(a+'\n'+b),[[1,'Manali'],[2,'Chika']],a);
+  assert.deepEqual(T('Day 1 Manali arrival, Day 2 Chika trek, Day 3 Balu ka Ghera'),[[1,'Manali arrival'],[2,'Chika trek'],[3,'Balu ka Ghera']]);
+  assert.deepEqual(T('Day 1: Manali\nRest, as on the day 2 of last year\nDay off for shopping\nDay 2: Chika'),[[1,'Manali','Rest, as on the day 2 of last year','Day off for shopping'],[2,'Chika']]);
+  for(const t of ['Full day tour\nDay trip to Agra','D.S.P. Road hotel','2nd day free for guests over 60? ask']) assert.equal(T(t)?.length>1,false,t);
+});
