@@ -1,3 +1,4 @@
+import {ncCopyOpen,ncCopySettings,ncCopySaveSettings,ncCopyStart,ncCopyStop,ncCopyTick,ncCopySummaryLine} from './nc-copy.js';
 import {d1Guard,d1GuardStats,d1GuardOnGiveUp,d1IsOverloaded,D1_BUSY_MESSAGE,d1LoadTake,d1LoadSize} from './d1-guard.js';
 import {isolateOnce,onceForKey} from './isolate-once.js';
 import {esoParseCsv,esoHeaders,esoNotifyKind,esoTemplateConfig,esoTemplateVars,esoPhone} from './ecom-sheet-orders.js';
@@ -8,7 +9,7 @@ import {tuFindUses} from './template-usage.js';
 import {esaSyncOrders,esaCheckNow,esaRunCron} from './ecom-sheet-auto.js';
 import {efHandleRoute} from './ecom-forms.js';
 import {ocHandleRoute,ocSweepReviews,ocReviewHeldLeads} from './ecom-confirm.js';
-import {ecMode,ecSetMode,ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
+import {ecMode,ecSetMode,ecServe,ecDrain,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
 import {hospBotPromptBlock} from './hospitality-bot-context.js';
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
@@ -793,7 +794,7 @@ async function opsMorningReports(env, {force=false}={}){
   }
   const since=new Date(Date.now()-86400000).toISOString();
   const pf=await env.DB.prepare(`SELECT COUNT(*) AS n FROM ops_events WHERE client_id=0 AND created_at>=?`).bind(since).first().catch(()=>null);
-  const summary=opsDigestText({platformErrors:Number(pf?.n)||0, extraLines:[await cronSummaryLine(env).catch(()=>''), await d1BusySummaryLine(env).catch(()=>'')].filter(Boolean), clients:reports.map(x=>({id:x.c.Id, name:x.c.client_name||x.c.business_name||'', status:x.report?.status||'',
+  const summary=opsDigestText({platformErrors:Number(pf?.n)||0, extraLines:[await cronSummaryLine(env).catch(()=>''), await d1BusySummaryLine(env).catch(()=>''), await (async()=>ncCopySummaryLine(await ncCopySettings(env), await NC_COPY_DEPS.pending(env)))().catch(()=>'')].filter(Boolean), clients:reports.map(x=>({id:x.c.Id, name:x.c.client_name||x.c.business_name||'', status:x.report?.status||'',
     failed:x.report?.totals?.failed||0, warnings:x.report?.totals?.warnings||0, errors:x.errs.length}))});
   await opsSendWhatsapp(env, summary);
   let sent=0;
@@ -1238,7 +1239,7 @@ async function ncRawFetch(env, path, {method='GET', body, timeoutMs}={}){
 }
 // ⚡ Fast Ecom (ecom-d1.js) — D1 is primary for ecommerce orders of clients who switched it on;
 // NocoDB is their backup, written through this (straight to NocoDB, never back into ecServe).
-const EC_DEPS={rawFetch:ncRawFetch,
+const EC_DEPS={rawFetch:ncRawFetch, copyOpen:(env)=>ncCopyOpen(env),
   ensureColumn:(env, tableId, name)=>ncEnsureColumnProbed(env, tableId, name, 'Number'),
   // A NocoDB table's own column titles (the copy retries with only these when refused).
   columns:async (env, tableId)=>{ const {names}=await ncTableMeta(env, tableId); return new Set(names||[]); },
@@ -1246,7 +1247,7 @@ const EC_DEPS={rawFetch:ncRawFetch,
 // Every NocoDB call in this Worker. For a client with ⚡ Fast Leads on (Integrations), Leads-table
 // reads and edits are answered from D1 first (leads-d1.js); everything else — and every client
 // without it — goes to NocoDB exactly as before.
-const LD_DEPS={leadsTable:DEFAULT_LEADS_TABLE, ncDown:()=>ncIsUnhealthy(), rawFetch:ncRawFetch, report:(env, title, err, meta)=>reportOpsError(env, title, err, meta)};
+const LD_DEPS={leadsTable:DEFAULT_LEADS_TABLE, ncDown:()=>ncIsUnhealthy(), copyOpen:(env)=>ncCopyOpen(env), rawFetch:ncRawFetch, report:(env, title, err, meta)=>reportOpsError(env, title, err, meta)};
 async function ncFetch(env, path, {method='GET', body, timeoutMs, direct=false}={}){
   const bodyStr=body?JSON.stringify(body):undefined;
   // Phase 4B: a save to a client row goes to the D1 copy first (then NocoDB, now or queued) —
@@ -1977,6 +1978,7 @@ async function cmCopyCreate(env, id){
 // Every minute (cheap when the queue is empty) and with the 20-minute client sync.
 async function cmFlushCreates(env){
   if(!env.DB) return {done:0, left:0};
+  if(!await ncCopyOpen(env)) return {done:0, left:0, skipped:'scheduled'};
   let done=0, left=0;
   for(const p of await cmPendingCreates(env)){ if(await cmCopyCreate(env, p.id)==='done') done++; else left++; }
   return {done, left};
@@ -2039,6 +2041,8 @@ async function cmFlushPending(env, clientId, {keepResponse=false}={}){
   if(!p) return true;
   // Made in D1 and not in NocoDB yet: its saves follow once the create has been copied.
   if(await cmIsPendingCreate(env, clientId)) return false;
+  // Scheduled NocoDB copy (nc-copy.js): outside a copy window the save waits in the queue.
+  if(!await ncCopyOpen(env)) return false;
   if(ncIsUnhealthy()){ await cmPendingFailed(env, clientId, 'NocoDB recently timed out'); return false; }
   let fields={}; try{ fields=JSON.parse(p.fields_json)||{}; }catch(e){}
   let r;
@@ -60457,6 +60461,46 @@ async function engineBroadcastUpdate(env, clientId, eventObj){
   }catch(e){}
 }
 
+/* ── Scheduled NocoDB copy (nc-copy.js, Phase 6A) ──
+   The four queues of changes for NocoDB are sent only during a copy window (nightly by default,
+   wrangler NC_COPY_MODE="scheduled"; Admin → Tools → NocoDB copy). */
+const NC_COPY_DEPS={
+  drainAll:async (env)=>{
+    await ldDrain(env, LD_DEPS, {batches:20}).catch(e=>console.error('[nc-copy] leads', e?.message||e));
+    await ecDrain(env, EC_DEPS, {limit:300}).catch(e=>console.error('[nc-copy] modules', e?.message||e));
+    await cmFlushCreates(env).catch(e=>console.error('[nc-copy] accounts', e?.message||e));
+    await cmFlushAllPending(env).catch(e=>console.error('[nc-copy] clients', e?.message||e));
+  },
+  pending:async (env)=>{
+    const one=async (sql)=>Number((await env.DB.prepare(sql).first().catch(()=>null))?.n)||0;
+    return {
+      leads:await one(`SELECT COUNT(*) AS n FROM leads_d1_outbox WHERE status='pending'`),
+      modules:await one(`SELECT COUNT(*) AS n FROM ecom_d1_outbox WHERE status IN ('pending','sending')`),
+      clients:await one(`SELECT COUNT(*) AS n FROM clients_pending_writes`),
+      accounts:await one(`SELECT COUNT(*) AS n FROM clients_pending_creates`),
+    };
+  },
+};
+// GET /admin/nc-copy — settings, what's waiting, the last copy. POST {action:'settings', mode,
+// schedule, time} | {action:'run'} (Copy now) | {action:'stop'}.
+async function handleAdminNcCopy(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  if(!env.DB) return json({error:'D1 is not bound'}, 500);
+  if(request.method==='POST'){
+    const b=await request.json().catch(()=>({}));
+    try{
+      if(b.action==='settings') await ncCopySaveSettings(env, {mode:b.mode, schedule:b.schedule, time:b.time});
+      else if(b.action==='run'){ const r=await ncCopyStart(env, {by:'admin'}); if(r.already==='live') return json({error:'Mode is live — every save is copied at once already.'}, 409); if(r.already==='running') return json({error:'A copy is already running.'}, 409); }
+      else if(b.action==='stop') await ncCopyStop(env);
+      else return json({error:'Unknown action'}, 400);
+    }catch(e){ return json({error:e.message}, 400); }
+  }
+  const [settings, pending, failed]=await Promise.all([ncCopySettings(env), NC_COPY_DEPS.pending(env),
+    (async()=>({leads:Number((await env.DB.prepare(`SELECT COUNT(*) AS n FROM leads_d1_outbox WHERE status='failed'`).first().catch(()=>null))?.n)||0,
+      modules:Number((await env.DB.prepare(`SELECT COUNT(*) AS n FROM ecom_d1_outbox WHERE status='failed'`).first().catch(()=>null))?.n)||0}))()]);
+  return json({ok:true, settings, running:settings.window_until>Date.now(), pending, failed, nocodb_down:ncIsUnhealthy()});
+}
+
 /* ── D1 overload guard (d1-guard.js) ──
    Every D1 binding is wrapped at each entry point: a query D1 refuses for load ("D1 DB is
    overloaded…") waits and is tried again, so pages, the bot and jobs carry on. How often that
@@ -61096,6 +61140,7 @@ export default {
       else if(url.pathname==='/admin/ops-alerts' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminOpsAlerts(request, env); }
       else if(url.pathname==='/admin/storage-report' && request.method==='GET'){ res=await handleAdminStorageReport(request, env); }
       else if(url.pathname==='/admin/leads/duplicates' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminLeadDuplicates(request, env); }
+      else if(url.pathname==='/admin/nc-copy' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminNcCopy(request, env); }
       else if(url.pathname==='/admin/d1-load' && request.method==='GET'){ res=await handleAdminD1Load(request, env, url); }
       else if((url.pathname==='/admin/backups' && (request.method==='GET'||request.method==='POST')) || (url.pathname==='/admin/backups/download' && request.method==='GET') || (url.pathname==='/admin/backups/restore' && request.method==='POST')){ res=await handleAdminBackups(request, env, url); }
       else if(url.pathname==='/admin/clients/delete' && request.method==='POST'){ res=await handleAdminClientDelete(request, env); }
@@ -61675,6 +61720,8 @@ export default {
       ctx.waitUntil(runPendingLeadsDrain(env).catch(e=>reportOpsError(env, 'pending leads drain', e)));
       // New clients made in D1 (signup) → NocoDB with the same number, as soon as it answers.
       ctx.waitUntil(cmFlushCreates(env).catch(e=>reportOpsError(env, 'signup copy to NocoDB', e)));
+      // Scheduled NocoDB copy: opens the window when due, sends while open, closes when done.
+      ctx.waitUntil(ncCopyTick(env, NC_COPY_DEPS).catch(e=>console.error('[nc-copy] tick', e?.message||e)));
       // Client saves waiting for NocoDB (reads no longer send them — Phase 5C).
       ctx.waitUntil(cmFlushAllPending(env).catch(e=>console.error('[clients-mirror] flush', e?.message||e)));
       // 🧾 Travel Insights: staff follow-ups that are due → push / toast / email (once each).
