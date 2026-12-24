@@ -35,7 +35,20 @@ const SCHEMA=[
   // Every field saved through this Worker, per client, merged. D1 owns these values: they are laid
   // over any row read from NocoDB (cmPut), so NocoDB never takes a saved setting back.
   `CREATE TABLE IF NOT EXISTS clients_d1_owned (id INTEGER PRIMARY KEY, fields_json TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  // The account's "Custom dashboard" (worker.js CLIENT_DASHBOARDS_DDL, migrations/0152) — see COLS.
+  `CREATE TABLE IF NOT EXISTS client_dashboards (client_id INTEGER PRIMARY KEY, custom_dashboard TEXT NOT NULL DEFAULT '', updated_at TEXT, updated_by TEXT)`,
 ];
+// The dashboard choice is saved in client_dashboards, not on the client's row. Every read here lays it
+// over the row: the KMC features ask the client record (chatsV2IsKmc), and without it the KMC pages
+// opened while the server treated the account as any other.
+const COLS=`row_json, (SELECT d.custom_dashboard FROM client_dashboards d WHERE d.client_id=clients_mirror.id) AS dash`;
+const rowOf=r=>{ const row=JSON.parse(r.row_json); if(r.dash!=null) row.custom_dashboard=String(r.dash); return row; };
+// The dashboard table missing must never lose the client itself: read again without it.
+async function read(env, sql, ...args){
+  const go=q=>{ const st=env.DB.prepare(q); return (args.length?st.bind(...args):st).all(); };
+  try{ return (await go(sql)).results||[]; }
+  catch(e){ if(!/client_dashboards/.test(String(e?.message||''))) throw e; return (await go(sql.replace(COLS, 'row_json'))).results||[]; }
+}
 const _ready=isolateOnce(async env=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); return true; });
 export function _resetClientsMirror(){ _ready.reset(); _maxSeen=0; _trust=null; _trustAt=0; }
 export function cmEnsure(env){
@@ -94,8 +107,8 @@ export async function cmMerge(env, id, fields){
 export async function cmGet(env, id){
   try{
     if(!id || !await cmEnsure(env)) return null;
-    const r=await env.DB.prepare(`SELECT row_json FROM clients_mirror WHERE id=?`).bind(Number(id)).first();
-    return r?JSON.parse(r.row_json):null;
+    const [r]=await read(env, `SELECT ${COLS} FROM clients_mirror WHERE id=?`, Number(id));
+    return r?rowOf(r):null;
   }catch(e){ return null; }
 }
 
@@ -104,19 +117,19 @@ export async function cmByEmail(env, email){
   try{
     const e=lc(email);
     if(!e || !await cmEnsure(env)) return null;
-    const own=await env.DB.prepare(`SELECT row_json FROM clients_mirror WHERE authentik_email=? LIMIT 1`).bind(e).first();
-    if(own) return JSON.parse(own.row_json);
-    const {results}=await env.DB.prepare(`SELECT row_json, team_emails FROM clients_mirror WHERE team_emails LIKE ? LIMIT 25`).bind(`%${e}%`).all();
+    const [own]=await read(env, `SELECT ${COLS} FROM clients_mirror WHERE authentik_email=? LIMIT 1`, e);
+    if(own) return rowOf(own);
+    const results=await read(env, `SELECT ${COLS}, team_emails FROM clients_mirror WHERE team_emails LIKE ? LIMIT 25`, `%${e}%`);
     const hit=(results||[]).find(r=>String(r.team_emails||'').split(',').map(x=>x.trim()).includes(e));
-    return hit?JSON.parse(hit.row_json):null;
+    return hit?rowOf(hit):null;
   }catch(e){ return null; }
 }
 
 export async function cmBySecret(env, secret){
   try{
     if(!secret || !await cmEnsure(env)) return null;
-    const r=await env.DB.prepare(`SELECT row_json FROM clients_mirror WHERE webhook_secret=? LIMIT 1`).bind(String(secret)).first();
-    return r?JSON.parse(r.row_json):null;
+    const [r]=await read(env, `SELECT ${COLS} FROM clients_mirror WHERE webhook_secret=? LIMIT 1`, String(secret));
+    return r?rowOf(r):null;
   }catch(e){ return null; }
 }
 
@@ -126,8 +139,8 @@ export async function cmRowsMentioning(env, text, limit=20){
   try{
     const t=String(text||'').trim();
     if(t.length<6 || !await cmEnsure(env)) return [];
-    const {results}=await env.DB.prepare(`SELECT row_json FROM clients_mirror WHERE row_json LIKE ? LIMIT ?`).bind(`%${t}%`, limit).all();
-    return (results||[]).map(r=>{ try{ return JSON.parse(r.row_json); }catch(e){ return null; } }).filter(Boolean);
+    const results=await read(env, `SELECT ${COLS} FROM clients_mirror WHERE row_json LIKE ? LIMIT ?`, `%${t}%`, limit);
+    return (results||[]).map(r=>{ try{ return rowOf(r); }catch(e){ return null; } }).filter(Boolean);
   }catch(e){ return []; }
 }
 
@@ -165,8 +178,8 @@ export async function cmDelete(env, id){
 export async function cmAll(env){
   try{
     if(!await cmEnsure(env)) return [];
-    const {results}=await env.DB.prepare(`SELECT row_json FROM clients_mirror ORDER BY id`).all();
-    return (results||[]).map(r=>{ try{ return JSON.parse(r.row_json); }catch(e){ return null; } }).filter(Boolean);
+    const results=await read(env, `SELECT ${COLS} FROM clients_mirror ORDER BY id`);
+    return (results||[]).map(r=>{ try{ return rowOf(r); }catch(e){ return null; } }).filter(Boolean);
   }catch(e){ return []; }
 }
 
