@@ -5226,7 +5226,7 @@ async function chatAutoReplyInbox(env, leadId){
 async function chatSendFromNumber(env, c, clientId, lead, inboxId, outText){
   const known=await chatLeadNumbers(env, c, lead);
   if(!known.some(n=>n.inbox_id===inboxId)) throw Object.assign(new Error('This customer has not written to that number — reply from a number they wrote to.'), {status:400});
-  const direct=await ipDirectConvFor(env, c, lead.Phone, inboxId).catch(()=>null);
+  const direct=await ipDirectConvFor(env, c, lead.Phone, inboxId).catch(directUnknown);
   const conv=direct||await chatwootCurrentConversationFor(c, {...lead, InboxId:inboxId}, '');
   if(conv){
     const r=await chatwootPostText(c, conv, outText);
@@ -5295,17 +5295,25 @@ export async function chatLeadNumbers(env, c, lead){
   for(const n of out){ const k=n.phone.replace(/\D/g,'')||`inbox:${n.inbox_id}`; const prev=byPhone.get(k); if(!prev||(n.current&&!prev.current)||(n.active&&!prev.active&&!prev.current)) byPhone.set(k, n); }
   return [...byPhone.values()];
 }
+// "Is this number on Leadvyne direct?" could not be answered because the database is overloaded:
+// stop with "busy, retry" — guessing "no" would send the reply through an old Chatwoot conversation.
+const directUnknown=e=>{
+  if(!e?.d1Overloaded&&!d1IsOverloaded(e)) return null;
+  throw Object.assign(new Error(D1_BUSY_MESSAGE), {status:503, d1Overloaded:true, detail:{kind:'temporary', title:'Leadvyne is busy — not sent', fix:'The database is overloaded for a moment. Tap Retry in a few seconds.', action:'retry', raw:D1_BUSY_MESSAGE}});
+};
 // A chat that began in Chatwoot, on a number that has since moved to Leadvyne direct (Inbox Pro):
 // its direct conversation id, saved on the lead, so replies never go through the old Chatwoot
 // conversation. '' when the number is not direct (or it isn't known which number it is).
 export async function chatDirectConvId(env, c, clientId, leadId, convId, inboxId=''){
   if(!env?.DB||!Number(leadId)||ipIsDirectConvId(convId)) return '';
-  if(!(await ipState(env, clientId).catch(()=>null))?.enabled) return '';
+  const st=await ipState(env, clientId);
+  if(st.unknown) directUnknown({d1Overloaded:true});
+  if(!st.enabled) return '';
   let row=await env.DB.prepare('SELECT phone, inbox_id FROM conversations WHERE lead_id=? AND client_id=?').bind(Number(leadId), Number(clientId)).first().catch(()=>null);
   if(!row?.phone){ const l=await chatSendLoadLead(env, clientId, leadId); row=l?{phone:l.Phone, inbox_id:l.InboxId}:null; }
   if(!row?.phone||engineIsInstagramLeadKey(row.phone)) return '';
   const inbox=String(inboxId||await chatLastInboundInbox(env, leadId)||row.inbox_id||(metaHasSeveralNumbers(c)?'':c.chatwoot_inbox_id)||'');
-  const conv=await ipDirectConvFor(env, c, row.phone, inbox).catch(()=>null);
+  const conv=await ipDirectConvFor(env, c, row.phone, inbox).catch(directUnknown);
   if(!conv) return '';
   await WINDOW_GUARD_DEPS.saveConv(env, leadId, String(conv));
   console.log('[chat-route] lead', leadId, 'moved from Chatwoot conversation', convId, 'to Leadvyne direct', conv);
@@ -6291,7 +6299,11 @@ async function chatwootPostFile(c, convId, file, caption){
   try{ return await fetchWithTimeout(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:chatwootFileForm(file, caption)}, 60000); }
   catch(e){ return new Response(JSON.stringify({error:e?.name==='AbortError'?'Chatwoot did not answer in time':'Chatwoot unreachable'}), {status:504}); }
 }
-export async function chatSendFileWithRecovery(env, c, clientId, {convId, leadId, file, caption='', voice=false, inboxId=''}){
+export async function chatSendFileWithRecovery(env, c, clientId, args){
+  try{ return await chatSendFileInner(env, c, clientId, args); }
+  catch(e){ if(e?.d1Overloaded) return {ok:false, error:e}; throw e; }
+}
+async function chatSendFileInner(env, c, clientId, {convId, leadId, file, caption='', voice=false, inboxId=''}){
   // Same number rule as a text reply (chatSendWithRecovery): the picked number, else the one the
   // customer last wrote to — through that number's own conversation with them.
   const target=String(inboxId||'')||await chatAutoReplyInbox(env, leadId);
@@ -6300,7 +6312,7 @@ export async function chatSendFileWithRecovery(env, c, clientId, {convId, leadId
     if(lead&&String(lead.InboxId||'')!==target){
       if(!(await chatLeadNumbers(env, c, lead)).some(n=>n.inbox_id===target))
         return {ok:false, error:Object.assign(new Error('This customer has not written to that number — reply from a number they wrote to.'), {status:400})};
-      const conv=await ipDirectConvFor(env, c, lead.Phone, target).catch(()=>null)||await chatwootCurrentConversationFor(c, {...lead, InboxId:target}, '');
+      const conv=await ipDirectConvFor(env, c, lead.Phone, target).catch(directUnknown)||await chatwootCurrentConversationFor(c, {...lead, InboxId:target}, '');
       if(conv) convId=conv;
       else{
         const sent=await metaDirectSendFile(env, c, clientId, target, lead.Phone, file, {caption, voice});

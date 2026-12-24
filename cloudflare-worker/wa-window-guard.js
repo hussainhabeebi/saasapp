@@ -107,7 +107,9 @@ export async function waWindowGuard(env, deps, c, {cwId, convId, error}){
     const inbox=win.inbox||String(lead.InboxId||'');
     // 1. Their direct conversation when the number is on Leadvyne direct, else their current
     //    Chatwoot conversation, on the number they wrote to.
-    const conv=await deps.directConv?.(env, c, clientId, leadId, convId, inbox).catch(()=>'')||await deps.currentConv(c, {...lead, InboxId:inbox}, convId).catch(()=>0);
+    //    Not known because the database is overloaded (null): straight to WhatsApp (2).
+    const direct=deps.directConv?await deps.directConv(env, c, clientId, leadId, convId, inbox).catch(()=>null):'';
+    const conv=direct===null?0:direct||await deps.currentConv(c, {...lead, InboxId:inbox}, convId).catch(()=>0);
     if(conv){
       const r=await (file?deps.postFile(c, conv, file, text):deps.postText(c, conv, text)).catch(()=>null);
       if(r?.ok){

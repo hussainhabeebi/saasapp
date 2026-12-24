@@ -803,6 +803,21 @@ describe('each WhatsApp number on its own', ()=>{
     const sent=calls.filter(x=>x.url.endsWith('/messages'));
     assert.deepEqual(sent.map(x=>[/PHONE3/.test(x.url), JSON.parse(x.init.body).type]), [[true, 'image'], [true, 'text']]);
     assert.ok(!calls.some(x=>/cw\.example\.com.*conversations/.test(x.url)));
+    // Database overloaded: "unknown" is never taken as "not direct" — nothing goes to Chatwoot.
+    const busy=new Error('D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window');
+    const failing=re=>({...env, DB:{...env.DB, prepare:q=>{ if(!re.test(q)) return env.DB.prepare(q); const st={bind:()=>st}; for(const k of ['run','all','first']) st[k]=async()=>{ throw busy; }; return st; }}});
+    calls=[];
+    await assert.rejects(chatSendWithRecovery(failing(/ip_channels/), c, CID, {convId:'100', leadId:55, outText:'hi'}), e=>e.status===503&&e.detail.action==='retry');
+    const bf=await chatSendFileWithRecovery(failing(/ip_channels/), c, CID, {convId:'100', leadId:55, file:new File(['x'], 'p.png', {type:'image/png'})});
+    assert.equal(bf.ok, false); assert.equal(bf.error.status, 503);
+    ipStateForget(CID);
+    await assert.rejects(chatSendWithRecovery(failing(/ip_settings/), c, CID, {convId:'100', leadId:55, outText:'hi'}), e=>e.status===503);
+    assert.equal(calls.length, 0, 'not sent anywhere, so Retry is safe');
+    // A busy read keeps the last known answer instead of switching the account to "off".
+    ipStateForget(CID); await ipState(env, CID);
+    const now=Date.now; Date.now=()=>now()+40e3;
+    try{ assert.equal((await ipState(failing(/ip_settings/), CID)).enabled, true); } finally{ Date.now=now; }
+    ipStateForget(CID);
     // A number left on Chatwoot is not touched.
     await put({channels:{'13':false}});
     assert.equal(await chatDirectConvId(env, c, CID, 55, '100'), '');

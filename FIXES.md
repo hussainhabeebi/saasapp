@@ -915,5 +915,7 @@ conversation, so the next message (and Retry) failed the same way.
 day, `wa_stale_convs`) sends to the customer's current conversation, else straight to WhatsApp.
 A chat that began in Chatwoot on a number now on Leadvyne direct is moved to its direct
 conversation on the next send (`chatDirectConvId`), so Chatwoot is not involved at all.
+An overloaded D1 no longer reads as "not on Leadvyne direct" (which sent replies to Chatwoot for
+30 s): the last known answer is kept, else the send stops with "busy — Retry" and nothing goes out.
 The resend after a refusal now covers one-file messages too. A timeout is never sent twice.
 **Tested:** `wa-window-guard.test.js`, `chat-send-recovery.test.js`, `inbox-pro.test.js`.
