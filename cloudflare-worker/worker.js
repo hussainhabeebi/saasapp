@@ -92,6 +92,7 @@ import {taGivenPlan} from './travel-given-plan.js';
 import {hospAiList,HOSP_AI_BROCHURE_MAX,hospAiAgencyPriceHint,hospAiBrochurePhotoList,hospAiBrochurePdfName,hospAiPrice,hospAiPriceLine,hospAiPriceHint,HOSP_AI_PRICE_FOOTNOTE,hospAiParseId,hospAiAgencyProperty,hospAiAgencyRooms,hospAiItinerary,hospAiNights,hospAiDate,hospAiCheckOut,hospAiPhotos,hospAiStayPkg,hospAiStayFacts,hospAiPdfName,HOSP_AI_FOOTNOTE} from './hospitality-ai-itinerary.js';
 import {PCA_MAX_ITEMS,PCA_RESEND_WINDOW_MS,pcaWantsProposal,pcaMarket,pcaLanguage,pcaPrompt,pcaParseAi,pcaAssemble,pcaBuildPdf,pcaShaper,pcaPdfName,pcaPickItems,pcaItemsKey,pcaCaption} from './pc-auto-proposal.js';
 import {psLoadHarfBuzz} from './pdf-shaper.js';
+import {lmIsOn,lmIsOfferAsk,lmPromptBlock,lmParseFacts,lmUserPrompt,lmAmend,LM_SYSTEM} from './lead-memory.js';
 import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcPrice,pcCurrency,pcVideoLinkText,pcIsOn,pcCleanItem,pcPhotos,pcFindItemsInText,pcItemCard,pcItemCardMessages,pcItemSummary,pcWantsDetails,pcShortReply,PC_SHORT_REPLY_RULE,pcStripPrices,pcMediaPlan,pcContextBlock,pcTranscript,pcSelection,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil,PC_PROPOSAL_STATUSES,PC_PROPOSAL_TEMPLATE,pcProposalTemplateParams,pcProposalTemplateText,pcShareToken,pcIsPreviewBot} from './product-catalog.js';
 import {ppIsOn,PP_DOC_TYPES,PP_MAX_DOCS,ppCleanProfile,ppCleanDocument,ppDocStatus,ppRemindersDue,ppTravelCheck,ppNextOccurrence,ppAge,ppMask,ppFullName,ppPhoneKey,ppToday,ppDaysBetween,ppReminderMessage,ppDigestHtml} from './passenger-profiles.js';
 import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource,bcFindInventedContact,bcStripInvented,bcCorrection,bcContactCard,bcLogoForPages,bcLogoForPdf,bcIsContactRequest,bcContactAskOnly,bcContactReply} from './business-contacts.js';
@@ -18784,7 +18785,7 @@ async function engineMaybeSendPromoOffer(env, c, clientId, convId, userText){
     if(!promos||!promos.length) return;
     const lower=userText.toLowerCase();
     let match=(promos||[]).find(p=>p.code && new RegExp(`\\b${escapeRegexLiteral(p.code.toLowerCase())}\\b`).test(lower));
-    if(!match && ECOM_PROMO_KEYWORD_RE.test(userText)){
+    if(!match && (ECOM_PROMO_KEYWORD_RE.test(userText) || (lmIsOn(c) && lmIsOfferAsk(userText)))){
       if(promos.length===1){
         match=promos[0];
       }else{
@@ -28252,6 +28253,10 @@ export function engineRouteFlow(c, state, userText, cls, mediaType='text'){
   // so the bot keeps trying to answer rather than promising a human that never comes.
   if(isRealLoop && botConfig.antiloop_enabled!==false && c.handover_enabled!=='No') effIntent='WANTS_HUMAN';
 
+  // "Show me offers" is a question to answer with the offers, never the cue for the next qualifying
+  // question or an end-of-funnel handover (lead-memory.js; Ecommerce and General accounts only).
+  if(['AFFIRMATIVE','WATCHED','FORM_DONE','SHORT_NEUTRAL','DELAY'].includes(effIntent) && lmIsOn(c) && lmIsOfferAsk(userText)) effIntent='QUESTION';
+
   const qualDone=!qualQuestions.length || botConfig.qual_enabled===false || (state.stage && !state.stage.startsWith('qual_') && state.stage!=='new');
   const qualStage=state.stage?.startsWith('qual_')?parseInt(state.stage.replace('qual_','')):null;
 
@@ -36574,6 +36579,7 @@ BUTTONS — mandatory after EVERY reply:
   }
   sys+=engineReplyStyleRules(c);
   sys+=engineReplyQualityPromptBlock(c, state, lang);
+  sys+=engineLeadMemoryPromptBlock(c, state);
   sys+=engineBotPersonaPromptBlock(c, state);
   // 🎯 Closing Mode: this customer has a price in front of them (closing-mode.js). Last, so it wins.
   if(state?.closing) sys+=cmEnginePromptBlock(state.closing, {currency:state.closing.state?.currency||c.deal_currency||''});
@@ -36600,6 +36606,11 @@ export function engineReplyQualityPromptBlock(c, state, lang){
   const known=rq.known_state?rqKnownState({history:state?.activeHistory||[], userText:state?.rqUserText||'', lead:state?.lead||null,
     babyProfile:state?.babyProfile||null, lang, stage:state?.stage||'', travel:travel?(state?.trSession||{kind:'', slots:{}}):null}):null;
   return rqPromptBlock(rq, {known, lang, babycare, travel});
+}
+// 🧠 Lead memory + offers (lead-memory.js). Empty for anything but Ecommerce and General accounts.
+export function engineLeadMemoryPromptBlock(c, state){
+  return lmPromptBlock(c, {facts:state?.customerFacts||[], lead:state?.lead||null, qualAnswers:state?.qualAnswers||{},
+    userText:state?.rqUserText||'', promos:state?.lmPromos||[]});
 }
 // Settings → Persona & Tone → 🧑 Human-like chat (bot-persona.js). Empty unless a switch is on.
 export function engineBotPersonaPromptBlock(c, state){
@@ -37120,6 +37131,7 @@ function engineBuildObjectionSystemPrompt(c, state, objectionCategory, replyLang
   sys+=engineBusinessNameMlRule(c, lang);
   sys+=engineReplyStyleRules(c);
   sys+=engineReplyQualityPromptBlock(c, state, lang);
+  sys+=engineLeadMemoryPromptBlock(c, state);
   sys+=engineBotPersonaPromptBlock(c, state);
   // 🎯 Closing Mode: this customer has a price in front of them (closing-mode.js). Last, so it wins.
   if(state?.closing) sys+=cmEnginePromptBlock(state.closing, {currency:state.closing.state?.currency||c.deal_currency||''});
@@ -37824,6 +37836,24 @@ async function engineMaybeExtractCustomerFacts(env, c, fullHistory, priorFactsJs
   if(!merged.length && !priorFacts.length) return null;
   await ensureLeadsColumns(env, ['Customer Facts']);
   return JSON.stringify(merged);
+}
+
+// 🧠 Ecommerce and General accounts (lead-memory.js): the same "Customer Facts" column, amended after
+// every customer message instead of every 6 turns. Greetings and language picks add nothing, so they
+// cost no AI call. The lead is read again first: a staff promise may have been saved meanwhile, and a
+// lead that can't be read is left as it is rather than overwritten.
+export async function engineAmendLeadMemory(env, c, leadId, fullHistory, userText, summary=''){
+  const said=String(userText||'').trim();
+  if(!leadId || !said || engineIsNonHandoverSmallTalk(said) || /^[A-Z]+_[A-Z0-9_]+$/.test(said)) return null;   // a greeting, or a button's own code
+  const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${leadId}`);
+  const lead=r?.ok?await r.json().catch(()=>null):null;
+  if(!lead) return null;
+  const prior=lmParseFacts(lead['Customer Facts']);
+  const raw=await engineGeminiGenerateWithFallback(env, c, LM_SYSTEM, lmUserPrompt(fullHistory, prior, summary),
+    {temperature:0.1, maxOutputTokens:500, json:true, caller:'lead-memory'});
+  const next=lmAmend(prior, raw);
+  if(next) await ensureLeadsColumns(env, ['Customer Facts']);
+  return next;
 }
 
 // flow_json stage messages, qual_questions, and callback_msg/callback_msg_frustrated are static
@@ -43547,6 +43577,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     if(mediaType==='voice' && ENGINE_VOICE_LANG.get(c)) cls.customerLanguage=ENGINE_VOICE_LANG.get(c);
     cls.customerLanguage=engineGuardReplyLanguage({userText, history:state.activeHistory, lang:cls.customerLanguage, fallback:c.language||'en', mediaType});
     state.rqUserText=userText;
+    if(c.industry==='ecommerce' && lmIsOn(c) && lmIsOfferAsk(userText)) state.lmPromos=(await env.DB?.prepare(`SELECT code, description, reply_text FROM ecom_promotions WHERE client_id=? AND status='active'`)
+      .bind(Number(clientId)).all().catch(()=>null))?.results||[];
     // 🛡️ Answer quality → never ask twice / returning customers / team corrections.
     await engineBqPrepareTurn(env, c, clientId, state, userText).catch(e=>reportOpsError(env, 'engineBqPrepareTurn', e, {clientId}));
     // Lead Routing → 🤝 Hand ready buyers to their assigned person (buyer-handoff.js): buying intent
@@ -46309,7 +46341,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       const extra={};
       const newSummary=await engineMaybeSummarizeHistory(env, c, fullHistory, state.summary);
       if(newSummary) extra.ConvSummary=newSummary;
-      const newFacts=await engineMaybeExtractCustomerFacts(env, c, fullHistory, state.lead?.['Customer Facts']);
+      const newFacts=lmIsOn(c)
+        ? await engineAmendLeadMemory(env, c, resolvedLeadId, fullHistory, userText, state.summary).catch(e=>{ reportOpsError(env, 'engineAmendLeadMemory', e, {clientId}).catch(()=>{}); return null; })
+        : await engineMaybeExtractCustomerFacts(env, c, fullHistory, state.lead?.['Customer Facts']);
       if(newFacts) extra['Customer Facts']=newFacts;
       if(Object.keys(extra).length) await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:resolvedLeadId, ...extra}}).catch(()=>{});
     }

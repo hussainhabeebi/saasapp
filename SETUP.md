@@ -8875,6 +8875,9 @@ recall specific facts (allergies, budget, preferred language) instantly. This is
   extracted so a later contradiction updates/drops a stale fact instead of both coexisting forever.
   Called from both webhook handlers' lead-upsert step, right alongside
   `engineMaybeSummarizeHistory`.
+- **Ecommerce and General accounts** (`lead-memory.js`, `engineAmendLeadMemory`) amend the same column
+  after every customer message instead (one small AI call; greetings and button codes are skipped).
+  Known details are never asked again, and "Show me offers" is answered with the offers straight away.
 - **`engineCustomerFactsBlock(state)`** — injects `state.customerFacts` as a "## What We Know
   About This Customer" section into the FAQ/objection/product-enquiry prompts, paired with an
   instruction not to ask for or repeat what's already known there.
