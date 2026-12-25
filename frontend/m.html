@@ -672,7 +672,9 @@ const LEAD_FILTERS=[['all','All'],['mine','Mine'],['new','🆕 Not called'],['un
 function leadMatch(f){return l=>f==='mine'?(sameEmail(l.Owner,myEmail)||leadSharedWithMe(l)):f==='new'?isNotCalled(l):f==='unans'?isUnanswered(l):f==='hot'?l.Score==='Hot'&&isOpenLead(l):f==='due'?followDue(l):f==='fu'?hasFollowUp(l):f==='won'?isWonLead(l):true}
 function setLeadFilter(f){leadFilter=f;leadShown=LEAD_PAGE;$id('leadList').scrollTop=0;renderLeads()}
 function leadRefId(q){const m=String(q||'').trim().match(/^(?:[a-z]+-?)?0*(\d+)$/i);return m?parseInt(m[1],10):0}
-const leadTag=l=>isWonLead(l)?'<span class="tagl won">Won</span>':isLostLead(l)?'<span class="tagl">Lost</span>':followDue(l)?'<span class="tagl due">⏰ Follow-up</span>':!leadCalls(l)?'<span class="tagl new">🆕 New</span>':isUnanswered(l)?'<span class="tagl hot">📵 No answer</span>':l.Stage?`<span class="tagl st">${esc(String(l.Stage).replace(/_/g,' '))}</span>`:'';
+// KMC's own stage name once its script is in; the pipeline Stage for everyone else.
+const stageText=l=>(isKmc()&&window.KmcPhone?.stageText?.(l))||String(l.Stage||'new').replace(/_/g,' ');
+const leadTag=l=>isWonLead(l)?'<span class="tagl won">Won</span>':isLostLead(l)?'<span class="tagl">Lost</span>':followDue(l)?'<span class="tagl due">⏰ Follow-up</span>':!leadCalls(l)?'<span class="tagl new">🆕 New</span>':isUnanswered(l)?'<span class="tagl hot">📵 No answer</span>':l.Stage?`<span class="tagl st">${esc(stageText(l))}</span>`:'';
 // One lead row (Leads tab and Home's Prime attention). when: the right-hand time, default arrival.
 function leadRowHtml(l,when,x={}){const name=l.Name||l.Phone||'Unknown';return `<div class="lead" data-id="${esc(l.Id)}"><span class="av" style="${avStyle(name)}">${esc((String(name).trim()[0]||'?').toUpperCase())}</span><div class="info" data-act="open"><span class="r1" style="display:flex;gap:8px;align-items:center;margin-bottom:3px"><span class="nm" style="flex:1;min-width:0;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${l.Score==='Hot'?'🔥 ':''}${esc(name)}</span><span class="tm" style="font-size:12px;color:var(--muted);white-space:nowrap">${esc(when!==undefined?when:(leadArrived(l)?timeAgo(leadArrived(l)):''))}</span></span><span style="display:flex;gap:6px;align-items:center;min-width:0"><span style="flex:1;min-width:0;font-size:13.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(l.Phone||'')}${leadCalls(l)?` · 📞 ${leadCalls(l)}`:''}</span>${x.tag??leadTag(l)}</span>${x.below||''}</div><div class="acts">${l.ConversationID||(x.below&&l.Phone)?'<button data-act="chat" title="Open chat"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20.5l1.7-5.1A8.5 8.5 0 1 1 21 11.5z"/></svg></button>':''}${l.Phone?'<button class="call" data-act="call" title="Call (logs the call in the CRM)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg></button>':''}</div></div>`}
 function renderLeads(){
@@ -776,7 +778,7 @@ function openLeadSheet(l){
  const name=l.Name||l.Phone||'Unknown',calls=parseCallLog(l.CallLog),ref=Number(l.Id)>0?'LD-'+String(l.Id).padStart(5,'0'):'';
  const owner=l.Owner?(getTeamMembers().find(m=>sameEmail(m.email,l.Owner))?.name||l.Owner):'Unassigned';
  const seen=new Set(),rows=DETAIL_FIELDS.filter(([k,label])=>{const v=l[k];if(v===undefined||v===null||String(v).trim()===''||seen.has(label))return false;seen.add(label);return true})
-  .map(([k,label])=>`<div class="kv"><span>${esc(label)}</span><b>${esc(k==='Owner'?owner:k==='Stage'?String(l[k]).replace(/_/g,' '):String(l[k]))}</b></div>`).join('');
+  .map(([k,label])=>`<div class="kv"><span>${esc(label)}</span><b>${esc(k==='Owner'?owner:k==='Stage'?stageText(l):String(l[k]))}</b></div>`).join('');
  const rem=l.ReminderDate?String(l.ReminderDate).slice(0,16):'';
  $id('leadSheet').innerHTML=`<div class="grab"></div>
   <div class="ls-head"><span class="av" style="${avStyle(name)}">${esc((String(name).trim()[0]||'?').toUpperCase())}</span><div style="min-width:0"><h2>${l.Score==='Hot'?'🔥 ':''}${esc(name)}</h2><small>${esc(l.Phone||'')}${ref?' · '+ref:''}</small></div><button class="icon ls-x" title="Close" onclick="closeSheets()">✕</button></div>
@@ -851,12 +853,12 @@ function timelineEvents(l,x={}){
  return ev.map((e,i)=>({...e,i})).sort((a,b)=>(isNaN(a.ts)?1:0)-(isNaN(b.ts)?1:0)||(a.ts-b.ts)||(a.i-b.i));
 }
 function renderTimeline(l,x={}){
- const stage=String(l.Stage||'new'),tone=isWonLead(l)?'ok':isLostLead(l)?'bad':'info';
+ const tone=isWonLead(l)?'ok':isLostLead(l)?'bad':'info';
  const when=ts=>isNaN(ts)?'Time not recorded':`${fmtWhen(ts)} · ${timeAgo(ts)}`;
  $id('tlSheet').innerHTML=`<div class="grab"></div>
   <div class="ls-head"><button class="icon" title="Back" onclick="openLeadSheet(findLead('${esc(l.Id)}'))">←</button><div style="min-width:0"><h2>🕒 Timeline</h2><small>${esc(l.Name||l.Phone||'')}${Number(l.Id)>0?' · LD-'+String(l.Id).padStart(5,'0'):''}</small></div><button class="icon ls-x" title="Close" onclick="closeSheets()">✕</button></div>
   <ol class="tl">${timelineEvents(l,x).map(e=>`<li class="${e.tone}"><b>${e.icon} ${esc(e.title)}</b><small>${esc(when(e.ts))}</small>${e.detail?`<p>${esc(e.detail)}</p>`:''}</li>`).join('')}
-   <li class="${tone}"><b>📍 Now: ${esc(stage.replace(/_/g,' ').replace(/^./,c=>c.toUpperCase()))}</b>${l.ReminderDate?`<p>⏰ Next follow-up ${esc(fmtWhen(l.ReminderDate)||String(l.ReminderDate).slice(0,10))}</p>`:''}</li></ol>
+   <li class="${tone}"><b>📍 Now: ${esc(stageText(l).replace(/^./,c=>c.toUpperCase()))}</b>${l.ReminderDate?`<p>⏰ Next follow-up ${esc(fmtWhen(l.ReminderDate)||String(l.ReminderDate).slice(0,10))}</p>`:''}</li></ol>
   ${x.loading?'<div class="empty" style="padding:6px 20px">Loading chat, follow-ups and meetings…</div>':''}`;
 }
 let tlFor='';
@@ -915,7 +917,7 @@ let callOutcome='',callStart=0,callLeadId='';
 // KMC's own call sheet. Its script may not have arrived (weak signal): it is asked for again when a
 // call is logged, and the plain sheet below has KMC's Interested / Not interested too if it still can't.
 let kmcLoading=null;
-function loadKmc(){return window.KmcPhone?Promise.resolve():kmcLoading||=loadScript('kmc-phone.js?v=4').catch(()=>{}).then(()=>{kmcLoading=null;if(window.KmcPhone)renderAttention()})}
+function loadKmc(){return window.KmcPhone?Promise.resolve():kmcLoading||=loadScript('kmc-phone.js?v=5').catch(()=>{}).then(()=>{kmcLoading=null;if(window.KmcPhone)renderAttention()})}
 async function openCallSheet(id,start){
  if(isKmc()&&!window.KmcPhone)await Promise.race([loadKmc(),new Promise(r=>setTimeout(r,2500))]);
  if(window.KmcPhone)return KmcPhone.sheet(id,start);

@@ -106,7 +106,7 @@ import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLates
 import {travelSearch} from './travel-search.js';
 import {handleTravelAccounts,tfRunDaily,tfSetupBooks,tfInvoicePublic} from './travel-accounts-routes.js';
 import {handleKmc} from './kmc-trips.js';
-import {kmcOn,kmcHeld,kmcOnCustomerMessage,kmcOnCallSaved,kmcOnTagsAdded,kmcTick,kmcTagOutcome,kmcManualHold,kmcCrmSettings,kmcDocClaim,kmcDocDone,kmcAlreadySent,kmcTraveller} from './kmc-crm.js';
+import {kmcOn,kmcHeld,kmcOnCustomerMessage,kmcOnCallSaved,kmcOnTagsAdded,kmcReopenLost,kmcTick,kmcTagOutcome,kmcManualHold,kmcCrmSettings,kmcDocClaim,kmcDocDone,kmcAlreadySent,kmcTraveller} from './kmc-crm.js';
 import {WA_WINDOW_MS,waInvoiceParams,waInvoiceText,waInvoiceMessage,waInvoiceTemplateState,WA_RECEIPT_TEMPLATE,waReceiptParams,WA_QUOTE_TEMPLATE,waQuoteParams,WA_INVOICE_TEMPLATE,waInvoiceTemplateNote} from './wa-invoice-template.js';
 import {handleTripFile} from './trip-file.js';
 import {tfChatScan,TF_CHAT_AI_PROMPT} from './travel-accounts-chat.js';
@@ -4815,6 +4815,8 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
       }
       for(const pt of patches) await chatsV2ApplyLeadPatch(env, pt.Id, pt, {broadcast:engineBroadcastUpdate});
       if(adds.length) await kmcOnTagsAdded(env, kc, adds, KMC_CRM_DEPS);
+      const staged=patches.filter(p=>p.TravelStatus&&!('Stage' in p));
+      if(staged.length) await kmcReopenLost(env, kc||await getClientById(env, payload.cid), staged, KMC_CRM_DEPS);
     }catch(e){}
   }
   // 🏔️ KMC: a saved call outcome moves the stage, so the Inbox tag follows it. Awaited: the phone reads

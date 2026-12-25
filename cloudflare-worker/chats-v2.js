@@ -1548,7 +1548,7 @@ export async function chatsV2HandleRoute(request, env, deps, url, ctx=null){
         await Promise.race([historyP, new Promise(r=>setTimeout(r, deps.historyWaitMs??4000))]);
         out=await chatsV2Thread(env, leadId, qp);
       }
-      return json({...out, conversation:row, ms:Date.now()-t0});
+      return json({...out, conversation:chatsV2WithBoard([row], board)[0], ms:Date.now()-t0});
     }
     if(path==='/chats/v2/act'&&method==='POST'){
       const body=await request.json().catch(()=>({}));

@@ -46,7 +46,7 @@ async function run(t,cid,hoursSinceReply,{template='APPROVED'}={}){
   const r=await call('/kmc/quote/send',{lead_id:41,dest:'Everest Base Camp',pax:2,price:90000,cur:'INR',message:'Hi Anu, നമസ്കാരം',record:1});
   const rows=(await env.DB.prepare(`SELECT role,content,attachment,kind,sender_type FROM lead_messages WHERE role<>'user' ORDER BY id`).all()).results;
   const conv=await env.DB.prepare('SELECT travel_status FROM conversations WHERE lead_id=41').first();
-  return {status:r.status,body:await r.json(),wa,trips,rows,lead,conv,call};
+  return {status:r.status,body:await r.json(),wa,trips,rows,lead,conv,call,env,h,ctx};
 }
 test('customer wrote in the last 24 hours: one WhatsApp message with the PDF, and everything recorded', async t=>{
   const x=await run(t,91,1); assert.equal(x.status,200,JSON.stringify(x.body)); assert.equal(x.body.warn,undefined);
@@ -64,4 +64,13 @@ test('after 24 hours: the approved template with a link to the PDF', async t=>{
 test('after 24 hours with the template not approved: nothing is sent or recorded, and the reason is given', async t=>{
   const x=await run(t,93,30,{template:'PENDING'}); assert.equal(x.status,502); assert.match(x.body.error,/24-hour window is closed/); t.diagnostic(x.body.error);
   assert.equal(x.wa.length,0); assert.equal(x.trips.length,0); assert.equal(x.lead.TravelStatus,'c_qualified'); assert.equal(x.rows.length,0);
+});
+test('a Lost enquiry a person moves to an open stage leaves Lost, even when the phone did not send Stage; opening the chat keeps the stage tag', async t=>{
+  const x=await run(t,94,1), save=async b=>{ const r=await worker.fetch(new Request(`https://w.test/nocodb/api/v2/tables/${LEADS}/records`,{method:'PATCH',headers:x.h,body:JSON.stringify({Id:41,...b})}),x.env,x.ctx); assert.equal(r.status,200,await r.clone().text()); };
+  const seen=async()=>[(await (await x.call('/chats/v2/list?view=all')).json()).rows[0],(await (await x.call('/chats/v2/thread?lead_id=41')).json()).conversation].map(r=>r.board_stage_label);
+  await save({Stage:'lost',TravelStatus:'lost'}); assert.deepEqual(await seen(),['Lost','Lost']);
+  await save({TravelStatus:'first_call',CallLog:JSON.stringify([{outcome:'Interested',at:new Date().toISOString()}])});
+  assert.equal(x.lead.Stage,'new'); assert.equal(x.lead.TravelStatus,'first_call'); assert.deepEqual(await seen(),['First call done','First call done']);
+  await save({Stage:'lost'}); assert.deepEqual(await seen(),['Lost','Lost']); // marked Lost later: stays Lost
+  await save({Notes:'x'}); assert.equal(x.lead.Stage,'lost');
 });
