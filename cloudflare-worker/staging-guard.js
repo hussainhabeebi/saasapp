@@ -7,7 +7,8 @@
 //      (staging-nocodb-d1.js). A NocoDB-shaped request to any other server is refused, and so is
 //      the real NocoDB server itself, so staging can never read or write production records.
 //   2. The shared Authentik is not changed: its admin API (/api/…, which creates and deletes
-//      real people's logins for team management) is refused. Signing in (/application/o/…) works.
+//      real people's logins for team management) is refused. Signing in works: /application/o/…,
+//      and the flow API + "who am I" that our own sign-in page uses (direct-login.js).
 //   3. No messages to real people: WhatsApp / Meta, the shared Chatwoot, and email senders are
 //      refused (STAGING_BLOCK_HOSTS adds more; STAGING_ALLOW_HOSTS lets one through on purpose,
 //      e.g. a test WhatsApp number's API).
@@ -24,6 +25,8 @@ export const STAGING_DEFAULT_BLOCK_HOSTS=[
   'api.twilio.com',
   'app.aiingo.com',              // the shared Chatwoot (CHATWOOT_INSTANCE_BASE)
 ];
+// The two Authentik API paths signing in uses; they change nobody's login.
+const AUTHENTIK_SIGN_IN_PATH=/^\/api\/v3\/(?:flows\/executor\/default-authentication-flow|core\/users\/me)\/$/;
 // NocoDB's own API paths (data and meta), whatever server they are sent to.
 const NOCODB_PATH=/^\/api\/v[12]\/(?:tables|meta|db)\//;
 
@@ -52,7 +55,7 @@ export function stagingDecide(url, cfg){
   const host=u.hostname.toLowerCase();
   if(u.origin===STAGING_NOCODB_ORIGIN) return cfg?.ok?{action:'emulate'}:{action:'block', reason:'staging is not configured: '+(cfg?.error||'no env yet')};
   // The shared Authentik's admin API: never from staging (sign-in lives under /application/o/).
-  if(cfg?.authOrigin&&u.origin===cfg.authOrigin&&/^\/api\//.test(u.pathname)) return {action:'block', reason:'the shared Authentik admin API is blocked on staging'};
+  if(cfg?.authOrigin&&u.origin===cfg.authOrigin&&/^\/api\//.test(u.pathname)&&!AUTHENTIK_SIGN_IN_PATH.test(u.pathname)) return {action:'block', reason:'the shared Authentik admin API is blocked on staging'};
   if(cfg?.allow?.has(host)) return {action:'pass'};
   if([...(cfg?.block||STAGING_DEFAULT_BLOCK_HOSTS)].some(h=>host===h||host.endsWith('.'+h))) return {action:'block', reason:`${host} is blocked on staging`};
   // NocoDB on any other server: refused (staging's data is in its own D1).

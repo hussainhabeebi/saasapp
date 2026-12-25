@@ -1,6 +1,7 @@
 // Sign out (dashboard.html signOut) must end Authentik's session too, not just clear this app's
 // token — otherwise the next Sign in / silent re-auth hands the same account straight back.
-// Sign in is a single same-tab redirect to Authentik's authorize endpoint (no popup).
+// "Create account or other sign-in" is a single same-tab redirect to Authentik's authorize endpoint
+// (no popup). Sign in on our own form is in direct-login.spec.js.
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,12 +42,12 @@ test('?logout=1 from another page runs the same sign out', async ({ page }) => {
   expect(hits.some((u) => u.pathname === '/if/flow/default-invalidation-flow/')).toBe(true);
 });
 
-test('Sign in redirects this tab to Authentik — no popup', async ({ page }) => {
+test('Other sign-in redirects this tab to Authentik — no popup', async ({ page }) => {
   const hits = await trapAuthentik(page);
   let popups = 0; page.on('popup', () => popups++);
   await page.goto(dashboardUrl, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('#gBtn')).toHaveText('Sign in', { timeout: 5000 });
-  await Promise.all([page.waitForURL(/secure\.leadvyne\.com/), page.click('#gBtn')]);
+  await Promise.all([page.waitForURL(/secure\.leadvyne\.com/), page.click('#gHosted')]);
   const authorize = hits.find((u) => u.pathname === '/application/o/authorize/');
   expect(authorize?.searchParams.get('code_challenge_method')).toBe('S256');
   expect(popups).toBe(0);
