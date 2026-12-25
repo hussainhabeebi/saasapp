@@ -77,6 +77,7 @@ test('columns can be hidden and shown; density switches to compact', async ({ pa
   await open(page);
   await expect(page.locator('.ct-table thead')).toContainText('Leads');
   await page.click('#ct-cols-btn');
+  await page.evaluate(() => renderClientsView()); // late data re-renders the table; the chooser stays open
   await page.locator('#ct-cols [data-col="leads"]').uncheck();
   await expect(page.locator('.ct-table thead')).not.toContainText('Leads');
   await page.locator('#ct-cols [data-col="signup"]').check();

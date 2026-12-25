@@ -432,8 +432,8 @@ test('contact sidebar: edit fields, see details and notes, summarise, add a note
 
 test('location and contact cards; a failed send says why', async ({ page }) => {
   const { calls } = await open(page, { thread: { messages: [
-    { id: 1, role: 'user', content: '', ts: minsAgo(5), attachment: { kind: 'location', lat: 9.93, lng: 76.26, name: 'Marine Drive', url: 'https://maps.google.com/?q=9.93,76.26' } },
-    { id: 2, role: 'user', content: '', ts: minsAgo(4), attachment: { kind: 'contacts', name: 'Ravi', phone: '+91 98470 00000' } },
+    { id: 1, role: 'user', content: '', ts: minsAgo(26 * 60), attachment: { kind: 'location', lat: 9.93, lng: 76.26, name: 'Marine Drive', url: 'https://maps.google.com/?q=9.93,76.26' } },
+    { id: 2, role: 'user', content: '', ts: minsAgo(25 * 60), attachment: { kind: 'contacts', name: 'Ravi', phone: '+91 98470 00000' } },
   ] } });
   await page.route('**/chat/send', r => r.fulfill({ status: 502, json: { error: '(#131047) Re-engagement message' } }));
   await page.locator('#list .contact', { hasText: 'Binu' }).click();

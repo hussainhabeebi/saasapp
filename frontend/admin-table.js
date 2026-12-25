@@ -123,6 +123,8 @@ function renderClientsTable(input) {
   }).join('');
 
   const from = clients.length ? ctPage * size + 1 : 0, to = Math.min(clients.length, (ctPage + 1) * size);
+  // A background refresh (billing, lead counts) must not close the column chooser while it is in use.
+  const colsOpen = document.getElementById('ct-cols')?.classList.contains('hidden') === false;
   grid.innerHTML = `${auBulkBarHtml()}<div class="ct-card ${density === 'compact' ? 'compact' : ''}" style="grid-column:1/-1">
     <div class="ct-tools">
       <span class="ct-count"><b>${clients.length}</b> client${clients.length === 1 ? '' : 's'}${sort ? ` · sorted by ${escHtml(CT_COLS.find(x => x.key === sort.key)?.label || '')} <button class="ct-link-btn" id="ct-unsort">clear</button>` : ''}</span>
@@ -131,8 +133,8 @@ function renderClientsTable(input) {
         <button data-density="comfortable" class="${density !== 'compact' ? 'on' : ''}" title="Comfortable rows">${icon('rows', 14)}Comfortable</button>
         <button data-density="compact" class="${density === 'compact' ? 'on' : ''}" title="Compact rows">${icon('list', 14)}Compact</button>
       </div>
-      <div class="ct-pop-wrap"><button class="btn-mini" id="ct-cols-btn" aria-haspopup="true" aria-expanded="false">${icon('columns', 14)}Columns</button>
-        <div class="ct-pop hidden" id="ct-cols">${CT_COLS.filter(c => !c.fixed).map(col => `<label><input type="checkbox" data-col="${col.key}" ${cols.includes(col) ? 'checked' : ''}>${escHtml(col.label)}</label>`).join('')}</div></div>
+      <div class="ct-pop-wrap"><button class="btn-mini" id="ct-cols-btn" aria-haspopup="true" aria-expanded="${colsOpen}">${icon('columns', 14)}Columns</button>
+        <div class="ct-pop ${colsOpen ? '' : 'hidden'}" id="ct-cols">${CT_COLS.filter(c => !c.fixed).map(col => `<label><input type="checkbox" data-col="${col.key}" ${cols.includes(col) ? 'checked' : ''}>${escHtml(col.label)}</label>`).join('')}</div></div>
     </div>
     <div class="ct-scroll"><table class="au-clients-table ct-table">
       <thead><tr><th class="ct-check"><input type="checkbox" id="au-sel-all" ${pageIds.length && pageOn === pageIds.length ? 'checked' : ''} aria-label="Select all on this page"></th>${head}<th class="ct-acts"><span class="sr-only">Actions</span></th></tr></thead>
@@ -170,7 +172,6 @@ function ctWire(clients, shown) {
   colsPop.querySelectorAll('[data-col]').forEach(cb => cb.addEventListener('change', () => {
     ctSave(CT_KEYS.cols, [...colsPop.querySelectorAll('[data-col]:checked')].map(x => x.dataset.col));
     renderClientsView();
-    document.getElementById('ct-cols')?.classList.remove('hidden');
   }));
   $('#ct-size').addEventListener('change', e => { ctSave(CT_KEYS.size, Number(e.target.value)); ctPage = 0; renderClientsView(); });
   $('#ct-prev').addEventListener('click', () => { ctPage--; renderClientsView(); });

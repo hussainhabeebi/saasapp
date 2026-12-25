@@ -65,6 +65,14 @@ test('photos of a burst each show once with the customer\'s own caption; a redel
   assert.equal(h.rows().length, 4);
 }));
 
+test('a text landing in the same millisecond as a photo is kept', async t=>withNoco(async()=>{
+  t.mock.timers.enable({apis:['Date'], now:Date.now()});
+  const h=setup();
+  await h.send(1, 'image', {caption:'this one'});
+  await IP_DEPS.earlyInbound(h.env, h.c, {convId:CONV, phone:PHONE, text:'price?', inboxId:'11'});
+  assert.deepEqual(h.rows().map(r=>r.content), ['this one', 'price?']);
+}));
+
 test('a file no turn picked up: the later check sees it, runs its alerts once, adds no copy', ()=>withNoco(async()=>{
   const h=setup();
   await h.send(1, 'document', {filename:'passport.pdf', mime_type:'application/pdf', caption:'my passport'});
