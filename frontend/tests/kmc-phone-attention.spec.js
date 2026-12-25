@@ -3,7 +3,9 @@
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-const mUrl = 'file://' + path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../m.html');
+// Served from a made-up https address, not file://, where Chromium sometimes loses localStorage on reload.
+test.use({ serviceWorkers: 'block' });
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), mUrl = 'https://app.test/m.html';
 const ME = 'sales@kmc.test', H = 36e5, ago = h => new Date(Date.now() - h * H).toISOString();
 const pad = n => String(n).padStart(2, '0');
 const at = h => { const d = new Date(Date.now() + h * H); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
@@ -27,7 +29,7 @@ async function open(page, { kmc = true, data = DATA(), noScript = () => false, m
   await page.route('**/*', route => {
     const req = route.request(), url = new URL(req.url());
     if (url.pathname.endsWith('/kmc-phone.js') && noScript()) return route.abort();
-    if (url.protocol === 'file:') return route.continue();
+    if (url.host === 'app.test') return route.fulfill({ path: path.join(ROOT, url.pathname) }).catch(() => route.abort());
     if (mock(route, url, req)) return;
     if (url.pathname === '/session/me') return route.fulfill({ json: { email: ME, client: { authentik_email: ME, client_name: 'KMC', industry: 'travel', ...(kmc ? { custom_dashboard: 'kmc' } : {}) } } });
     if (url.pathname === '/kmc/stages') return route.fulfill({ json: { stages: STAGES } });
@@ -158,6 +160,7 @@ test('a sign-in reply without the KMC setting keeps the KMC call sheet; another 
   let client = { custom_dashboard: 'kmc' };
   await open(page, { mock: (r, url) => { if (url.pathname !== '/session/me') return false; r.fulfill({ json: { email: ME, client: { authentik_email: ME, client_name: 'KMC', industry: 'travel', ...client } } }); return true; } });
   const again = async c => { client = c; await page.reload(); await expect.poll(() => page.evaluate(() => meLoaded && allLeads.length)).toBe(8); await page.evaluate(() => openCallSheet(1, 0)); };
+  await expect.poll(() => page.evaluate(() => !!localStorage.getItem('lv_m_kmc_stages_9'))).toBe(true);
   await again({});
   await expect(page.locator('#callSheet h2')).toHaveText('What happened?');
   expect(await OUTCOMES(page)).toEqual(['Interested', 'Not Interested', 'No Answer', 'Callback Requested', 'Answered']);
