@@ -18,7 +18,7 @@ function d1(db){
 }
 const T='leads';
 const COLS=[{title:'Id', uidt:'ID'}, {title:'ClientId', uidt:'Number'}, {title:'Name', uidt:'SingleLineText'}, {title:'Phone', uidt:'PhoneNumber'},
-  {title:'Stage', uidt:'SingleLineText'}, {title:'Handover', uidt:'SingleLineText'}, {title:'HandoverBy', uidt:'SingleLineText'},
+  {title:'Stage', uidt:'SingleLineText'}, {title:'Handover', uidt:'SingleLineText'}, {title:'HandoverBy', uidt:'SingleLineText'}, {title:'Date', uidt:'Date'},
   {title:'CreatedAt', uidt:'CreatedTime', system:true}, {title:'UpdatedAt', uidt:'LastModifiedTime', system:true}, {title:'Total', uidt:'Formula'}];
 function fakeNoco(){
   const nc={rows:[], calls:[], patchStatus:200};
@@ -159,4 +159,40 @@ test('NocoDB marked down: the drain doesn\'t read the queue at all', async()=>{
   const r=await ldDrain(spy, {...deps, ncDown:()=>true});
   assert.equal(r.skipped, 'nocodb down');
   assert.ok(reads-before<=1, 'at most the cheap "anything queued?" check');
+});
+
+test('the dashboard\'s list sorted by Date uses the indexed lead_date column, pages through every lead once', async()=>{
+  // 2,350 leads with dates (and 5 without), on top of the 3 from beforeEach.
+  const { ldIngest }=await import('./leads-d1.js');
+  const rows=[];
+  for(let i=0;i<2355;i++) rows.push({Id:5000+i, ClientId:7, Name:'L'+i, Phone:'9715'+String(i).padStart(8, '0'), Stage:'new',
+    ...(i<2350?{Date:`2026-${String(1+(i%12)).padStart(2, '0')}-${String(1+(i%28)).padStart(2, '0')}`}:{}), CreatedAt:'2026-11-10', UpdatedAt:'2026-11-10'});
+  for(let i=0;i<rows.length;i+=200) await ldIngest(env, rows.slice(i, i+200));
+  assert.equal(db.prepare(`SELECT COUNT(*) n FROM leads_d1 WHERE lead_date IS NOT NULL`).get().n, 2350, 'lead_date written on ingest');
+  // Page like the dashboard: 100, then 1,000 at a time.
+  const seen=[]; let offset=0, lim=100, pages=0;
+  for(;;){
+    const r=await (await send('GET', `?where=(ClientId,eq,7)&sort=-Date&limit=${lim}&offset=${offset}`)).json();
+    seen.push(...r.list.map(x=>x.Id)); offset+=r.list.length; pages++; lim=1000;
+    if(!r.list.length || r.pageInfo.isLastPage) break;
+  }
+  assert.equal(seen.length, 2358, 'every lead'); assert.equal(new Set(seen).size, 2358, 'each once');
+  const dates=seen.map(id=>rows.find(r=>r.Id===id)?.Date).filter(Boolean);
+  assert.deepEqual(dates, dates.slice().sort().reverse(), 'newest Date first');
+  assert.ok(pages<=5);
+  // A Date edit keeps the column in step.
+  await send('PATCH', '', {Id:5000, Date:'2030-01-01'});
+  assert.equal(db.prepare(`SELECT lead_date FROM leads_d1 WHERE id=5000`).get().lead_date, '2030-01-01');
+  const top=await (await send('GET', `?where=(ClientId,eq,7)&sort=-Date&limit=1`)).json();
+  assert.equal(top.list[0].Id, 5000);
+});
+
+test('leads already in D1 get lead_date filled once (then the flag is set)', async()=>{
+  const { ldEnsure }=await import('./leads-d1.js');
+  db.prepare(`UPDATE leads_d1 SET lead_date=NULL, data_json=json_set(data_json, '$.Date', '2026-05-05') WHERE id=1`).run();
+  db.prepare(`DELETE FROM leads_d1_seq WHERE k='lead_date_v1'`).run();
+  ldResetCaches();
+  await ldEnsure(env);
+  assert.equal(db.prepare(`SELECT lead_date FROM leads_d1 WHERE id=1`).get().lead_date, '2026-05-05');
+  assert.equal(db.prepare(`SELECT v FROM leads_d1_seq WHERE k='lead_date_v1'`).get().v, 1);
 });
