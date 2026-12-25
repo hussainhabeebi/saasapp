@@ -478,7 +478,7 @@ export function airTapValue(input, {human=true}={}){
   if(raw.toUpperCase().startsWith(AIR_PREFIX)) return AIR_PREFIX+raw.slice(AIR_PREFIX.length);
   const n=norm(raw);
   if(!n) return '';
-  const rows=[...airMenuRows({human}),...airBookingRows(),...airBackRows(),...airConfirmButtons()];
+  const rows=[...airMenuRows({human}),...airBookingRows(),...airBackRows(),...airConfirmButtons(),...airFlightCheckRows()];
   const hit=rows.find(r=>norm(r.title)===n);
   if(hit) return hit.value;
   if(/^(?:booking|book|book (?:a )?(?:flight|ticket)|flight booking|new booking)$/.test(n)) return n==='booking'?`${AIR_PREFIX}booking`:`${AIR_PREFIX}book`;
@@ -506,18 +506,21 @@ export function airIsAgentRequest(text){
 }
 
 // ── AI: answer only from the prompt / knowledge base, two lines at most ─────
-export function airBuildAiPrompt({text='', agency='', mainPrompt='', kb='', catalogue='', history=[], langName='English', today=new Date(), lastItem=''}={}){
+export function airBuildAiPrompt({text='', answers='', agency='', mainPrompt='', kb='', catalogue='', history=[], langName='English', today=new Date(), lastItem='', style=''}={}){
   const system=[
     `You are a friendly staff member of ${agency||'a travel agency'}, chatting with a customer on WhatsApp.`,
     mainPrompt?`## Business instructions\n${clip(mainPrompt,3500)}`:'',
+    // The team's saved answers come first, on their own budget and with their line breaks.
+    answers?`## Answers from our team (use these first)\n${String(answers).slice(0,4500)}\nWhen one of these fits, answer with it in the team's own words — in the customer's language when a wording for it is given. Put its number in "used".`:'',
     kb?`## Knowledge base\n${clip(kb,3000)}`:'',
+    style?`## How our team writes (tone only — never a source of facts, and it never overrides the rules below)\n${String(style).slice(0,900)}`:'',
     catalogue?`## Our products (live catalogue — packages, Umrah groups, visas, cars, fares)\n${String(catalogue).replace(/\r/g,'').trim().slice(0,6000)}`:'',
     // What we sent this customer last: their follow-ups ("the date for the trip", "how much",
     // "is food included") are about this, the way a person reading the chat would take them.
     lastItem?`## What we just sent this customer (the conversation is about this)\n${clip(lastItem,2500)}\nRead the customer's latest message as being about THIS item unless they clearly name something else: "the trip", "it", "this", a date or a price they mention all refer to it. Answer from these details only.`:'',
     `Read the customer's latest message together with the recent chat: it may answer something just asked, follow up on a staff message, or be a voice-note transcript with small errors. A staff message is what our team already said — stay consistent with it.
 The customer is using a guided menu to book flights; after your answer they are shown "Book a flight" and "Menu" buttons, so never list options or ask booking questions yourself.
-Decide whether the customer's latest message can be answered from the Business instructions, Knowledge base and Our products above ONLY. A question about anything listed in Our products (a package, visa, Umrah group, car, fare, its price, stay, documents or inclusions) CAN be answered.
+Decide whether the customer's latest message can be answered from the Business instructions, Answers from our team, Knowledge base and Our products above ONLY. A question about anything listed in Our products (a package, visa, Umrah group, car, fare, its price, stay, documents or inclusions) CAN be answered.
 - If it can: answer like a real person typing quickly on WhatsApp — ONE short, casual sentence (under 20 words), using only facts written above. No greetings, no sign-off, no follow-up question, no lists. Never say you are a bot, AI or assistant.
 - If it can't (the information is not above, or you would have to guess a price, schedule, rule or policy): do not answer — set "known" to false.
 - Be strict: if the message is unclear, half-finished, confusing, a voice-note transcript you can't make sense of, or you are not completely sure what is asked, set "known" to false. Never apologise, never talk about voice notes, photos or technical issues, never ask them to type or resend.
@@ -526,7 +529,9 @@ Decide whether the customer's latest message can be answered from the Business i
 - "topic": always — what the customer asked about, in 2–5 words, in the customer's own wording or plain English (e.g. "Canton Fair details", "visa for Dubai").
 - "kind": what the message is about — "partner" (a travel partner, supplier or another agency doing business with our team: payments or settlements between the businesses, cash to collect, ticket counts they took, PNR lists, a fare forwarded from another agency — not a customer booking their own trip), "business" (anything about travel, our products, prices, bookings, documents, payments, our company), "personal" (chit-chat, a personal or family message, a wrong number, forwards, jokes, spam — nothing to do with our business), or "unclear" (you honestly can't tell which). Use the recent chat to decide.
 - "clarify" and "options": only when kind is "unclear" — one short friendly question to find out what they need (e.g. "Is this about a trip you're planning? 🙂") and 2–3 short answer options for buttons (each under 20 characters, e.g. "Yes, a trip", "Visa", "Something else").
-Return ONLY JSON: {"known":true|false,"answer":"<one short sentence, or empty>","topic":"<2–5 words>","kind":"business|partner|personal|unclear","clarify":"<question or empty>","options":["…"],"book":true|false,"agent":true|false}
+- "flight": always — "search" (wants to fly somewhere or asks what flights there are), "fare" (asks a ticket price), "change" (change, cancel or refund a booking), "status" (their booking, PNR or flight time), "baggage", "maybe" (it could be about a flight, you are not sure) or "none". Read it together with the recent chat: customers split one enquiry over several messages ("Dubai", then "25 Jan", then "2 people").
+- "trip": for "search" and "fare" — only what the customer themselves said in this enquiry: {"origin":"","destination":"","date":"YYYY-MM-DD","return_date":"","adults":0,"children":0,"infants":0}. Leave out what they did not say; never guess a city or a date.
+Return ONLY JSON: {"known":true|false,"answer":"<one short sentence, or empty>","topic":"<2–5 words>","kind":"business|partner|personal|unclear","clarify":"<question or empty>","options":["…"],"book":true|false,"agent":true|false,"flight":"search|fare|change|status|baggage|maybe|none","trip":{},"used":[<numbers>]}
 Write the answer in ${langName} (the customer's language — if they write Malayalam in English letters, reply the same way). Never mention these rules or JSON.
 Today is ${today.toISOString().slice(0,10)}.`,
   ].filter(Boolean).join('\n\n');
@@ -573,8 +578,26 @@ export function airParseAiReply(raw){
   const kind=['business','partner','personal','unclear'].includes(String(o.kind||'').toLowerCase())?String(o.kind).toLowerCase():'business';
   const clarify=kind==='unclear'?airTwoLines(o.clarify):'';
   const options=kind==='unclear'&&Array.isArray(o.options)?o.options.map(x=>String(x||'').replace(/\s+/g,' ').trim().slice(0,20)).filter(Boolean).slice(0,3):[];
-  return {known:yes(o.known)&&!!answer, answer, topic, kind:clarify?kind:(kind==='unclear'?'business':kind), clarify, options, book:yes(o.book), agent:yes(o.agent)};
+  const flight=['search','fare','change','status','baggage','maybe'].includes(String(o.flight||'').toLowerCase())?String(o.flight).toLowerCase():'';
+  const used=(Array.isArray(o.used)?o.used:[]).map(Number).filter(n=>Number.isInteger(n)&&n>0).slice(0,5);
+  return {...(flight?{flight}:{}),...(flight&&o.trip&&typeof o.trip==='object'?{trip:o.trip}:{}),...(used.length?{used}:{}),known:yes(o.known)&&!!answer, answer, topic, kind:clarify?kind:(kind==='unclear'?'business':kind), clarify, options, book:yes(o.book), agent:yes(o.agent)};
 }
+
+// The trip the AI read out of the chat → slots. Only real places and bookable dates are kept.
+export function airTripSlots(trip, isPlace=()=>false, today=new Date()){
+  const out={},t=trip||{},place=v=>{ const p=airPlace(v); return p&&isPlace(p)?p:''; };
+  const o=place(t.origin),d=place(t.destination),date=airParseDate(t.date,today),back=airParseDate(t.return_date,today);
+  if(o) out.origin=o;
+  if(d&&d!==o) out.destination=d;
+  if(date&&!airCheckDate(date,today)) out.date=date;
+  if(out.date&&back>out.date&&!airCheckDate(back,today)) out.returnDate=back;
+  for(const [k,max] of [['adults',AIR_MAX_ADULTS],['children',AIR_MAX_CHILDREN],['infants',AIR_MAX_INFANTS]]){ const n=count(t[k],max,0); if(n) out[k]=n; }
+  return out;
+}
+// Not sure it is about a flight (or the AI is down): one question, two taps — once in 12 hours.
+export const AIR_FLIGHT_CHECK_TEXT='Are you looking for a flight? ✈️';
+export const AIR_FLIGHT_CHECK_GAP_MS=12*60*60*1000;
+export const airFlightCheckRows=()=>[{title:'Yes, a flight',value:`${AIR_PREFIX}book`},{title:'No, something else',value:`${AIR_PREFIX}nothanks`}];
 
 // Steps where the customer is in the middle of a booking: the bot never goes silent there — an
 // answer, or a short nudge, and the step again.
@@ -891,11 +914,14 @@ export function airDecide(state, text, opts={}){
      match_language — every bot message goes in the customer's language
      trip_messages  — check-in reminder the day before departure and a safe-trip note on the day,
                       for bookings the team marked Won / Booked
+     flight_check   — "Are you looking for a flight?" when the bot can't tell (never silence)
+     learn          — staff replies to questions the bot couldn't answer go to 📚 Learned answers,
+                      for a person to approve (airindia-learn.js)
    template / template_lang — an approved WhatsApp template ({{1}} name, {{2}} message) for any of
    these that falls outside WhatsApp's 24-hour window; without one those go to the team instead.
    ═══════════════════════════════════════════════════════════════════════════ */
 export const AIR_PAX_FORM_MODES=['manual','always','off'];
-export const AIR_EXTRA_SWITCHES=['followups','visa_offer','price_alerts','cross_sell','hot_alerts','office_hours','repeat','match_language','trip_messages','staff_quiet','partners','see_more'];
+export const AIR_EXTRA_SWITCHES=['followups','visa_offer','price_alerts','cross_sell','hot_alerts','office_hours','repeat','match_language','trip_messages','staff_quiet','partners','see_more','flight_check','learn'];
 export const AIR_EXTRAS_DEFAULTS={
   ...Object.fromEntries(AIR_EXTRA_SWITCHES.map(k=>[`lt_airindia_${k}`,true])),
   lt_airindia_pax_form:'manual',lt_airindia_office_start:9,lt_airindia_office_end:21,

@@ -3444,6 +3444,41 @@ const ROLES = {
           </div>
         </div>
 
+        <!-- 📚 Learned answers + 🗣️ team tone (worker /live-travel/airindia/answers, airindia-learn.js).
+             Shown only for the Airindia chat style. -->
+        <div class="card" style="margin-bottom:14px;display:none" id="airAnsCard">
+          <div class="settings-section" style="margin-bottom:0">
+            <div class="s-head">📚 Learned answers <span id="airAnsWaiting" class="s-note" style="font-weight:400"></span></div>
+            <div class="s-note">When the bot can’t answer a question and your team answers it in the chat, the answer appears here — usually within half an hour. <b>The bot uses it only after you approve it.</b> Names, phone numbers and booking details are left out. Prices, seats and offers (⏳) stop after 7 days unless you approve them again.</div>
+            <div class="s-note" id="airAnsOff" style="display:none">⚠️ Learning is off. Turn on “Learn answers from your staff” in Travel Settings → Chat Style → Airindia → Extras.</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <select class="form-input" id="airAnsFilter" style="max-width:200px"><option value="">All</option><option value="new">Waiting for approval</option><option value="approved">Approved</option><option value="paused">Paused</option><option value="expired">Expired</option></select>
+              <input class="form-input" id="airAnsSearch" placeholder="Search questions and answers" style="flex:1;min-width:180px;max-width:360px">
+            </div>
+            <div class="save-msg" id="airAnsMsg" style="margin-top:6px"></div>
+            <div id="airAnsList" style="margin-top:4px;max-width:760px"></div>
+            <details style="margin-top:12px"><summary style="cursor:pointer">＋ Add an answer yourself</summary>
+              <div style="display:flex;flex-direction:column;gap:8px;max-width:760px;margin-top:8px">
+                <input class="form-input" id="airAnsNewQ" maxlength="300" placeholder="Question, e.g. How many kg baggage?">
+                <textarea class="form-input" id="airAnsNewA" rows="2" maxlength="600" placeholder="Answer, the way your team would write it"></textarea>
+                <div><button class="save-btn" id="airAnsAdd">Add answer</button></div>
+              </div>
+            </details>
+            <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🗣️ How your team writes</label>
+              <div class="s-note">Built from your staff’s messages in the last 30 days: length, warmth, emojis and languages. It changes only how the bot writes, never the facts. Refreshed every Monday unless you edit it.</div>
+              <textarea class="form-input" id="airStyleText" rows="6" maxlength="900" placeholder="Press “Build from staff messages”, or write it yourself" style="max-width:760px"></textarea>
+              <div class="s-note" id="airStyleInfo" style="margin:6px 0 0"></div>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:8px">
+                <select class="form-input" id="airStyleOn" style="max-width:260px"><option value="No">Off — don’t use this tone</option><option value="Yes">On — the bot writes like this</option></select>
+                <button class="save-btn" id="airStyleSave">Save tone</button>
+                <a href="#" id="airStyleBuild">Build from staff messages</a>
+                <span class="save-msg" id="airStyleMsg"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- Persona & Tone → 🛡️ Answer quality & safety (cloudflare-worker/bot-quality.js bqConfig).
              Eight more switches, all off until the account turns them on. Corrections: /bq-corrections/*. -->
         <div class="card" style="margin-bottom:14px" id="bqCard">
@@ -16974,6 +17009,7 @@ function populateBotBehaviorPage(){
   bpSmartPopulate(botConfig);
   bpModePopulate(botConfig);
   bqPopulate(botConfig);
+  airAnsLoad();
   $id('cfgRqOpenerSignatures').value=botConfig.rq_opener_signatures||'';
   $id('cfgRqFactSheet').value=botConfig.rq_fact_sheet_text||'';
   $id('cfgRqUnknownReply').value=botConfig.rq_unknown_reply||'';
@@ -17222,6 +17258,87 @@ $id('bpVoiceDescribe').addEventListener('click',async()=>{
     $id('cfgBpVoiceNotes').value=d.notes||'';
     msg.textContent='Done. Edit the notes if needed, then press Save';
   }catch(e){ msg.textContent=e.message; }
+});
+// 📚 Learned answers + 🗣️ team tone (worker handleAirAnswers). The card shows only when the account
+// uses the Airindia chat style.
+let _airAns={answers:[],langs:{},style:{}};
+const AIR_ANS_STATUS={new:'🟡 Waiting for approval',approved:'🟢 Approved',paused:'⏸️ Paused',expired:'⏳ Expired — approve again to use it'};
+async function airAnsApi(body){
+  const r=await fetch(`${CONFIG.WORKER_BASE}/live-travel/airindia/answers`, body?{method:'POST', headers:{Authorization:'Bearer '+sessionToken, 'Content-Type':'application/json'}, body:JSON.stringify(body)}:{headers:{Authorization:'Bearer '+sessionToken}});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+  return d;
+}
+async function airAnsLoad(){
+  const card=$id('airAnsCard'); card.style.display='none';
+  if(clientRecord?.industry!=='travel') return;
+  try{ const d=await airAnsApi(); if(d.enabled!==true) return; _airAns=d; card.style.display=''; airAnsRender(); airStyleRender(); }
+  catch(e){ console.warn('learned answers', e); }
+}
+function airAnsRender(){
+  const f=$id('airAnsFilter').value, q=$id('airAnsSearch').value.trim().toLowerCase(), all=_airAns.answers||[];
+  const waiting=all.filter(x=>x.status==='new').length;
+  $id('airAnsWaiting').textContent=waiting?`— ${waiting} waiting for approval`:'';
+  $id('airAnsOff').style.display=_airAns.learning===false?'':'none';
+  const list=all.filter(x=>(!f||x.status===f)&&(!q||[...x.questions,x.answer,x.topic].join(' ').toLowerCase().includes(q)));
+  const lang=k=>esc(_airAns.langs?.[k]||k);
+  $id('airAnsList').innerHTML=list.length?list.map(x=>{
+    const head=x.kind==='wording'?`🌐 Same answer in ${lang(x.lang)}`:x.kind==='conflict'?'⚠️ Your team gave a different answer':AIR_ANS_STATUS[x.status]||esc(x.status);
+    const act=(a,t)=>`<a href="#" data-air-act="${a}">${t}</a>`;
+    const acts=x.kind==='wording'?[act('approve','Approve'),act('edit','Edit'),act('delete','Delete')]
+      :x.kind==='conflict'?[act('approve','Use the new answer'),act('edit','Edit'),act('delete','Keep the old answer')]
+      :[x.status!=='approved'?act('approve','Approve'):act('pause','Pause'),act('edit','Edit'),act('delete','Delete')];
+    return `<div data-air-id="${Number(x.id)}" style="padding:10px 0;border-bottom:1px solid var(--line)">
+      <div class="s-note" style="margin-bottom:2px">${head}${x.sensitive?' · ⏳ price or date':''}${x.status==='approved'&&x.expires_at?` · until ${esc(String(x.expires_at).slice(0,10))}`:''}</div>
+      <div><b>${esc(x.questions[0]||'')}</b>${x.questions.length>1?`<span class="s-note"> also: ${x.questions.slice(1).map(esc).join(' · ')}</span>`:''}</div>
+      ${x.kind==='answer'?'':`<div class="s-note" style="margin:2px 0">Now: ${esc(x.current||'')}</div>`}
+      <div style="white-space:pre-wrap">${esc(x.answer)}</div>
+      ${Object.entries(x.wordings||{}).map(([k,v])=>`<div class="s-note" style="margin:2px 0">${lang(k)}: ${esc(v)}</div>`).join('')}
+      <div class="s-note" style="margin:2px 0">${[lang(x.lang),x.staff_name?'from '+esc(x.staff_name):'',esc(String(x.created_at||'').slice(0,10)),x.confirms>1?`given ${Number(x.confirms)} times`:'',x.kind==='answer'?`used ${Number(x.uses)||0}×`:''].filter(Boolean).join(' · ')}</div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap">${acts.join('')}</div></div>`;
+  }).join(''):`<div class="s-note" style="margin-top:8px">${all.length?'Nothing matches.':'Nothing learned yet. Answers appear here after your team replies to a question the bot couldn’t answer.'}</div>`;
+}
+async function airAnsDo(body, msg){
+  const m=$id('airAnsMsg'); m.className='save-msg'; m.textContent='Saving…';
+  try{ _airAns=await airAnsApi(body); airAnsRender(); m.textContent=msg; return true; }
+  catch(e){ m.textContent='Error: '+e.message; m.className='save-msg err'; return false; }
+}
+$id('airAnsFilter').addEventListener('change',airAnsRender);
+$id('airAnsSearch').addEventListener('input',airAnsRender);
+$id('airAnsList').addEventListener('click',async e=>{
+  const a=e.target.closest('[data-air-act]'); if(!a) return;
+  e.preventDefault();
+  const box=a.closest('[data-air-id]'), id=Number(box.dataset.airId), x=_airAns.answers.find(y=>y.id===id), act=a.dataset.airAct;
+  if(!x) return;
+  if(act==='edit'){
+    box.innerHTML=`<input class="form-input" data-air-q maxlength="300" value="${esc(x.questions[0]||'')}"><textarea class="form-input" data-air-a rows="3" maxlength="600" style="margin-top:6px"></textarea>
+      <div style="display:flex;gap:12px;margin-top:6px"><a href="#" data-air-act="save">Save</a><a href="#" data-air-act="cancel">Cancel</a></div>`;
+    box.querySelector('[data-air-a]').value=x.answer;
+    return;
+  }
+  if(act==='cancel') return airAnsRender();
+  if(act==='save') return airAnsDo({action:'edit', id, question:box.querySelector('[data-air-q]').value, answer:box.querySelector('[data-air-a]').value}, 'Saved ✓');
+  if(act==='delete'&&!confirm(x.kind==='conflict'?'Keep the old answer and remove this one?':'Delete this answer?')) return;
+  await airAnsDo({action:act, id}, act==='approve'?'Approved ✓ The bot can use it now':act==='pause'?'Paused ✓':'Removed ✓');
+});
+$id('airAnsAdd').addEventListener('click',async()=>{
+  if(await airAnsDo({action:'add', question:$id('airAnsNewQ').value, answer:$id('airAnsNewA').value}, 'Added ✓')){ $id('airAnsNewQ').value=''; $id('airAnsNewA').value=''; }
+});
+function airStyleRender(){
+  const s=_airAns.style||{};
+  $id('airStyleText').value=s.text||''; $id('airStyleOn').value=s.enabled?'Yes':'No';
+  $id('airStyleInfo').textContent=!s.text?'':s.edited?'Edited by your team — no longer refreshed automatically.':`Built from ${Number(s.messages)||0} staff messages on ${String(s.updated_at||'').slice(0,10)}.`;
+}
+async function airStyleDo(body, busy, done){
+  const m=$id('airStyleMsg'); m.className='save-msg'; m.textContent=busy;
+  try{ _airAns=await airAnsApi(body); airStyleRender(); m.textContent=done; }
+  catch(e){ m.textContent='Error: '+e.message; m.className='save-msg err'; }
+}
+$id('airStyleSave').addEventListener('click',()=>airStyleDo({action:'style', style:$id('airStyleText').value, enabled:$id('airStyleOn').value==='Yes'}, 'Saving…', '✓ Saved'));
+$id('airStyleBuild').addEventListener('click',e=>{
+  e.preventDefault();
+  if(_airAns.style?.edited&&!confirm('This replaces your edited tone guide. Continue?')) return;
+  airStyleDo({action:'style_rebuild'}, 'Reading your team’s messages…', '✓ Built — check it, then turn it on');
 });
 // 🛡️ Answer quality & safety — bot_config keys deleted when off; corrections via /bq-corrections/*.
 const BQ_TOGGLE_KEYS=['bq_facts_only','bq_smart_handover','bq_no_repeat_ask','bq_returning','bq_next_step','bq_chat_scores','bq_learn_corrections','bq_limits'];
