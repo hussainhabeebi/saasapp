@@ -50,6 +50,9 @@ beforeEach(async()=>{
       return ok({component:'xak-flow-redirect',to:'/'});
     }
     if(u.pathname==='/api/v3/core/users/me/'){ assert.equal(state.step,'done'); return ok({user:{email:users.find(x=>x.email===state.uid||x.username===state.uid).email}}); }
+    if(u.pathname==='/api/v3/core/users/'&&init.method==='POST'){ const n={...body,pk:90+users.length}; users.push(n); return ok(n,201); }
+    if(init.method==='DELETE'&&/users\/\d+\/$/.test(u.pathname)){ users=users.filter(x=>x.pk!==Number(u.pathname.split('/').at(-2))); return new Response(null,{status:204}); }
+    if(u.searchParams.has('username')) return ok({results:users.filter(x=>x.username===u.searchParams.get('username'))});
     if(u.pathname==='/api/v3/core/users/'){ const e=u.searchParams.get('email'), q=u.searchParams.get('search'); return ok({results:users.filter(x=>e!==null?x.email===e:x.email.toLowerCase().includes(q)).map(({pw,...x})=>x)}); }
     const m=u.pathname.match(/users\/(\d+)\/set_password/);
     if(m){ const bad=setPw(); if(bad) return bad; users.find(x=>x.pk===Number(m[1])).pw=body.password; return new Response(null,{status:204}); }
@@ -103,15 +106,22 @@ test('a reset ends sessions from before it', async()=>{
   env.DB.db.exec('UPDATE login_reset_codes SET reset_at=reset_at-1');
   assert.equal(await me(n),200);
 });
-test('five wrong guesses or ten minutes end a code', async()=>{
+test('five wrong guesses or running out of time end a code', async()=>{
   await post('/password/forgot',{email:'boss@x.com'});
   const c=code(), wrong=c==='000000'?'111111':'000000';
   for(let i=0;i<5;i++) assert.equal((await post('/password/reset',{email:'boss@x.com',code:wrong,password:'brand-new-1'})).status,400);
   assert.equal((await post('/password/reset',{email:'boss@x.com',code:c,password:'brand-new-1'})).data.code,'BAD_CODE');
   await post('/password/forgot',{email:'boss@x.com'});
-  env.DB.db.exec('UPDATE login_reset_codes SET expires_at=1');
+  env.DB.db.exec("UPDATE login_reset_codes SET code_hash=substr(code_hash,1,instr(code_hash,'@'))||'1'");
   assert.equal((await post('/password/reset',{email:'boss@x.com',code:code(),password:'brand-new-1'})).data.code,'BAD_CODE');
   assert.equal(users[0].pw,'old-password');
+});
+test('a late email: an earlier code still works after asking for another, and using one ends them all', async()=>{
+  for(let i=0;i<4;i++) await post('/password/forgot',{email:'boss@x.com'});
+  const [c1,c2,,c4]=mails.map(m=>m.subject.slice(0,6)), go=c=>post('/password/reset',{email:'boss@x.com',code:c,password:'brand-new-1'});
+  assert.equal((await go(c1)).data.code,'BAD_CODE','only the last three are kept');
+  assert.equal((await go(c2)).status,200);
+  assert.equal((await go(c4)).data.code,'BAD_CODE');
 });
 test('a password Authentik refuses does not waste the code', async()=>{
   await post('/password/forgot',{email:'boss@x.com'});
@@ -120,8 +130,9 @@ test('a password Authentik refuses does not waste the code', async()=>{
   setPw=()=>null;
   assert.equal((await post('/password/reset',{email:'boss@x.com',code:code(),password:'brand-new-1'})).status,200);
 });
-test('unknown email: same answer, nothing sent. Administrator: told by email, no code', async()=>{
-  assert.deepEqual((await post('/password/forgot',{email:'who@x.com'})).data,{ok:true}); assert.equal(mails.length,0);
+test('unknown or switched-off email: told so, nothing sent. Administrator: told by email, no code', async()=>{
+  assert.equal((await post('/password/forgot',{email:'who@x.com'})).data.code,'NO_ACCOUNT');
+  users[0].is_active=false; assert.equal((await post('/password/forgot',{email:'boss@x.com'})).data.code,'LOGIN_OFF'); assert.equal(mails.length,0);
   assert.deepEqual((await post('/password/forgot',{email:'root@x.com'})).data,{ok:true});
   assert.doesNotMatch(mails[0].subject+mails[0].html,/\b\d{6}\b(?!;)/); assert.match(mails[0].html,/administrator/);
 });
@@ -130,6 +141,28 @@ test('an email typed with capitals at sign-up is still found; everyone sharing i
   await post('/password/forgot',{email:'boss@x.com'});
   await post('/password/reset',{email:'boss@x.com',code:code(),password:'brand-new-1'});
   assert.deepEqual(users.map(u=>u.pw),['brand-new-1','brand-new-1']);
+});
+test('create account: nothing exists until the code is right, then they are signed in to a new account', async()=>{
+  for(let i=1;i<=25;i++) await cmPut(env,{Id:100+i,client_name:'C'+i,authentik_email:`c${i}@x.com`}); // a full client copy
+  assert.deepEqual((await post('/signup/start',{email:'Boss@shop.com'})).data,{ok:true});
+  assert.equal(users.length,2);
+  const c=code(), wrong=c==='000000'?'111111':'000000';
+  assert.equal((await post('/signup/finish',{email:'boss@shop.com',code:wrong,password:'brand-new-1'})).data.code,'BAD_CODE');
+  assert.equal(users.length,2);
+  const r=await post('/signup/finish',{email:'boss@shop.com',code:c,password:'brand-new-1'});
+  assert.equal(r.status,200,JSON.stringify(r.data)); assert.equal(r.data.isNewSignup,true); assert.equal(r.data.email,'boss@shop.com'); assert.equal(await me(r.data.session_token),200);
+  assert.notEqual(users[2].username,'boss','a taken username is not reused');
+  assert.equal((await post('/signup/start',{email:'boss@shop.com'})).data.code,'HAS_ACCOUNT');
+});
+test('create account: a refused password leaves no login behind, and the code still works', async()=>{
+  await post('/signup/start',{email:'new@shop.com'}); const c=code();
+  setPw=()=>new Response(JSON.stringify({password:['Too common.']}),{status:400});
+  assert.equal((await post('/signup/finish',{email:'new@shop.com',code:c,password:'password1'})).data.error,'Too common.');
+  setPw=()=>new Response('{}',{status:500});
+  assert.equal((await post('/signup/finish',{email:'new@shop.com',code:c,password:'password1'})).status,502);
+  assert.equal(users.length,2);
+  setPw=()=>null; await post('/signup/finish',{email:'new@shop.com',code:c,password:'brand-new-1'});
+  assert.equal(users.length,3);
 });
 test('codes are six digits', ()=>{ for(let i=0;i<500;i++) assert.match(newResetCode(),/^\d{6}$/); });
 test('staging may sign in through Authentik but still not change anyone', ()=>{

@@ -8,9 +8,11 @@
 //             comes back as 'hosted': the browser is then sent to Authentik's own page.
 //   Reset     a 6-digit code by email, kept in D1 as an HMAC. No Authentik Recovery flow or
 //             Authentik email settings are needed.
+//   Sign up   the same code proves the email, then the Worker creates the login in Authentik.
 
-export const RESET_CODE_TTL=10*60;   // seconds
+export const RESET_CODE_TTL=30*60;   // seconds; mail servers can hold an email back for several minutes
 export const RESET_CODE_TRIES=5;
+const RESET_CODES_KEPT=3;
 const MAX_STEPS=8;
 
 /* ── Sign in through Authentik's flow API ──
@@ -92,8 +94,9 @@ export async function akResetTargets(fetchApi, email){
   let found=await read(`email=${encodeURIComponent(email)}`);
   // The email filter is case-sensitive; sign-ups on Authentik's page keep the capitals people type.
   if(!found.length) found=await read(`search=${encodeURIComponent(email)}`);
+  const any=found.length>0; // switched-off logins included: the email is taken
   found=found.filter(u=>u.is_active!==false&&!/service_account/.test(String(u.type||'')));
-  return {users:found.filter(u=>!u.is_superuser), admin:found.some(u=>u.is_superuser)};
+  return {any, users:found.filter(u=>!u.is_superuser), admin:found.some(u=>u.is_superuser)};
 }
 
 /* ── Reset codes (D1) ── */
@@ -110,21 +113,28 @@ export function newResetCode(){
   do crypto.getRandomValues(a); while(a[0]>=limit);
   return String(a[0]%1000000).padStart(6,'0');
 }
-// hash(text) → keyed hash (worker.js hmacSignB64). A new code replaces the previous one.
+// hash(text) → keyed hash (worker.js hmacSignB64). Emails can arrive late or out of order, so the last
+// RESET_CODES_KEPT codes all work until their own time runs out: code_hash holds "hash@expiry" for
+// each, separated by spaces.
+const entries=row=>String(row?.code_hash||'').split(' ').filter(Boolean).map(e=>({raw:e, hash:e.split('@')[0], exp:Number(e.split('@')[1]||row.expires_at)})).filter(e=>e.exp>now());
+const readRow=(env, email)=>env.DB.prepare(`SELECT code_hash, expires_at FROM login_reset_codes WHERE email=?`).bind(email).first();
 export async function saveResetCode(env, hash, email, code){
   await ensure(env);
+  const exp=now()+RESET_CODE_TTL, kept=entries(await readRow(env, email)).slice(1-RESET_CODES_KEPT).map(e=>`${e.hash}@${e.exp}`);
+  kept.push(`${await hash(`reset-code:${email}:${code}`)}@${exp}`);
   await env.DB.prepare(`INSERT INTO login_reset_codes (email, code_hash, expires_at, tries) VALUES (?,?,?,0)
     ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash, expires_at=excluded.expires_at, tries=0`)
-    .bind(email, await hash(`reset-code:${email}:${code}`), now()+RESET_CODE_TTL).run();
+    .bind(email, kept.join(' '), exp).run();
 }
-// Uses up the code: true only once per code. Each guess is counted before it is compared.
+// Uses up every code sent so far: true only once. Each guess is counted before it is compared.
 export async function takeResetCode(env, hash, email, code){
   await ensure(env);
   const tried=await env.DB.prepare(`UPDATE login_reset_codes SET tries=tries+1 WHERE email=? AND code_hash IS NOT NULL AND expires_at>? AND tries<?`)
     .bind(email, now(), RESET_CODE_TRIES).run();
   if(!tried?.meta?.changes) return false;
-  const used=await env.DB.prepare(`UPDATE login_reset_codes SET code_hash=NULL WHERE email=? AND code_hash=?`)
-    .bind(email, await hash(`reset-code:${email}:${code}`)).run();
+  const row=await readRow(env, email), want=await hash(`reset-code:${email}:${code}`);
+  if(!entries(row).some(e=>e.hash===want)) return false;
+  const used=await env.DB.prepare(`UPDATE login_reset_codes SET code_hash=NULL WHERE email=? AND code_hash=?`).bind(email, row.code_hash).run();
   return !!used?.meta?.changes;
 }
 // Authentik refused the new password: the same code may be used again until it runs out.
