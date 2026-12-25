@@ -106,3 +106,17 @@ test('travel: rows show the Status Board status, in the board\'s order and colou
   await expect(page.locator('.contact')).toHaveCount(1);
   expect(lists.some(q => q.stage === 'quote_sent')).toBe(true);
 });
+
+test('KMC: picking the Answered tag shows the new stage on the row at once', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 820 });
+  await open(page, { board: true });
+  await page.route('**/chats/v2/act', route => {
+    const b = route.request().postDataJSON();
+    return route.fulfill({ json: { ok: true, events: {}, rows: [conv(b.ids[0], { name: 'sudheer pulikkal', labels: b.args.label, labels_key: `,${b.args.label.toLowerCase()},`, board_stage: 'first_call', board_stage_label: 'First call done', board_stage_grp: 'blue', updated_at: new Date().toISOString() })] } });
+  });
+  const row = page.locator('.contact', { hasText: 'sudheer' });
+  await expect(row.locator('.lbl.stg')).toHaveText('New inquiry');
+  await page.evaluate(() => toggleLabel('Answered', false, [1]));
+  await expect(row.locator('.lbl.stg')).toHaveText('First call done');
+  await expect(row).toContainText('Answered');
+});

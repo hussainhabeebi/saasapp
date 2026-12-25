@@ -212,6 +212,29 @@ export async function kmcOnCallSaved(env,c,ids,deps,now=Date.now()){
   if(rows.length){ await deps.patchLeads(env,rows); await kmcTold(env,c,rows,deps,now); }
   return rows;
 }
+/* ── A tag with a call outcome's name moves the stage the same way, the moment it is added ──
+   No Answer → Not Reachable · Interested → Qualified · Not Interested → Lost · Answered → First call done.
+   Same limits as a call, except that "Interested" also reopens a Lost enquiry: a person asked for it now. */
+export const KMC_CALL_TAGS=['No Answer','Interested','Not Interested','Answered'];
+const TAG_OUTCOME={noanswer:'No Answer',notanswered:'No Answer',interested:'Interested',notinterested:'Not Interested',answered:'Answered'};
+export const kmcTagOutcome=t=>TAG_OUTCOME[String(t||'').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')]||'';
+export function kmcTagPatch(lead, added, board, {now=Date.now()}={}){
+  const outcome=arr(added).map(kmcTagOutcome).filter(Boolean).pop(); if(!outcome) return null;
+  const rule=`Tag: ${outcome}`;
+  if(outcome==='Interested'&&kmcStageOf(lead,board)==='lost'&&board.byKey[KMC_QUALIFIED]) return {...kmcMovePatch(lead,KMC_QUALIFIED,board,{rule,now}), TravelLostReason:''};
+  const p=kmcCallPatch({...lead, TravelStatusAt:'', CallLog:JSON.stringify([{outcome,at:new Date(now).toISOString()}])},board,{now});
+  if(p) p.TravelStatusLog=p.TravelStatusLog.replace(`"rule":"Call: ${outcome}"`,`"rule":"${rule}"`);
+  return p;
+}
+// rows = [{id, added:[tag…]}] — the tags just added to each lead.
+export async function kmcOnTagsAdded(env,c,rows,deps,now=Date.now()){
+  const board=kmcOn(c)?chatsV2Board(c):null, hit=board?arr(rows).filter(r=>r?.id&&arr(r.added).some(kmcTagOutcome)).slice(0,100):[], out=[];
+  for(let i=0;i<hit.length;i+=10) out.push(...(await Promise.all(hit.slice(i,i+10).map(async r=>{
+    const lead=await deps.getLead(env,Number(c.Id),r.id); return lead&&kmcTagPatch(lead,r.added,board,{now});
+  }))).filter(Boolean));
+  if(out.length){ await deps.patchLeads(env,out); await kmcTold(env,c,out,deps,now); }
+  return out;
+}
 const kmcTold=(env,c,rows,deps,now)=>deps.broadcast(env,Number(c.Id),{type:'lead_updated',lead_ids:rows.map(r=>r.Id),fields:['TravelStatus','TravelFollowUpAt','Stage'],by:'auto',at:new Date(now).toISOString()}).catch(()=>{});
 
 /* ── Time in the account's zone ── */
