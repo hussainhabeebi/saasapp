@@ -1063,7 +1063,7 @@ export async function chatsV2Thread(env, leadId, q){
 
 // ── Actions ─────────────────────────────────────────────────────────────────────────────────────
 
-async function insertEvent(env, leadId, cid, text, meta, actor){
+export async function insertEvent(env, leadId, cid, text, meta, actor){
   const ts=new Date().toISOString();
   await env.DB.prepare(`INSERT OR IGNORE INTO lead_messages (lead_id, client_id, role, content, attachment, reply_to, ts, sender_type, sender_email, sender_name, kind, meta)
     VALUES (?,?,'system',?,'{}','{}',?,'system',?,?,'event',?)`)

@@ -45,6 +45,9 @@ const DDL=[
   `CREATE TABLE IF NOT EXISTS kmc_reminders (client_id INTEGER NOT NULL, lead_id INTEGER NOT NULL, due TEXT NOT NULL, sent_to TEXT, at TEXT, PRIMARY KEY (client_id, lead_id, due))`,
   `CREATE TABLE IF NOT EXISTS kmc_doc_sends (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, lead_id INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL, doc_key TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 1, title TEXT, recipient TEXT, traveller_no TEXT, status TEXT NOT NULL DEFAULT 'sending', error TEXT, sent_by TEXT, at TEXT NOT NULL)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS kmc_doc_sends_once ON kmc_doc_sends (client_id, lead_id, kind, doc_key, attempt)`,
+  // Quotations sent from the Inbox, kept whole: picked again later, and the next one starts from it (kmc-docs.js).
+  `CREATE TABLE IF NOT EXISTS kmc_quotes (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, lead_id INTEGER NOT NULL, quote_no TEXT NOT NULL, doc_key TEXT NOT NULL, fields TEXT NOT NULL, url TEXT NOT NULL DEFAULT '', via TEXT NOT NULL DEFAULT '', filed INTEGER NOT NULL DEFAULT 0, sent_by TEXT, at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS kmc_quotes_lead ON kmc_quotes (client_id, lead_id, id)`,
   `CREATE TABLE IF NOT EXISTS kmc_travellers (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, traveller_no TEXT NOT NULL, phone_key TEXT NOT NULL, name_key TEXT NOT NULL DEFAULT '', name TEXT, lead_id INTEGER, booked INTEGER NOT NULL DEFAULT 0, created_at TEXT)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS kmc_travellers_no ON kmc_travellers (client_id, traveller_no)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS kmc_travellers_who ON kmc_travellers (client_id, phone_key, name_key)`,
@@ -201,6 +204,15 @@ export function kmcCallPatch(lead, board, {now=Date.now()}={}){
   // Reached: a follow-up that was due is done; none is owed to someone who said no.
   const f=kmcNextFollowUp(lead), done=to==='lost'||(to===KMC_QUALIFIED&&f&&f.slice(0,10)<=kmcLocal(at).slice(0,10));
   return {...kmcMovePatch(lead,to,board,{rule:`Call: ${e.outcome}`,now:at}), ...(to==='follow_up_pending'?{TravelFollowUpAt:String(e.callback||'')}:{}), ...(done?{ReminderDate:'',TravelFollowUpAt:''}:{}), ...(to==='lost'?{TravelLostReason:'Not interested'}:{})};
+}
+// A quotation has gone out: an enquiry that was still before that point is now at Quotation Sent.
+const BEFORE_QUOTE=['new','first_call','not_reachable','follow_up_pending','follow_up_done',KMC_QUALIFIED,KMC_NO_RESPONSE];
+export async function kmcOnQuoteSent(env,c,lead,quote_no,deps,now=Date.now()){
+  const board=chatsV2Board(c), from=board&&kmcStageOf(lead,board);
+  if(!board?.byKey.quote_sent||!BEFORE_QUOTE.includes(from)) return null;
+  const p=kmcMovePatch(lead,'quote_sent',board,{rule:`Quotation ${quote_no} sent`,now});
+  await deps.patchLeads(env,[p]); await kmcTold(env,c,[p],deps,now);
+  return {patch:p,label:board.byKey.quote_sent.label,icon:board.byKey.quote_sent.icon,grp:board.byKey.quote_sent.grp};
 }
 // Calls were just saved on these leads (worker, after the LEADS write).
 export async function kmcOnCallSaved(env,c,ids,deps,now=Date.now()){
@@ -552,6 +564,13 @@ export function kmcPdfFile(draw){
   let pdf='%PDF-1.4\n'; const offs=[]; objs.forEach((o,i)=>{ offs.push(pdf.length); pdf+=`${i+1} 0 obj\n${o}\nendobj\n`; });
   const xref=pdf.length;
   return enc.encode(pdf+`xref\n0 7\n0000000000 65535 f \n${offs.map(o=>`${String(o).padStart(10,'0')} 00000 n \n`).join('')}trailer\n<</Size 7 /Root 1 0 R>>\nstartxref\n${xref}\n%%EOF\n`);
+}
+// The same drawing as a picture, for a preview inside the page: phones can't show a PDF there.
+export function kmcPageSvg(draw){
+  const out=[], x=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'), rgb=c=>`rgb(${c.split(' ').map(n=>Math.round(n*255)).join(',')})`;
+  draw({t:(l,y,str,size=10,bold=false,c='0.13 0.15 0.19')=>out.push(`<text x="${l}" y="${842-y}" font-size="${size}"${bold?' font-weight="700"':''} fill="${rgb(c)}">${x(kmcPdfText(str))}</text>`),
+    box:(l,y,w,h,c)=>out.push(`<rect x="${l}" y="${842-y-h}" width="${w}" height="${h}" fill="${rgb(c)}"/>`)});
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 595 842" width="1190" height="1684" font-family="Helvetica,Arial,sans-serif"><rect width="595" height="842" fill="#fff"/>${out.join('')}</svg>`;
 }
 // Lines of at most n characters, broken between words.
 export const kmcPdfWrap=(s,n)=>kmcPdfText(s).split(' ').reduce((a,w)=>{ const l=a.length-1; if(l>=0&&(a[l]+' '+w).length<=n) a[l]+=' '+w; else a.push(w.slice(0,n)); return a; },[]);
