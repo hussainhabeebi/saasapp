@@ -342,3 +342,41 @@ test('live updates: a module not on screen refreshes at once; the one on screen 
   await page.waitForTimeout(2500);
   expect(await page.evaluate(() => window._reloads)).toBe(1);   // held back
 });
+
+test('General Settings: the dashboard settings pages open inside the CRM, next to CRM Settings', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 800 });
+  const { calls } = await boot(page, { clientExtra: { ta_enabled: 'Yes' } });
+  await expect(page.locator('#sideNav [data-page="settings"]')).toContainText('CRM Settings');
+  await page.click('#sideNav [data-page="gensettings"]');
+  await expect(page.locator('#pageTitle')).toHaveText('General Settings');
+  const f = page.frameLocator('#frames iframe.on');
+  await expect(f.locator('#pageSettings .s-nav')).toContainText('Business Profile');
+  for (const id of ['#hdr', '#desktopNav', '#travelNav', '#gate', '#bottomNav']) await expect(f.locator(id)).toBeHidden();
+  await f.locator('#pageSettings .s-nav [data-subpage="usermanagement"]').click();
+  await expect(f.locator('#pageUsermanagement')).toBeVisible();
+  // CRM Settings keeps its own page, and its shortcuts open the matching general page.
+  const before = calls.filter(c => c.p === '/session/me').length;
+  await page.click('#sideNav [data-page="settings"]');
+  await expect(page.locator('#sPrefix')).toBeVisible();
+  await expect.poll(() => calls.filter(c => c.p === '/session/me').length).toBeGreaterThan(before);
+  await page.click('#page-settings .chip[data-gset="channels"]');
+  await expect(f.locator('#pageChannels')).toBeVisible();
+  // A link to a page outside Settings is opened by the CRM.
+  await page.frames().find(x => x.url().includes('setonly=1')).evaluate(() => navigate('leads'));
+  await expect(page.locator('#page-leads')).toBeVisible();
+});
+
+test('General Settings that cannot load never signs the CRM out', async ({ page }) => {
+  await boot(page);
+  await page.route(WORKER + '/session/me', route => route.abort());
+  await page.click('#sideNav [data-page="gensettings"]');
+  await expect(page.frameLocator('#frames iframe.on').locator('#setonlyFail')).toContainText('Could not open Settings');
+  expect(await page.evaluate(() => localStorage.getItem('lv_session'))).toBe('t');
+});
+
+test('staff see neither settings page', async ({ page }) => {
+  await boot(page, { me: STAFF1 });
+  await expect(page.locator('#sideNav [data-page="leads"]')).toBeVisible();
+  await expect(page.locator('#sideNav [data-page="settings"]')).toHaveCount(0);
+  await expect(page.locator('#sideNav [data-page="gensettings"]')).toHaveCount(0);
+});
