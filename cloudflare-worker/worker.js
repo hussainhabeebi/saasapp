@@ -344,6 +344,8 @@ const RATE_LIMIT_RULES = [
   {test:(p,m)=>p==='/session/exchange'&&m==='POST', bucket:'session-exchange', limit:30, windowSec:300},
   // A whole office can share one IP; guesses at one person are limited per email in the handlers.
   {test:(p,m)=>p==='/session/password'&&m==='POST', bucket:'session-password', limit:60, windowSec:300},
+  {test:(p,m)=>p==='/signup/start'&&m==='POST', bucket:'signup-start', limit:20, windowSec:3600},
+  {test:(p,m)=>p==='/signup/finish'&&m==='POST', bucket:'signup-finish', limit:40, windowSec:3600},
   {test:(p,m)=>p==='/password/forgot'&&m==='POST', bucket:'password-forgot', limit:20, windowSec:3600},
   {test:(p,m)=>p==='/password/reset'&&m==='POST', bucket:'password-reset', limit:40, windowSec:3600},
   {test:(p,m)=>p==='/session/auto-provision'&&m==='POST', bucket:'session-auto-provision', limit:10, windowSec:300},
@@ -2974,6 +2976,8 @@ async function finishLogin(env, email, timings){
    POST /session/password {login, password}         → the same answer as /session/exchange
    POST /password/forgot  {email}                   → emails a 6-digit code
    POST /password/reset   {email, code, password}   → sets it in Authentik and signs in
+   POST /signup/start     {email}                   → emails a code to someone without a login
+   POST /signup/finish    {email, code, password}   → creates the login in Authentik and signs in
    {hosted:true} tells the browser to carry on at Authentik's own page (2FA, or this way being
    unavailable). DIRECT_LOGIN="off" (wrangler [vars]) sends everyone there. ── */
 const directLoginOff=env=>String(env.DIRECT_LOGIN||'').toLowerCase()==='off';
@@ -3018,29 +3022,37 @@ async function handlePasswordForgot(request, env){
   let who;
   try{ who=await akResetTargets(p=>authentikApiFetch(env, p), email); }
   catch(e){ console.error('[password-forgot]', e.message); return json({error:'We couldn\'t send the code just now. Please try again in a minute.'}, 503); }
-  let sent=true;
+  // Said plainly: "a code is on its way" to someone with no login leaves them waiting for nothing.
+  // Create account already tells whether an email is taken, so this gives nothing extra away.
+  if(!who.any) return json({error:'No account uses this email. Check the spelling, or go back and tap "Create account".', code:'NO_ACCOUNT'}, 400);
+  if(!who.admin&&!who.users.length) return json({error:'This login is switched off. Ask your admin for help.', code:'LOGIN_OFF'}, 400);
+  let sent;
   if(who.admin){
     sent=await sendLoginEmail(env, {to:email, subject:'Your Leadvyne password', bodyHtml:'<p>Someone asked to reset the password for this email. It belongs to a login-server administrator, so it can only be changed in Authentik itself.</p><p>If this wasn\'t you, ignore this email.</p>'});
-  }else if(who.users.length){
+  }else{
     const code=newResetCode();
     await saveResetCode(env, t=>hmacSignB64(env, t), email, code);
     sent=await sendLoginEmail(env, {to:email, subject:`${code} is your Leadvyne code`,
-      bodyHtml:`<p>Enter this code to choose a new password:</p><p style="font-size:32px;font-weight:700;letter-spacing:6px;margin:16px 0">${code}</p><p>It works for 10 minutes. Never share it with anyone.</p><p style="color:#6b7280;font-size:13px">Didn't ask for this? Ignore this email and your password stays the same.</p>`});
+      bodyHtml:`<p>Enter this code to choose a new password:</p><p style="font-size:32px;font-weight:700;letter-spacing:6px;margin:16px 0">${code}</p><p>It works for 30 minutes. Never share it with anyone.</p><p style="color:#6b7280;font-size:13px">Didn't ask for this? Ignore this email and your password stays the same.</p>`});
   }
   if(!sent) return json({error:'We couldn\'t send the code just now. Please try again in a minute.'}, 503);
-  // The same answer whether or not the email has a login.
   return json({ok:true});
+}
+// {email, code, password} from the browser, with the code used up: {email, code, password, hash} or {refuse}.
+async function takeEmailedCode(request, env){
+  const body=await request.json().catch(()=>({}));
+  const email=String(body.email||'').trim().toLowerCase(), code=String(body.code||'').replace(/\D/g,''), password=String(body.password||'');
+  if(password.length<8) return {refuse:json({error:'Use at least 8 characters for the password.'}, 400)};
+  if(password.length>1024) return {refuse:json({error:'That password is too long.'}, 400)};
+  const hash=t=>hmacSignB64(env, t);
+  if(!email||code.length!==6||!await takeResetCode(env, hash, email, code))
+    return {refuse:json({error:'That code is wrong or has run out. Check the newest email, or send a new code.', code:'BAD_CODE'}, 400)};
+  return {email, code, password, hash};
 }
 async function handlePasswordReset(request, env){
   if(directLoginOff(env)) return json({hosted:true});
-  const body=await request.json().catch(()=>({}));
-  const email=String(body.email||'').trim().toLowerCase(), code=String(body.code||'').replace(/\D/g,''), password=String(body.password||'');
-  if(password.length<8) return json({error:'Use at least 8 characters for the new password.'}, 400);
-  if(password.length>1024) return json({error:'That password is too long.'}, 400);
-  const badCode=()=>json({error:'That code is wrong or has run out. Check the newest email, or send a new code.', code:'BAD_CODE'}, 400);
-  if(!email||code.length!==6) return badCode();
-  const hash=t=>hmacSignB64(env, t);
-  if(!await takeResetCode(env, hash, email, code)) return badCode();
+  const {refuse, email, code, password, hash}=await takeEmailedCode(request, env);
+  if(refuse) return refuse;
   try{
     const {users}=await akResetTargets(p=>authentikApiFetch(env, p), email);
     if(!users.length) throw new Error('no login with that email any more');
@@ -3064,6 +3076,61 @@ async function handlePasswordReset(request, env){
     if(c?.Id){ await syncChatwootPassword(env, c, email, password); await tmAudit(env, c.Id, email, 'password_reset', email); }
   }catch(e){ console.error('[password-reset] Chatwoot password not updated:', e.message); }
   // Signed in through Authentik with the new password, so 2FA is still asked for.
+  const res=await loginTimed(t=>directLogin(env, email, password, t));
+  return res.ok?res:json({ok:true, signIn:true});
+}
+
+/* Create account. The email is proven by the code before anything is created, so whoever signs up as
+   an email really holds it. The Leadvyne account itself is made by finishLogin, like every first sign-in. */
+const signupExists=()=>json({error:'You already have an account. Sign in, or tap "Forgot password?" to choose a password.', code:'HAS_ACCOUNT'}, 409);
+async function handleSignupStart(request, env){
+  if(directLoginOff(env)) return json({hosted:true});
+  const body=await request.json().catch(()=>({}));
+  const email=String(body.email||'').trim().toLowerCase();
+  if(email.length>254||!LOGIN_EMAIL_RE.test(email)) return json({error:'Please enter a valid email address.'}, 400);
+  if(!env.AUTHENTIK_API_TOKEN||!env.RESEND_API_KEY||!env.DB) return json({hosted:true});
+  if(!await checkRateLimit(env, 'signup-start-email', email, 5, 3600)) return json({error:'We\'ve already sent several codes. Use the newest one, or try again in an hour.'}, 429);
+  try{
+    if((await akResetTargets(p=>authentikApiFetch(env, p), email)).any) return signupExists();
+  }catch(e){ console.error('[signup-start]', e.message); return json({error:'We couldn\'t send the code just now. Please try again in a minute.'}, 503); }
+  // Invited to a team but not through yet, or removed from it: finishLogin would refuse them, so say it now.
+  if(!await loginClientFromD1(env, email)){
+    const former=await tmFormerTeam(env, email);
+    if(former) return json({error:former.status==='pending'?`You've been invited to ${former.client_name||'a team'}. Use the link in your invitation email to join.`:`Your access to ${former.client_name||'your team'}'s Leadvyne account was removed. Ask your admin to add you again.`, code:'TEAM_ACCESS'}, 403);
+  }
+  const code=newResetCode();
+  await saveResetCode(env, t=>hmacSignB64(env, t), email, code);
+  const sent=await sendLoginEmail(env, {to:email, subject:`${code} is your Leadvyne code`,
+    bodyHtml:`<p>Welcome! Enter this code to create your account:</p><p style="font-size:32px;font-weight:700;letter-spacing:6px;margin:16px 0">${code}</p><p>It works for 30 minutes. Never share it with anyone.</p><p style="color:#6b7280;font-size:13px">Didn't ask for this? Ignore this email and no account is created.</p>`});
+  return sent?json({ok:true}):json({error:'We couldn\'t send the code just now. Please try again in a minute.'}, 503);
+}
+async function handleSignupFinish(request, env){
+  if(directLoginOff(env)) return json({hosted:true});
+  const {refuse, email, code, password, hash}=await takeEmailedCode(request, env);
+  if(refuse) return refuse;
+  let made=null;
+  try{
+    if((await akResetTargets(p=>authentikApiFetch(env, p), email)).any) return signupExists();
+    const username=await authentikFreeUsername(env, usernameBaseFrom(email));
+    const r=await authentikApiFetch(env, '/core/users/', {method:'POST', body:JSON.stringify({username, email, name:deriveBusinessNameServer(email), is_active:true})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok||!d.pk) throw new Error(`create login: HTTP ${r.status} ${JSON.stringify(d).slice(0,200)}`);
+    made=d.pk;
+    const pw=await authentikApiFetch(env, `/core/users/${made}/set_password/`, {method:'POST', body:JSON.stringify({password})});
+    if(!pw.ok){
+      const e=await pw.json().catch(()=>({})), why=[].concat(e?.password||e?.non_field_errors||[])[0];
+      if(pw.status!==400||!why) throw new Error(`set password: HTTP ${pw.status}`);
+      await authentikApiFetch(env, `/core/users/${made}/`, {method:'DELETE'});
+      await restoreResetCode(env, hash, email, code);
+      return json({error:String(why), code:'BAD_PASSWORD'}, 400);
+    }
+  }catch(e){
+    console.error('[signup-finish]', e.message);
+    // Never leave a login nobody has the password to: it would block the next try.
+    if(made) await authentikApiFetch(env, `/core/users/${made}/`, {method:'DELETE'}).catch(()=>{});
+    await restoreResetCode(env, hash, email, code).catch(()=>{});
+    return json({error:'We couldn\'t create your account just now. Please try again.'}, 502);
+  }
   const res=await loginTimed(t=>directLogin(env, email, password, t));
   return res.ok?res:json({ok:true, signIn:true});
 }
@@ -61201,6 +61268,8 @@ export default {
       else if(url.pathname==='/signup' && request.method==='POST'){ res=await handleSignup(request, env); }
       else if(url.pathname==='/session/exchange' && request.method==='POST'){ res=await handleSessionExchange(request, env); }
       else if(url.pathname==='/session/password' && request.method==='POST'){ res=await handleSessionPassword(request, env); }
+      else if(url.pathname==='/signup/start' && request.method==='POST'){ res=await handleSignupStart(request, env); }
+      else if(url.pathname==='/signup/finish' && request.method==='POST'){ res=await handleSignupFinish(request, env); }
       else if(url.pathname==='/password/forgot' && request.method==='POST'){ res=await handlePasswordForgot(request, env); }
       else if(url.pathname==='/password/reset' && request.method==='POST'){ res=await handlePasswordReset(request, env); }
       else if(url.pathname==='/session/auto-provision' && request.method==='POST'){ res=await handleAutoProvision(request, env); }

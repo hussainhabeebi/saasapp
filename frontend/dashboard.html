@@ -1790,7 +1790,7 @@ const ROLES = {
 
     <!-- ENTRY: sign in and "Forgot password" happen right here; Authentik still checks and stores
          every password (cloudflare-worker/direct-login.js). Its own page is only for what this form
-         can't do: 2FA, passkeys, creating an account. A brand-new signup is auto-provisioned on
+         can't do: 2FA, passkeys. "Create account" uses the code forms too (_gateNew). A brand-new signup is auto-provisioned on
          first login; Chatwoot details are filled in later from Settings. -->
     <div id="gPanelLogin">
       <form class="gform" id="gFormLogin" onsubmit="event.preventDefault();gateSignIn()">
@@ -1798,24 +1798,24 @@ const ROLES = {
         <div><label for="gPass">Password</label><div class="gpw"><input class="ginput" id="gPass" name="password" type="password" autocomplete="current-password" enterkeyhint="go"><button type="button" onclick="gateTogglePw(this)" aria-label="Show password">Show</button></div></div>
         <button class="gbtn" id="gBtn" type="submit">Sign in</button>
         <div class="gerr" id="gErr" role="alert"></div>
-        <div class="glinks"><button type="button" class="glink" id="gForgot" onclick="gateShow('forgot')">Forgot password?</button><button type="button" class="glink" id="gHosted" onclick="startAuthentikLogin()">Create account or other sign-in</button></div>
+        <div class="glinks"><button type="button" class="glink" id="gForgot" onclick="gateShow('forgot')">Forgot password?</button><button type="button" class="glink" id="gNew" onclick="gateShow('signup')">Create account</button><button type="button" class="glink" id="gHosted" onclick="startAuthentikLogin()">Other ways to sign in</button></div>
         <button type="button" class="glink" id="gMagicLink" onclick="startAuthentikFlowLogin(CONFIG.AUTHENTIK_MAGIC_LINK_FLOW)" style="display:none">Email me a sign-in link instead</button>
       </form>
       <form class="gform" id="gFormForgot" hidden onsubmit="event.preventDefault();gateSendCode()">
-        <p class="gnote">We'll email you a 6-digit code to choose a new password.</p>
+        <p class="gnote" id="gForgotNote"></p>
         <div><label for="gForgotEmail">Email</label><input class="ginput" id="gForgotEmail" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="send"></div>
         <button class="gbtn" id="gSendBtn" type="submit">Send code</button>
         <div class="gerr" id="gForgotErr" role="alert"></div>
         <div class="glinks"><button type="button" class="glink" onclick="gateShow('login')">Back to sign in</button></div>
       </form>
       <form class="gform" id="gFormReset" hidden onsubmit="event.preventDefault();gateReset()">
-        <p class="gnote">If <b id="gResetTo"></b> has a login, a code is on its way. Check spam too.</p>
+        <p class="gnote">We sent a code to <b id="gResetTo"></b>. It can take a few minutes; check spam too.</p>
         <input id="gResetUser" type="email" autocomplete="username" tabindex="-1" aria-hidden="true" readonly style="display:none">
         <div><label for="gCode">6-digit code</label><input class="ginput" id="gCode" inputmode="numeric" autocomplete="one-time-code" maxlength="9"></div>
-        <div><label for="gNewPass">New password (8 characters or more)</label><div class="gpw"><input class="ginput" id="gNewPass" type="password" autocomplete="new-password" enterkeyhint="go"><button type="button" onclick="gateTogglePw(this)" aria-label="Show password">Show</button></div></div>
+        <div><label for="gNewPass"><span id="gNewPassLbl">New password</span> (8 characters or more)</label><div class="gpw"><input class="ginput" id="gNewPass" type="password" autocomplete="new-password" enterkeyhint="go"><button type="button" onclick="gateTogglePw(this)" aria-label="Show password">Show</button></div></div>
         <button class="gbtn" id="gResetBtn" type="submit">Save and sign in</button>
         <div class="gerr" id="gResetErr" role="alert"></div>
-        <div class="glinks"><button type="button" class="glink" id="gResend" onclick="gateSendCode(true)">Send a new code</button><button type="button" class="glink" onclick="gateShow('forgot')">Change email</button></div>
+        <div class="glinks"><button type="button" class="glink" id="gResend" onclick="gateSendCode(true)">Send a new code</button><button type="button" class="glink" onclick="gateShow(_gateNew?'signup':'forgot')">Change email</button></div>
       </form>
     </div>
     <!-- Shown instead of #gPanelLogin the instant boot() knows a saved session exists and is
@@ -6767,7 +6767,12 @@ function completeLoginResult(session){
    The Worker checks the password with Authentik (cloudflare-worker/direct-login.js). When it answers
    {hosted:true} (2FA is on, or this way isn't available) the person carries on at Authentik's page
    by themselves, so a problem here never leaves anyone stuck. */
+let _gateNew=false; // the code forms are creating an account, not resetting a password
 function gateShow(which, message){
+  if(which==='signup'||which==='forgot'){ _gateNew=which==='signup'; which='forgot'; }
+  $id('gForgotNote').textContent=_gateNew?"Create your account. We'll email you a 6-digit code to confirm it's you.":"We'll email you a 6-digit code to choose a new password.";
+  $id('gNewPassLbl').textContent=_gateNew?'Choose a password':'New password';
+  $id('gResetBtn').textContent=_gateNew?'Create account':'Save and sign in';
   for(const [k,id] of [['login','gFormLogin'],['forgot','gFormForgot'],['reset','gFormReset']]) $id(id).hidden=k!==which;
   for(const id of ['gErr','gForgotErr','gResetErr']) $id(id).textContent='';
   if(which==='login') $id('gErr').textContent=message||'';
@@ -6819,12 +6824,14 @@ function gateSignIn(){
     return d;
   });
 }
+function gateHasAccount(email, message){ $id('gLogin').value=email; gateShow('login',message); }
 let _gateResendTimer=null;
 function gateSendCode(again){
   const email=(again?$id('gResetTo').textContent:$id('gForgotEmail').value).trim().toLowerCase();
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ $id('gForgotErr').textContent='Enter the email you sign in with.'; return; }
   return gateRun(again?'gResend':'gSendBtn','Sending…',again?'gResetErr':'gForgotErr',async()=>{
-    const d=await gatePost('/password/forgot',{email});
+    const d=await gatePost(_gateNew?'/signup/start':'/password/forgot',{email});
+    if(d.code==='HAS_ACCOUNT') return gateHasAccount(email,d.error);
     if(d.ok){
       $id('gResetTo').textContent=email; $id('gResetUser').value=email; $id('gCode').value='';
       gateShow('reset'); gateResendWait();
@@ -6842,11 +6849,12 @@ function gateResendWait(){
 function gateReset(){
   const email=$id('gResetTo').textContent, code=$id('gCode').value.replace(/\D/g,''), password=$id('gNewPass').value;
   if(code.length!==6){ $id('gResetErr').textContent='Enter the 6-digit code from the email.'; $id('gCode').focus(); return; }
-  if(password.length<8){ $id('gResetErr').textContent='Use at least 8 characters for the new password.'; $id('gNewPass').focus(); return; }
-  return gateRun('gResetBtn','Saving…','gResetErr',async()=>{
-    const d=await gatePost('/password/reset',{email,code,password});
+  if(password.length<8){ $id('gResetErr').textContent='Use at least 8 characters for the password.'; $id('gNewPass').focus(); return; }
+  return gateRun('gResetBtn',_gateNew?'Creating your account…':'Saving…','gResetErr',async()=>{
+    const d=await gatePost(_gateNew?'/signup/finish':'/password/reset',{email,code,password});
+    if(d.code==='HAS_ACCOUNT') return gateHasAccount(email,d.error);
     if(d.session_token) gateSignedIn(d,email);
-    else if(d.signIn){ $id('gLogin').value=email; gateShow('login','Your new password is saved. Sign in with it.'); }
+    else if(d.signIn){ $id('gLogin').value=email; gateShow('login',_gateNew?'Your account is ready. Sign in to open it.':'Your new password is saved. Sign in with it.'); }
     return d;
   });
 }
@@ -28720,57 +28728,16 @@ if('serviceWorker' in navigator){
   }
   const saved=localStorage.getItem('lv_cid');
   if(saved){ resumeSession(saved); return; }
-  // The marketing site's "Sign Up Free" button links straight here with ?signup=1 — skip the
-  // gate screen entirely and go straight into Authentik, so leadvyne.com only ever needs one button.
-  if(new URLSearchParams(location.search).get('signup')){
+  // The marketing site's "Sign Up Free" buttons link here with ?signup=1, and its email form with
+  // ?autoSignup=1&email=xxx: that email's code is sent at once, so the next thing they see is the
+  // box to type it in.
+  const _signupQs=new URLSearchParams(location.search);
+  if(_signupQs.get('signup')||_signupQs.get('autoSignup')==='1'){
     history.replaceState({},'',location.pathname);
-    startAuthentikLogin();
+    gateShow('signup');
+    $id('gForgotEmail').value=_signupQs.get('email')||'';
+    if($id('gForgotEmail').value) gateSendCode();
     return;
-  }
-  // Marketing site email form — email collected on leadvyne.com, redirected here with
-  // ?autoSignup=1&email=xxx so the Worker call happens from app.leadvyne.com (already in
-  // ALLOWED_ORIGINS), sidestepping any cross-origin restriction on the landing page.
-  const _autoSignupParams=new URLSearchParams(location.search);
-  if(_autoSignupParams.get('autoSignup')==='1'){
-    const _autoEmail=_autoSignupParams.get('email')||'';
-    history.replaceState({},'',location.pathname);
-    if(_autoEmail){
-      (async()=>{
-        try{
-          const r=await fetch(WORKER_BASE+'/signup',{
-            method:'POST',headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({email:_autoEmail})
-          });
-          const data=await r.json().catch(()=>({}));
-          if(r.status===409){
-            // Account exists — sign in here, email already filled in
-            $id('gLogin').value=_autoEmail; gateShow('login','You already have an account. Sign in, or tap "Forgot password?" to choose a password.'); return;
-          }
-          if(r.ok && !data.error){
-            // Account created — show confirmation, stay on page
-            document.body.innerHTML='<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;gap:16px;padding:32px;text-align:center">'
-              +'<svg width="56" height="56" viewBox="0 0 56 56" fill="none"><circle cx="28" cy="28" r="28" fill="#0d9c93"/><path d="M16 28l8 8 16-16" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>'
-              +'<h2 style="margin:0;font-size:22px;color:#1a202c">Check your email</h2>'
-              +'<p style="margin:0;color:#4a5568;max-width:340px">We sent a setup link to <strong>'+esc(_autoEmail)+'</strong>. Click it to finish creating your account.</p>'
-              +'<a href="https://leadvyne.com" style="margin-top:8px;font-size:14px;color:#0d9c93">← Back to Leadvyne</a>'
-              +'</div>';
-            return;
-          }
-          // Error — show message with option to go back
-          document.body.innerHTML='<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;gap:16px;padding:32px;text-align:center">'
-            +'<p style="color:#e53e3e;font-weight:600">'+esc(data.error||'Something went wrong. Please try again.')+'</p>'
-            +'<a href="https://leadvyne.com" style="color:#0d9c93">← Back to Leadvyne</a>'
-            +'</div>';
-        }catch(e){
-          document.body.innerHTML='<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;gap:16px;padding:32px;text-align:center">'
-            +'<p style="color:#e53e3e;font-weight:600">Could not connect. Please check your connection and try again.</p>'
-            +'<a href="https://leadvyne.com" style="color:#0d9c93">← Back to Leadvyne</a>'
-            +'</div>';
-        }
-      })();
-      return;
-    }
-    // No email — fall through to normal flow
   }
   // No local session and no explicit signup intent — before leaving the interactive "Secure
   // Login" button up, check whether Authentik itself still has this browser signed in (see

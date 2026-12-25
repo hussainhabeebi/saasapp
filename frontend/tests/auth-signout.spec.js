@@ -1,6 +1,6 @@
 // Sign out (dashboard.html signOut) must end Authentik's session too, not just clear this app's
 // token — otherwise the next Sign in / silent re-auth hands the same account straight back.
-// "Create account or other sign-in" is a single same-tab redirect to Authentik's authorize endpoint
+// "Other ways to sign in" is a single same-tab redirect to Authentik's authorize endpoint
 // (no popup). Sign in on our own form is in direct-login.spec.js.
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
