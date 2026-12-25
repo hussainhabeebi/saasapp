@@ -110,6 +110,9 @@ export function ipInstallFetch(){
   const wrapped=async function(input, init){
     let target=null;
     try{ target=ipInterceptTarget(typeof input==='string'?input:(input?.url||String(input||''))); }catch(e){ target=null; }
+    // The same limit for the WhatsApp sends that go straight to Meta (lists, templates…) without one.
+    if(!target&&typeof input==='string'&&input.startsWith('https://graph.facebook.com/')&&/\/messages$/.test(input)&&!init?.signal)
+      return orig.call(globalThis, input, {...init, signal:AbortSignal.timeout(GRAPH_TIMEOUT_MS)});
     if(!target||!IP_ENV||!IP_DEPS) return orig.call(globalThis, input, init);
     try{
       if(target.kind==='media') return await ipServeMedia(IP_ENV, IP_DEPS, target.token, {internal:true});
@@ -264,9 +267,19 @@ async function graphAuthed(env, deps, c, cr, path, opts){
   return {res, cr};
 }
 const graphHeaders=t=>({Authorization:`Bearer ${t}`, 'Content-Type':'application/json'});
+// Every WhatsApp call has a time limit: one that Meta never answered used to hold the bot's reply,
+// and every later message of that customer, for good.
+export const GRAPH_TIMEOUT_MS=20000, GRAPH_MEDIA_TIMEOUT_MS=60000;
+const timedOut=e=>e?.name==='TimeoutError'||e?.name==='AbortError';
 async function graphJson(path, token, {method='GET', body}={}){
-  const r=await rawFetch()(`${GRAPH}/${path}`, {method, headers:graphHeaders(token), ...(body!==undefined?{body:JSON.stringify(body)}:{})});
-  const d=await r.json().catch(()=>({}));
+  let r, d;
+  try{
+    r=await rawFetch()(`${GRAPH}/${path}`, {method, headers:graphHeaders(token), signal:AbortSignal.timeout(GRAPH_TIMEOUT_MS), ...(body!==undefined?{body:JSON.stringify(body)}:{})});
+    d=await r.json().catch(e=>{ if(timedOut(e)) throw e; return {}; });
+  }catch(e){
+    if(!timedOut(e)) throw e;
+    return {ok:false, status:504, data:{}, error:'WhatsApp did not answer in time', code:0, subcode:0};
+  }
   return {ok:r.ok&&!d?.error, status:r.status, data:d, error:d?.error?.error_user_msg||d?.error?.message||(r.ok?'':`HTTP ${r.status}`), code:d?.error?.code||0, subcode:d?.error?.error_subcode||0};
 }
 
@@ -329,7 +342,7 @@ async function ipServeMedia(env, deps, token, {internal=false}={}){
   if(!cr?.wa_token) return new Response('Not found', {status:404});
   const info=await graphJson(id, cr.wa_token);
   if(!info.ok||!info.data?.url) return new Response('Media expired', {status:410});
-  const r=await rawFetch()(info.data.url, {headers:{Authorization:`Bearer ${cr.wa_token}`}});
+  const r=await rawFetch()(info.data.url, {headers:{Authorization:`Bearer ${cr.wa_token}`}, signal:AbortSignal.timeout(GRAPH_MEDIA_TIMEOUT_MS)});
   if(!r.ok) return new Response('Media unavailable', {status:502});
   const buf=await r.arrayBuffer();
   const ct=info.data.mime_type||r.headers.get('content-type')||'application/octet-stream';
@@ -348,7 +361,7 @@ async function uploadMedia(cr, blob, filename, mime){
   fd.append('messaging_product', 'whatsapp');
   fd.append('type', mime||blob.type||'application/octet-stream');
   fd.append('file', blob, filename||'file');
-  const r=await rawFetch()(`${GRAPH}/${cr.wa_phone_id}/media`, {method:'POST', headers:{Authorization:`Bearer ${cr.wa_token}`}, body:fd});
+  const r=await rawFetch()(`${GRAPH}/${cr.wa_phone_id}/media`, {method:'POST', headers:{Authorization:`Bearer ${cr.wa_token}`}, body:fd, signal:AbortSignal.timeout(GRAPH_MEDIA_TIMEOUT_MS)});
   const d=await r.json().catch(()=>({}));
   if(!r.ok||!d?.id) throw Object.assign(httpErr(d?.error?.message||`Media upload failed (HTTP ${r.status})`, r.status>=500?502:422),
     {code:d?.error?.code||0, subcode:d?.error?.error_subcode||0, detail:waExplain(d?.error?d:`Media upload failed (HTTP ${r.status})`, {httpStatus:r.status})});

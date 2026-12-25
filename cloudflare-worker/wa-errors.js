@@ -113,6 +113,8 @@ export function waExplain(src, opts={}){
   if(p.code>=200&&p.code<300) return pick(META[200]);
   if(p.code&&META[p.code]) return pick(META[p.code]);
   if(p.code===100) return pick({kind:'unknown', title:'WhatsApp rejected the message', fix:'Meta said a value in the message is invalid. See the details below.', action:''});
+  // No answer from Meta: the message may have gone through, so it is not sent again another way.
+  if(/^WhatsApp did not answer in time/.test(p.message)) return {...pick({kind:'temporary', title:'WhatsApp did not answer', fix:'WhatsApp took too long to answer, so the message may or may not have arrived. Check with the customer, or retry.', action:'retry'}), fallback:false};
   // Text-only clues (older paths that kept just the message).
   if(/24.?hour|re-?engagement|customer service window/i.test(t)) return pick(META[131047]);
   if(/not.*on whatsapp|undeliverable|incapable/i.test(t)) return pick(META[131026]);
