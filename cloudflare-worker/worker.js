@@ -1,3 +1,4 @@
+import {homeBuild,SNAP_TTL_MS,SNAP_MIN_REBUILD_MS} from './home-summary.js';
 import {ncCopyOpen,ncCopySettings,ncCopySaveSettings,ncCopyStart,ncCopyStop,ncCopyTick,ncCopySummaryLine} from './nc-copy.js';
 import {d1Guard,d1GuardStats,d1GuardOnGiveUp,d1IsOverloaded,D1_BUSY_MESSAGE,d1LoadTake,d1LoadSize} from './d1-guard.js';
 import {isolateOnce,onceForKey} from './isolate-once.js';
@@ -61112,6 +61113,49 @@ async function engineBroadcastUpdate(env, clientId, eventObj){
   }catch(e){}
 }
 
+/* ── Analytical Home (home-summary.js) ──
+   GET /home/summary[?refresh=1] — the account's Home summary (tiles, 6 months, pipeline, team, short
+   lists): the stored one while under 6 h old, else built from one compact read of the account's
+   leads in D1. Staff (not owner / admin / GM) get their own leads only. {ready:false} for an account
+   whose leads aren't on D1 yet — the dashboard then shows the old Home. */
+const HOME_SNAP_SCHEMA=`CREATE TABLE IF NOT EXISTS home_snapshots (client_id INTEGER NOT NULL, scope TEXT NOT NULL, json TEXT NOT NULL, built_at INTEGER NOT NULL, PRIMARY KEY (client_id, scope))`;
+async function homeSummaryBuild(env, cid, scopeEmail){
+  const {results}=await env.DB.prepare(`SELECT id, stage, owner, phone, created_at, lead_date, conv_id AS conv,
+      json_extract(data_json, '$.CreatedVia') AS via, json_extract(data_json, '$.Channel') AS channel,
+      json_extract(data_json, '$.Score') AS score, json_extract(data_json, '$.HotMoment') AS hot,
+      json_extract(data_json, '$.HotMomentText') AS hot_text, json_extract(data_json, '$.Name') AS name,
+      json_extract(data_json, '$.ReminderDate') AS reminder
+    FROM leads_d1 WHERE client_id=?`).bind(Number(cid)).all();
+  let waiting=null;
+  try{
+    const w=await env.DB.prepare(`SELECT COUNT(*) AS n, MIN(waiting_since) AS oldest FROM conversations WHERE client_id=? AND waiting_since IS NOT NULL AND status NOT IN ('resolved','snoozed')${scopeEmail?' AND lower(assignee_email)=?':''}`)
+      .bind(...[Number(cid), ...(scopeEmail?[scopeEmail]:[])]).first();
+    waiting={n:Number(w?.n)||0, oldest:w?.oldest||null};
+  }catch(e){}
+  return homeBuild(results||[], {now:Date.now(), scopeEmail, waiting});
+}
+async function handleHomeSummary(request, env, url){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  if(!env.DB) return json({ready:false, reason:'no D1'});
+  const cid=Number(payload.cid);
+  if(!await ldClientReady(env, cid)) return json({ready:false, reason:'Leads are still being copied to the main database'});
+  const c=await getClientById(env, cid).catch(()=>null);
+  const email=String(payload.email||'').trim().toLowerCase();
+  const scopeEmail=c && email && !seesAllChannelLeads(c, email)?email:'';
+  const scope=scopeEmail||'all';
+  await env.DB.prepare(HOME_SNAP_SCHEMA).run();
+  const row=await env.DB.prepare(`SELECT json, built_at FROM home_snapshots WHERE client_id=? AND scope=?`).bind(cid, scope).first();
+  const age=row?Date.now()-Number(row.built_at):Infinity;
+  const wantFresh=url.searchParams.get('refresh')==='1';
+  if(row && (age<(wantFresh?SNAP_MIN_REBUILD_MS:SNAP_TTL_MS))) return new Response(row.json, {headers:{'Content-Type':'application/json', 'x-home-snapshot':'stored'}});
+  const snap=await homeSummaryBuild(env, cid, scopeEmail);
+  const body=JSON.stringify({ready:true, ...snap});
+  await env.DB.prepare(`INSERT INTO home_snapshots (client_id, scope, json, built_at) VALUES (?,?,?,?) ON CONFLICT(client_id, scope) DO UPDATE SET json=excluded.json, built_at=excluded.built_at`)
+    .bind(cid, scope, body, Date.now()).run();
+  return new Response(body, {headers:{'Content-Type':'application/json', 'x-home-snapshot':'built'}});
+}
+
 /* ── Scheduled NocoDB copy (nc-copy.js, Phase 6A) ──
    The four queues of changes for NocoDB are sent only during a copy window (nightly by default,
    wrangler NC_COPY_MODE="scheduled"; Admin → Tools → NocoDB copy). */
@@ -61299,6 +61343,7 @@ export default {
       else if(url.pathname==='/password/reset' && request.method==='POST'){ res=await handlePasswordReset(request, env); }
       else if(url.pathname==='/session/auto-provision' && request.method==='POST'){ res=await handleAutoProvision(request, env); }
       else if(url.pathname==='/session/me' && request.method==='GET'){ res=await handleSessionMe(request, env); }
+      else if(url.pathname==='/home/summary' && request.method==='GET'){ res=await handleHomeSummary(request, env, url); }
       else if(url.pathname==='/voice/settings' && request.method==='GET'){ res=await handleVoiceSettingsGet(request, env); }
       else if(url.pathname==='/voice/settings' && request.method==='POST'){ res=await handleVoiceSettingsUpdate(request, env); }
       else if(url.pathname==='/voice/logs' && request.method==='GET'){ res=await handleVoiceLogs(request, env); }

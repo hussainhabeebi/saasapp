@@ -1969,6 +1969,43 @@ const ROLES = {
         <!-- 🏆 Weekly Arena — staff weekly points, podium, champion, badges (call-score.js) -->
         <div id="homeArena" style="display:none;margin-bottom:18px"></div>
 
+        <!-- 📊 Analytical Home (home-insights.js): one small summary from the Worker, kept on the device —
+             Home no longer downloads every lead. While it shows, body.lv-home-snap hides the old
+             lead-based Home cards below (they fill in only once leads are loaded for other pages). -->
+        <style>
+          .lv-home-snap #bizBriefingCard,.lv-home-snap #nbaPriorityStrip,.lv-home-snap #remindersPanel,.lv-home-snap #homeSourceReport,
+          .lv-home-snap #homeCategoryReport,.lv-home-snap #homeStaffPerfCard,.lv-home-snap #homeActivityCard,.lv-home-snap #homeChartCard,
+          .lv-home-snap #homeFunnelCard,.lv-home-snap #homeFollowUpsCard,.lv-home-snap #homeHotLeadsCard,.lv-home-snap #homeAgentCard,
+          .lv-home-snap #homeLoadError{display:none!important}
+          .hi-card{margin-bottom:18px}
+          .hi-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+          .hi-head b{font-size:15px}.hi-meta{color:var(--muted);font-size:12px}.hi-refresh{margin-left:auto;font-size:12px;padding:5px 10px}
+          .hi-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+          .hi-tile{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--card,#fff);min-height:84px}
+          .hi-tile.sk{background:linear-gradient(90deg,#f1f5f9,#e2e8f0,#f1f5f9);background-size:200% 100%;animation:shimmer 1.4s infinite}
+          .hi-tile.accent{border-color:#0EA5E9;background:linear-gradient(180deg,rgba(14,165,233,.08),transparent)}
+          .hi-tile.warn{border-color:#F59E0B}
+          .hi-tl{font-size:12px;color:var(--muted)}.hi-tv{font-size:24px;font-weight:700;margin:4px 0}.hi-ts{font-size:11.5px;color:var(--muted)}
+          .hi-d.up{color:#059669}.hi-d.down{color:#DC2626}
+          .hi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-bottom:12px}
+          .hi-panel{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--card,#fff);margin-bottom:12px;min-width:0}
+          .hi-grid .hi-panel{margin-bottom:0}.hi-wide{grid-column:span 2}
+          @media(max-width:700px){.hi-wide{grid-column:auto}}
+          .hi-pt{font-weight:600;font-size:13px;margin-bottom:8px}
+          .hi-chart{position:relative;height:220px}.hi-pie{height:220px}
+          .hi-pies{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}
+          .hi-mpie{position:relative;height:130px;padding-bottom:18px}.hi-mpie canvas{max-height:110px}
+          .hi-mlab{position:absolute;bottom:0;left:0;right:0;text-align:center;font-size:12px;color:var(--muted)}
+          .hi-legend{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px;font-size:12px}
+          .hi-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+          .hi-row{display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:7px 0;cursor:pointer;font:inherit;color:inherit}
+          .hi-row span{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60%}
+          .hi-row:hover b{text-decoration:underline}.hi-od{color:#DC2626!important}.hi-empty{color:var(--muted);font-size:13px;padding:6px 0}
+          .hi-team{width:100%;border-collapse:collapse;font-size:13px}.hi-team th,.hi-team td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}
+          .hi-team th:first-child,.hi-team td:first-child{text-align:left}
+        </style>
+        <div id="homeInsights" style="display:none"></div>
+
         <!-- Morning Briefing Card -->
         <div id="bizBriefingCard" style="display:none" class="biz-briefing">
           <div class="biz-briefing-head"><span id="bizBriefingIcon">☀️</span> <span id="bizBriefingTitle">Your business at a glance</span></div>
@@ -7406,6 +7443,9 @@ function navigate(page){
   if(window.LV_SETONLY&&!SETTINGS_GROUP.includes(page)&&page!=='billing'){ setonlyTell({type:'set:navigate',page}); return; }
   _curPage=page;
   appSetTitle(page);
+  // Analytical Home: Home draws its summary; any other page loads the lead list on first use.
+  if(page==='home'){ try{ window.homeInsightsShow?.(); }catch(e){} }
+  else if(!_leadsWanted){ _leadsWanted=true; if(!allLeads.length){ try{ homeWantLeads(); }catch(e){} } }
   const dd=$id('notifDropdown');if(dd)dd.style.display='none';
   if(_leadsDocked && page!=='leads'){
     const modal=$id('modalDetail');
@@ -7851,7 +7891,20 @@ function renderPersonalContacts(){
     :'<div style="color:var(--muted);padding:12px 0">No personal or staff contacts.</div>';
 }
 
+// 📊 Analytical Home: with an overview saved on this device, while only Home has been opened, the
+// full lead list isn't downloaded at all — Home draws from its own small summary (home-insights.js).
+// The first page that needs leads (or a lead opened from anywhere) loads them as before, and from
+// then on the usual refresh runs. No saved overview yet (first open after the update): as before.
+let _leadsWanted=false, _leadsWantP=null;
+function _leadsNeeded(){ return _leadsWanted || typeof window.homeInsightsCached!=='function' || !window.homeInsightsCached() || (_curPage && _curPage!=='home'); }
+function homeWantLeads(){
+  if(_leadsWanted && allLeads.length) return Promise.resolve();
+  _leadsWanted=true;
+  if(!_leadsWantP) _leadsWantP=loadAll(false, true).finally(()=>{ _leadsWantP=null; });
+  return _leadsWantP;
+}
 async function loadAll(silent=false, force=false){
+  if(!_leadsNeeded()) return;
   const gen=++_leadsLoadGen;
   const hadLeads=allLeads.length>0;
   // 1. Render from cache instantly if available: this tab's copy, else the one kept on the device.
@@ -12187,7 +12240,8 @@ function recordLeadOpened(id){
 /* ── LEAD DETAIL ── */
 function openDetail(id){
   const lead=allLeads.find(l=>l.Id===id);
-  if(!lead)return;
+  // Opened before the lead list was loaded (Home's summary, a notification): load it, then open.
+  if(!lead){ if(!_leadsWanted||!allLeads.length) homeWantLeads().then(()=>{ if(allLeads.some(l=>l.Id===id)) openDetail(id); }); return; }
   currentLead=lead;
   recordLeadOpened(lead.Id);
   $id('detailName').innerHTML=esc(leadDisplayName(lead)||'Unknown')+leadOriginBadge(lead);
@@ -28507,6 +28561,7 @@ async function deleteHospBooking(id){
 <script src="lv-ecom-cache.js?v=2"></script>
 <script src="commerce-view.js?v=6"></script>
 <script src="staff-performance.js?v=1"></script>
+<script src="home-insights.js?v=1"></script>
 <script src="ads-report.js?v=4"></script>
 <script src="meta-ads-control.js?v=1"></script>
 <script src="people-contacts.js?v=4"></script>
