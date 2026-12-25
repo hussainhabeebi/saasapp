@@ -158,6 +158,10 @@ test.describe('Travel Inbox: status, follow-up and quote in the customer column'
     await info.locator('[data-c="quote"]').click();
     const q = info.locator('.tv-q');
     await q.locator('.q-dest').fill('Kashmir 5N/6D');
+    // The dashboard refreshing the lead repaints the panel: what was typed, and the cursor, stay.
+    await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { source: window.parent, data: { source: 'lv-dashboard', leadPatch: { leadId: 2, patch: { Notes: 'x' } } } })));
+    await expect(q.locator('.q-dest')).toHaveValue('Kashmir 5N/6D');
+    await expect(q.locator('.q-dest')).toBeFocused();
     await q.locator('.q-dep').fill(localDay(30));
     await q.locator('.q-pax').fill('2');
     await q.locator('.q-price').fill('64000');
