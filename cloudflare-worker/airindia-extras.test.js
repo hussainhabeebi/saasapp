@@ -1036,6 +1036,35 @@ describe('AI flight label', ()=>{
       assert.match(JSON.stringify([(await h.say('Masafi farm stay')).turn.text,h.cw,h.meta]),/MASAFI FARM STAY/);
     }finally{h.done();}
   });
+  test('what was asked narrows the package list; nothing is hidden or mislabelled', async()=>{
+    const P=[['DESERT SAFARI-35 AED','DUBAI',35,0,'domestic'],['DESERT SAFARI-100 AED','DUBAI',100,0,'domestic'],['DESERT SAFARI-110 AED','',110,0,'domestic'],['MASAFI FARM STAY','MASAFI',150,1,'domestic'],
+      ['SALALAH NEW YEAR TRIP','SALALAH',999,4,'international'],['Baku 4N/5D','Azerbaijan',1500,4,'international'],...Array.from({length:8},(_,i)=>['Extra '+i,'Oman',500+i,2,'international'])]
+      .map(([name,destination,sell_price,nights,region],i)=>({Id:i+1,client_id:7,name,destination,sell_price,nights,region,currency:'AED',status:'active'}));
+    P.push({Id:90,client_id:7,name:'Hidden Island',destination:'Maldives',sell_price:10,status:'inactive'});
+    const h=await withPackages(P);
+    try{
+      await h.say('menu');
+      const ask=async t=>{const m0=h.meta.length,r=await h.say(t);return {text:r.turn?.text||'',rows:h.lists(m0)[0]?.action.sections[0].rows||[]};};
+      const names=async t=>(await ask(t)).rows.map(r=>r.title);
+      assert.deepEqual(await names('packages under 120'),['DESERT SAFARI-35 AED','DESERT SAFARI-100 AED','DESERT SAFARI-110 AED']);
+      assert.deepEqual(await names('safari under 100'),['DESERT SAFARI-35 AED','DESERT SAFARI-100 AED']);
+      assert.deepEqual(await names('domestic packages'),['DESERT SAFARI-35 AED','DESERT SAFARI-100 AED','DESERT SAFARI-110 AED','MASAFI FARM STAY']);
+      assert.deepEqual(await names('1 night package'),['MASAFI FARM STAY']);
+      assert.match((await ask('new year trip')).text,/SALALAH NEW YEAR TRIP/);
+      assert.match((await ask('Kerala package')).text,/We don't have \*Kerala\* packages right now/);
+      // More than 10: the rest behind "More", in the same order.
+      const first=await ask('cheapest package');
+      assert.match(first.text,/14 packages, lowest price first/);
+      assert.equal(first.rows.length,10);
+      assert.equal(first.rows[9].title,'➡️ More (5)');
+      const rest=await ask(first.rows[9].id);
+      assert.deepEqual(rest.rows.map(r=>r.title),['Extra 5','Extra 6','Extra 7','SALALAH NEW YEAR TRIP','Baku 4N/5D']);
+      // Items not on sale never reach the AI.
+      const g0=h.gemini.length;await h.say('do you do anything with boats and fishing');
+      assert.ok(h.gemini.length>g0);
+      assert.ok(!JSON.stringify(h.gemini.slice(g0)).includes('Hidden Island'));
+    }finally{h.done();}
+  });
   test('nothing listed → "our team will connect with you", not silence and not the flight question', async()=>{
     const h=await quick({client:{lt_airindia_match_language:false}});
     try{

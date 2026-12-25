@@ -481,7 +481,7 @@ export function ltPortalRows(source,records,{today=new Date().toISOString().slic
       const inc=list(r.inclusions).slice(0,8),exc=list(r.exclusions).slice(0,5);
       const region=taPackageRegion(r);
       row={title:r.name,region,description:join(region&&TA_PKG_REGIONS[region].label,r.destination,r.nights?`${r.nights}N`:'',price&&`from ${price}`),
-        detail:[`🏝️ *${r.name}*`,join(region&&`${TA_PKG_REGIONS[region].emoji} ${TA_PKG_REGIONS[region].label}`,r.type,r.destination),r.nights?`🌙 ${r.nights} nights`:'',(r.pax_min||r.pax_max)?`👥 ${r.pax_min||1}–${r.pax_max||r.pax_min} travellers`:'',price?`💰 *${price}* per person`:'',
+        detail:[`🏝️ *${r.name}*`,join(region&&`${TA_PKG_REGIONS[region].emoji} ${TA_PKG_REGIONS[region].label}`,r.type,r.destination),r.nights?`🌙 ${r.nights} night${Number(r.nights)===1?'':'s'}`:'',(r.pax_min||r.pax_max)?`👥 ${r.pax_min||1}–${r.pax_max||r.pax_min} travellers`:'',price?`💰 *${price}* per person`:'',
           inc.length?`\n✅ *Includes*\n${inc.map(x=>'• '+x).join('\n')}`:'',exc.length?`\n❌ *Excludes*\n${exc.map(x=>'• '+x).join('\n')}`:'',r.description?`\n${String(r.description).trim().slice(0,700)}`:'',r.notes?`\n${String(r.notes).trim().slice(0,700)}`:''].filter(Boolean).join('\n')};
     }
     if(source==='umrah'&&r.name){
@@ -573,6 +573,11 @@ const VISA_PLACES=['UAE','Emirates','Dubai','Abu Dhabi','Sharjah','Ajman','Ras A
   'Botswana','Namibia','Azerbaijan','Gulf','GCC','Mauritania','Senegal','Angola','Mozambique'];
 const VISA_PLACE_GENERIC=new Set(['abu','new','south','north','united','states','kingdom','arab','republic','al','ras','kuala','hong','sri']);
 const VISA_PLACE_WORDS=new Set(VISA_PLACES.flatMap(p=>p.toLowerCase().split(/\s+/)).filter(w=>w.length>=2&&!VISA_PLACE_GENERIC.has(w)));
+// The places named in a message (lower case, single words): "Kerala package" → ['kerala'].
+const TRIP_PLACES=new Set(['kerala','kashmir','goa','manali','munnar','ooty','ladakh','leh','shimla','rajasthan','sikkim','darjeeling','wayanad','alleppey','andaman','lakshadweep','dibba','hatta','khorfakkan','masafi','kalba','musandam','langkawi','krabi','pattaya','antalya','trabzon','cappadocia','swiss','himachal','bangalore','mumbai','delhi','hyderabad','chennai','nizwa','abha','taif']);
+export function ltTripPlaces(text){
+  return [...new Set(String(text||'').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu,' ').split(/\s+/).filter(w=>TRIP_PLACES.has(w)||VISA_PLACE_WORDS.has(w)))];
+}
 export function ltVisaAsk(text){
   const t=String(text||'').trim();
   if(!t||t.length>120)return false;
@@ -587,11 +592,11 @@ export function ltVisaMatchRows(rows, text){
   const list=Array.isArray(rows)?rows:[];
   const low=String(text||'').toLowerCase();
   const stay=(low.match(/\b(\d{1,3})\s*(?:days?|d)\b/)||[])[1]||'';
-  const words=low.replace(/[^\p{L}\p{N}\s]/gu,' ').split(/\s+/).filter(w=>w.length>=3&&!/^\d+$/.test(w)&&!VISA_STOP.has(w));
+  const words=low.replace(/[^\p{L}\p{N}\s]/gu,' ').split(/\s+/).filter(w=>(w.length>=3||VISA_PLACE_WORDS.has(w))&&!/^\d+$/.test(w)&&!VISA_STOP.has(w)); // "UK" is a place too
   const hay=r=>`${r.title||''} ${r.description||''}`.toLowerCase();
   let out=list;
   if(stay)out=out.filter(r=>new RegExp(`\\b${stay}\\s*days?\\b`).test(hay(r)));
-  const byWords=words.length?out.filter(r=>words.some(w=>hay(r).includes(w))):out;
+  const byWords=words.length?out.filter(r=>words.some(w=>w.length>2?hay(r).includes(w):new RegExp(`\\b${w}\\b`).test(hay(r)))):out;
   // Nothing in the catalogue fits: an unlisted visa only when a place was named ("Oman visa");
   // other words ("I need visa for my mother in law") → a general visa question, every visa.
   if(words.length&&!byWords.length){
