@@ -963,4 +963,45 @@ describe('AI flight label', ()=>{
       assert.ok(h.cw.some(x=>/Flight enquiry/.test(x)));
     }finally{h.done();}
   });
+  // The real chat: a Malayalam voice note asking for packages, then "Ajman" → "Are you looking for a flight?"
+  const VOICE='നിങ്ങൾക്ക് ഏതൊക്കെയാണ് കൺട്രീസിലാണ് പാക്കേജ് ഉള്ളത്? അസർബൈജാൻ, സ്വിറ്റ്സർലാൻഡ് അങ്ങനത്തെ സ്ഥലത്തൊക്കെ പാക്കേജുകൾ ഉണ്ടെങ്കിൽ ഒന്ന് പറഞ്ഞു തരുമോ? എത്ര ഡേയ്സ് ഉണ്ട് എന്നൊക്കെ ഒന്ന് പറഞ്ഞു തരുമോ? നമ്മൾ ദുബായിലാണ്.';
+  const withPackages=async(list)=>{
+    const h=await quick({client:{ta_table_ids:'{"packages":"PKG"}',lt_airindia_match_language:false}}),inner=globalThis.fetch;
+    globalThis.fetch=async(url,o)=>/\/tables\/[^/]+\/records\?where=\(client_id,eq,7\)&limit=\d+$/.test(String(url))?Response.json({list}):inner(url,o);
+    h.voice=async t=>{const r=await engineHandleAirIndia(h.env,h.c,7,h.state,PHONE,'',t,'voice');if(r?.turn?.deliver)await r.turn.deliver();return r;};
+    return h;
+  };
+  const PK=[{Id:1,client_id:7,name:'Baku 4N/5D',destination:'Azerbaijan',keywords:'azerbaijan, baku',status:'active',price:1500},{Id:2,client_id:7,name:'Swiss Alps 6N',destination:'Switzerland',keywords:'switzerland',status:'active',price:5000},{Id:3,client_id:7,name:'Kashmir 5N',destination:'Kashmir',keywords:'kashmir',status:'active',price:900}];
+  test('Malayalam package question → the packages, in one message with "Ajman" or two; never the flight question', async()=>{
+    for(const down of [false,true])for(const split of [false,true]){
+      const h=await withPackages(PK);
+      try{
+        h.ai=down?'not json':ai({flight:'maybe'});
+        await h.say('Hello');const m0=h.meta.length;
+        const r=await h.voice(split?VOICE:VOICE+'\nAjman');
+        assert.match(r.turn.text,/We have 2 packages/);
+        const rows=JSON.stringify(h.lists(m0));assert.match(rows,/Baku/);assert.match(rows,/Swiss/);assert.doesNotMatch(rows,/Kashmir/);
+        if(split){const r2=await h.say('Ajman');assert.notEqual(r2.turn?.text,'Are you looking for a flight? ✈️');assert.doesNotMatch(r2.turn?.text||'',/where from/i);}
+      }finally{h.done();}
+    }
+  });
+  test('nothing listed → "our team will connect with you", not silence and not the flight question', async()=>{
+    const h=await quick({client:{lt_airindia_match_language:false}});
+    try{
+      await h.say('Hello');h.ai=ai({flight:'maybe',topic:'package countries',product:'packages'});
+      const r=await engineHandleAirIndia(h.env,h.c,7,h.state,PHONE,'',VOICE,'voice');
+      assert.match(r.turn.text,/Our team will connect with you about \*package countries\* shortly/);
+      h.ai=ai({flight:'maybe'});
+      assert.notEqual((await h.say('Ajman')).turn?.text,'Are you looking for a flight? ✈️');
+    }finally{h.done();}
+  });
+  test('the AI names the product when no known word is used; a real flight request still searches', async()=>{
+    const h=await withPackages(PK);
+    try{
+      await h.say('menu');h.ai=ai({product:'packages'});
+      assert.match((await h.say('somewhere cold with kids for one week please')).turn.text,/We have 3 packages/);
+      h.ai=ai();h.searches.length=0;
+      await h.say(`CCJ to DXB flight ${h.date}, 1 adult`);assert.equal(h.searches.length,1);
+    }finally{h.done();}
+  });
 });

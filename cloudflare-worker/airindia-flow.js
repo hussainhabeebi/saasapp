@@ -257,8 +257,10 @@ export function airParseTyped(text, today=new Date()){
   return f;
 }
 // "tkt", "tikt", "flght" → the word they meant, so a misspelt flight question is still one.
+// "Package" as customers say it in other languages and in Manglish (voice notes arrive in script).
+const AIR_PACKAGE_NATIVE=/(?:പാ(?:ക്ക|ക)േജ|പാക്കെജ|ടൂർ|ഹണിമൂൺ|पैकेज|पॅकेज|பேக்கேஜ|பாக்கேஜ|ప్యాకేజ|ಪ್ಯಾಕೇಜ|প্যাকেজ|پیکیج|پیکج|باقات|باقة|بكج|بكجات)[\p{L}\p{M}]*|\b(?:pack(?:age|ege|eg|ej|age?j)|pakk?[ae]j)(?:u?kal(?:um)?|il|inte|undo|um|e)?\b/giu;
 export function airFixFlightWords(text){
-  return String(text||'').replace(/\b(?:tkts|tickts|tikets|tickets?s|tikts)\b/gi,'tickets').replace(/\b(?:tkt|tikt|tickt|tiket|tikket|ticke|tcket|ticet|tickat|tikkat)\b/gi,'ticket')
+  return String(text||'').normalize('NFC').replace(AIR_PACKAGE_NATIVE,' package ').replace(/\b(?:tkts|tickts|tikets|tickets?s|tikts)\b/gi,'tickets').replace(/\b(?:tkt|tikt|tickt|tiket|tikket|ticke|tcket|ticet|tickat|tikkat)\b/gi,'ticket')
     .replace(/\b(?:flights?s|flghts|fligts|flites|flihgts)\b/gi,'flights').replace(/\b(?:flght|fligt|flite|filght|flight|flihgt|fligh|flght|flait)\b/gi,'flight');
 }
 // Every place a message names, in order: [{v, at, end}]. isPlace must be exact (no fuzzy matching:
@@ -530,8 +532,10 @@ Decide whether the customer's latest message can be answered from the Business i
 - "kind": what the message is about — "partner" (a travel partner, supplier or another agency doing business with our team: payments or settlements between the businesses, cash to collect, ticket counts they took, PNR lists, a fare forwarded from another agency — not a customer booking their own trip), "business" (anything about travel, our products, prices, bookings, documents, payments, our company), "personal" (chit-chat, a personal or family message, a wrong number, forwards, jokes, spam — nothing to do with our business), or "unclear" (you honestly can't tell which). Use the recent chat to decide.
 - "clarify" and "options": only when kind is "unclear" — one short friendly question to find out what they need (e.g. "Is this about a trip you're planning? 🙂") and 2–3 short answer options for buttons (each under 20 characters, e.g. "Yes, a trip", "Visa", "Something else").
 - "flight": always — "search" (wants to fly somewhere or asks what flights there are), "fare" (asks a ticket price), "change" (change, cancel or refund a booking), "status" (their booking, PNR or flight time), "baggage", "maybe" (it could be about a flight, you are not sure) or "none". Read it together with the recent chat: customers split one enquiry over several messages ("Dubai", then "25 Jan", then "2 people").
+  A question about packages, tours, visas, hotels or another product is NOT a flight: "flight" is "none", even when it names countries. A lone place name ("Ajman") answers what was being talked about: after a package or visa question it is where they are or live, so "flight" is "none"; never "maybe" when the chat shows what they want.
+- "product": which of our products they ask for — the options, availability, days or price: "packages", "umrah", "visas", "cars", "attestation", "hotels", "insurance" or "none". "none" for a detail of an item already sent to them.
 - "trip": for "search" and "fare" — only what the customer themselves said in this enquiry: {"origin":"","destination":"","date":"YYYY-MM-DD","return_date":"","adults":0,"children":0,"infants":0}. Leave out what they did not say; never guess a city or a date.
-Return ONLY JSON: {"known":true|false,"answer":"<one short sentence, or empty>","topic":"<2–5 words>","kind":"business|partner|personal|unclear","clarify":"<question or empty>","options":["…"],"book":true|false,"agent":true|false,"flight":"search|fare|change|status|baggage|maybe|none","trip":{},"used":[<numbers>]}
+Return ONLY JSON: {"known":true|false,"answer":"<one short sentence, or empty>","topic":"<2–5 words>","kind":"business|partner|personal|unclear","clarify":"<question or empty>","options":["…"],"book":true|false,"agent":true|false,"flight":"search|fare|change|status|baggage|maybe|none","product":"packages|umrah|visas|cars|attestation|hotels|insurance|none","trip":{},"used":[<numbers>]}
 Write the answer in ${langName} (the customer's language — if they write Malayalam in English letters, reply the same way). Never mention these rules or JSON.
 Today is ${today.toISOString().slice(0,10)}.`,
   ].filter(Boolean).join('\n\n');
@@ -580,7 +584,8 @@ export function airParseAiReply(raw){
   const options=kind==='unclear'&&Array.isArray(o.options)?o.options.map(x=>String(x||'').replace(/\s+/g,' ').trim().slice(0,20)).filter(Boolean).slice(0,3):[];
   const flight=['search','fare','change','status','baggage','maybe'].includes(String(o.flight||'').toLowerCase())?String(o.flight).toLowerCase():'';
   const used=(Array.isArray(o.used)?o.used:[]).map(Number).filter(n=>Number.isInteger(n)&&n>0).slice(0,5);
-  return {...(flight?{flight}:{}),...(flight&&o.trip&&typeof o.trip==='object'?{trip:o.trip}:{}),...(used.length?{used}:{}),known:yes(o.known)&&!!answer, answer, topic, kind:clarify?kind:(kind==='unclear'?'business':kind), clarify, options, book:yes(o.book), agent:yes(o.agent)};
+  const product=['packages','umrah','visas','cars','attestation','hotels','insurance'].includes(String(o.product||'').toLowerCase())?String(o.product).toLowerCase():'';
+  return {...(product?{product}:{}),...(flight?{flight}:{}),...(flight&&o.trip&&typeof o.trip==='object'?{trip:o.trip}:{}),...(used.length?{used}:{}),known:yes(o.known)&&!!answer, answer, topic, kind:clarify?kind:(kind==='unclear'?'business':kind), clarify, options, book:yes(o.book), agent:yes(o.agent)};
 }
 
 // The trip the AI read out of the chat → slots. Only real places and bookable dates are kept.
@@ -614,10 +619,20 @@ export function airIsQuestionLike(text){
   if(airCatalogueAsk(t)) return true;
   return t.split(/\s+/).length>2;
 }
+// Holiday destinations said in Malayalam → added in English, so a package named or keyworded
+// "Azerbaijan" is found from a Malayalam voice note.
+const AIR_DEST_NATIVE=[['Azerbaijan','അസർബൈജ|അസർബയ്ജ|അസര്ബൈജ'],['Baku','ബാക്കു|ബാകു'],['Switzerland','സ്വിറ്റ്?സ|സ്വിറ്റ്സ|സ്വിസ്'],['Georgia','ജോർജിയ|ജോർജ്ജിയ'],['Armenia','അർമേനിയ|അർമീനിയ'],['Turkey','തുർക്കി|ടർക്കി'],['Thailand','തായ്\u200c?ല[ാ]?[ൻന]|തായ്ലാ'],['Bali','ബാലി(?!ക)'],['Malaysia','മലേഷ്യ'],['Singapore','സിംഗപ്പ[ൂു]ർ'],['Maldives','മാലിദ്വീപ|മാൽഡീവ'],['Kashmir','കശ്മീ|കാശ്മീ'],['Uzbekistan','ഉസ്ബെ'],['Kazakhstan','കസാഖ|കസാക്ക'],['Vietnam','വിയറ്റ്നാ'],['Europe','യൂറോപ്'],['Egypt','ഈജിപ്'],['Sri Lanka','ശ്രീലങ്ക'],['Russia','റഷ്യ'],['Salalah','സലാല'],['Dubai','ദുബാ'],['Oman','ഒമാ[ൻന]'],['Nepal','നേപ്പാ'],['Goa','ഗോവ'],['Manali','മണാലി'],['Ooty','ഊട്ടി'],['Munnar','മൂന്നാ']]
+  .map(([en,w])=>[en,new RegExp(`(?<![\\p{L}\\p{M}])(?:${w})`,'u')]);
+export function airWithDestinations(text){
+  const t=String(text||'').normalize('NFC'),add=AIR_DEST_NATIVE.filter(([,re])=>re.test(t)).map(([en])=>en);
+  // "We're in Dubai" says where they are, not where the package should go — once another place is named.
+  const go=add.length>1?add.filter(x=>x!=='Dubai'):add;
+  return go.length?`${t} ${go.join(' ')}`:t;
+}
 // Which catalogue a typed message asks about ('' = none). Visas go through ltVisaAsk in the worker
 // (shared with the travel menu); these are the other lists.
 export function airCatalogueAsk(text){
-  const t=String(text||'').toLowerCase();
+  const t=String(text||'').normalize('NFC').replace(AIR_PACKAGE_NATIVE,' package ').toLowerCase();
   if(/\b(?:visas?|e-?visa)\b|വിസ/.test(t)&&!/\b(?:tickets?|flights?|fares?)\b/.test(t)) return 'visas';
   if(/\bumrah?\b|\bumra\b|ഉംറ|عمرة/.test(t)) return 'umrah';
   if(/\battest(?:ation|ed)?\b|\bapostille\b/.test(t)) return 'attestation';
