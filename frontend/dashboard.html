@@ -1809,7 +1809,7 @@ const ROLES = {
         <div class="glinks"><button type="button" class="glink" onclick="gateShow('login')">Back to sign in</button></div>
       </form>
       <form class="gform" id="gFormReset" hidden onsubmit="event.preventDefault();gateReset()">
-        <p class="gnote"><span id="gResetNote"></span> <b id="gResetTo"></b>. Check spam too.</p>
+        <p class="gnote">We sent a code to <b id="gResetTo"></b>. It can take a few minutes; check spam too.</p>
         <input id="gResetUser" type="email" autocomplete="username" tabindex="-1" aria-hidden="true" readonly style="display:none">
         <div><label for="gCode">6-digit code</label><input class="ginput" id="gCode" inputmode="numeric" autocomplete="one-time-code" maxlength="9"></div>
         <div><label for="gNewPass"><span id="gNewPassLbl">New password</span> (8 characters or more)</label><div class="gpw"><input class="ginput" id="gNewPass" type="password" autocomplete="new-password" enterkeyhint="go"><button type="button" onclick="gateTogglePw(this)" aria-label="Show password">Show</button></div></div>
@@ -6771,7 +6771,6 @@ let _gateNew=false; // the code forms are creating an account, not resetting a p
 function gateShow(which, message){
   if(which==='signup'||which==='forgot'){ _gateNew=which==='signup'; which='forgot'; }
   $id('gForgotNote').textContent=_gateNew?"Create your account. We'll email you a 6-digit code to confirm it's you.":"We'll email you a 6-digit code to choose a new password.";
-  $id('gResetNote').textContent=_gateNew?'We sent a code to':'If you have a login, we sent a code to';
   $id('gNewPassLbl').textContent=_gateNew?'Choose a password':'New password';
   $id('gResetBtn').textContent=_gateNew?'Create account':'Save and sign in';
   for(const [k,id] of [['login','gFormLogin'],['forgot','gFormForgot'],['reset','gFormReset']]) $id(id).hidden=k!==which;

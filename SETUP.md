@@ -228,7 +228,8 @@ an ordinary sign-in. Authentik still stores and checks every password:
   calls Authentik's own page makes) and then does exactly what `/session/exchange` does.
 - `POST /password/forgot` emails a 6-digit code (Resend, `TEAM_INVITE_FROM_EMAIL`);
   `POST /password/reset` checks it, sets the password in Authentik and signs the person in. A code
-  lasts 10 minutes, works once and allows 5 tries. **No Recovery flow or email settings are needed in
+  lasts 30 minutes, works once and allows 5 tries. The last 3 codes sent all work, because emails can
+  arrive late. An email without a login is told so. **No Recovery flow or email settings are needed in
   Authentik.** The D1 table (`login_reset_codes`) is created on first use.
 - "Create account" uses the same code: `POST /signup/start` emails it, `POST /signup/finish` creates the
   Authentik login and signs in, and the first sign-in creates the Leadvyne account as below. Nothing is

@@ -106,15 +106,22 @@ test('a reset ends sessions from before it', async()=>{
   env.DB.db.exec('UPDATE login_reset_codes SET reset_at=reset_at-1');
   assert.equal(await me(n),200);
 });
-test('five wrong guesses or ten minutes end a code', async()=>{
+test('five wrong guesses or running out of time end a code', async()=>{
   await post('/password/forgot',{email:'boss@x.com'});
   const c=code(), wrong=c==='000000'?'111111':'000000';
   for(let i=0;i<5;i++) assert.equal((await post('/password/reset',{email:'boss@x.com',code:wrong,password:'brand-new-1'})).status,400);
   assert.equal((await post('/password/reset',{email:'boss@x.com',code:c,password:'brand-new-1'})).data.code,'BAD_CODE');
   await post('/password/forgot',{email:'boss@x.com'});
-  env.DB.db.exec('UPDATE login_reset_codes SET expires_at=1');
+  env.DB.db.exec("UPDATE login_reset_codes SET code_hash=substr(code_hash,1,instr(code_hash,'@'))||'1'");
   assert.equal((await post('/password/reset',{email:'boss@x.com',code:code(),password:'brand-new-1'})).data.code,'BAD_CODE');
   assert.equal(users[0].pw,'old-password');
+});
+test('a late email: an earlier code still works after asking for another, and using one ends them all', async()=>{
+  for(let i=0;i<4;i++) await post('/password/forgot',{email:'boss@x.com'});
+  const [c1,c2,,c4]=mails.map(m=>m.subject.slice(0,6)), go=c=>post('/password/reset',{email:'boss@x.com',code:c,password:'brand-new-1'});
+  assert.equal((await go(c1)).data.code,'BAD_CODE','only the last three are kept');
+  assert.equal((await go(c2)).status,200);
+  assert.equal((await go(c4)).data.code,'BAD_CODE');
 });
 test('a password Authentik refuses does not waste the code', async()=>{
   await post('/password/forgot',{email:'boss@x.com'});
@@ -123,8 +130,9 @@ test('a password Authentik refuses does not waste the code', async()=>{
   setPw=()=>null;
   assert.equal((await post('/password/reset',{email:'boss@x.com',code:code(),password:'brand-new-1'})).status,200);
 });
-test('unknown email: same answer, nothing sent. Administrator: told by email, no code', async()=>{
-  assert.deepEqual((await post('/password/forgot',{email:'who@x.com'})).data,{ok:true}); assert.equal(mails.length,0);
+test('unknown or switched-off email: told so, nothing sent. Administrator: told by email, no code', async()=>{
+  assert.equal((await post('/password/forgot',{email:'who@x.com'})).data.code,'NO_ACCOUNT');
+  users[0].is_active=false; assert.equal((await post('/password/forgot',{email:'boss@x.com'})).data.code,'LOGIN_OFF'); assert.equal(mails.length,0);
   assert.deepEqual((await post('/password/forgot',{email:'root@x.com'})).data,{ok:true});
   assert.doesNotMatch(mails[0].subject+mails[0].html,/\b\d{6}\b(?!;)/); assert.match(mails[0].html,/administrator/);
 });

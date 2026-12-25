@@ -3022,17 +3022,20 @@ async function handlePasswordForgot(request, env){
   let who;
   try{ who=await akResetTargets(p=>authentikApiFetch(env, p), email); }
   catch(e){ console.error('[password-forgot]', e.message); return json({error:'We couldn\'t send the code just now. Please try again in a minute.'}, 503); }
-  let sent=true;
+  // Said plainly: "a code is on its way" to someone with no login leaves them waiting for nothing.
+  // Create account already tells whether an email is taken, so this gives nothing extra away.
+  if(!who.any) return json({error:'No account uses this email. Check the spelling, or go back and tap "Create account".', code:'NO_ACCOUNT'}, 400);
+  if(!who.admin&&!who.users.length) return json({error:'This login is switched off. Ask your admin for help.', code:'LOGIN_OFF'}, 400);
+  let sent;
   if(who.admin){
     sent=await sendLoginEmail(env, {to:email, subject:'Your Leadvyne password', bodyHtml:'<p>Someone asked to reset the password for this email. It belongs to a login-server administrator, so it can only be changed in Authentik itself.</p><p>If this wasn\'t you, ignore this email.</p>'});
-  }else if(who.users.length){
+  }else{
     const code=newResetCode();
     await saveResetCode(env, t=>hmacSignB64(env, t), email, code);
     sent=await sendLoginEmail(env, {to:email, subject:`${code} is your Leadvyne code`,
-      bodyHtml:`<p>Enter this code to choose a new password:</p><p style="font-size:32px;font-weight:700;letter-spacing:6px;margin:16px 0">${code}</p><p>It works for 10 minutes. Never share it with anyone.</p><p style="color:#6b7280;font-size:13px">Didn't ask for this? Ignore this email and your password stays the same.</p>`});
+      bodyHtml:`<p>Enter this code to choose a new password:</p><p style="font-size:32px;font-weight:700;letter-spacing:6px;margin:16px 0">${code}</p><p>It works for 30 minutes. Never share it with anyone.</p><p style="color:#6b7280;font-size:13px">Didn't ask for this? Ignore this email and your password stays the same.</p>`});
   }
   if(!sent) return json({error:'We couldn\'t send the code just now. Please try again in a minute.'}, 503);
-  // The same answer whether or not the email has a login.
   return json({ok:true});
 }
 // {email, code, password} from the browser, with the code used up: {email, code, password, hash} or {refuse}.
@@ -3098,7 +3101,7 @@ async function handleSignupStart(request, env){
   const code=newResetCode();
   await saveResetCode(env, t=>hmacSignB64(env, t), email, code);
   const sent=await sendLoginEmail(env, {to:email, subject:`${code} is your Leadvyne code`,
-    bodyHtml:`<p>Welcome! Enter this code to create your account:</p><p style="font-size:32px;font-weight:700;letter-spacing:6px;margin:16px 0">${code}</p><p>It works for 10 minutes. Never share it with anyone.</p><p style="color:#6b7280;font-size:13px">Didn't ask for this? Ignore this email and no account is created.</p>`});
+    bodyHtml:`<p>Welcome! Enter this code to create your account:</p><p style="font-size:32px;font-weight:700;letter-spacing:6px;margin:16px 0">${code}</p><p>It works for 30 minutes. Never share it with anyone.</p><p style="color:#6b7280;font-size:13px">Didn't ask for this? Ignore this email and no account is created.</p>`});
   return sent?json({ok:true}):json({error:'We couldn\'t send the code just now. Please try again in a minute.'}, 503);
 }
 async function handleSignupFinish(request, env){

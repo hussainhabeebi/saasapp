@@ -82,6 +82,13 @@ for (const [why, answer] of [['2FA', [200, { hosted: true }]], ['a Worker withou
   });
 }
 
+test('forgot password for an email without a login says so instead of waiting for a code', async ({ page }) => {
+  await open(page, { '/password/forgot': [400, { error: 'No account uses this email.', code: 'NO_ACCOUNT' }] });
+  await page.click('#gForgot'); await page.fill('#gForgotEmail', 'who@x.com'); await page.click('#gSendBtn');
+  await expect(page.locator('#gForgotErr')).toHaveText('No account uses this email.');
+  await expect(page.locator('#gFormReset')).toBeHidden();
+});
+
 test('no connection: says so and stays on the form', async ({ page }) => {
   await open(page, {});
   await page.fill('#gLogin', 'boss@x.com'); await page.fill('#gPass', 'good-pass'); await page.click('#gBtn');
