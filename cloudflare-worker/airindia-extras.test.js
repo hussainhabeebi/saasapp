@@ -958,8 +958,8 @@ describe('AI flight label', ()=>{
     try{
       await h.say('Hi');h.ai=ai({product:'stays',topic:'camping stay',items:['Year End Farm Trip','DESERT NIGHT TENTS','Invented Resort']});
       const r=await h.say('Any stays available today\nCamping');
-      assert.equal(r.turn.text,"Here's what we have 👇");
-      assert.equal(r.turn.sentText,"Hi 👋 Here's what we have 👇",'Chats keeps the text that was sent');
+      assert.equal(r.turn.text,"Here's what we have 👇\nTap *View list* for details.");
+      assert.equal(r.turn.sentText,"Hi 👋 Here's what we have 👇\nTap *View list* for details.",'Chats keeps the text that was sent');
       assert.ok(!h.cw.some(x=>/Invented/.test(x)));
     }finally{h.done();}
     const n=await quick();
@@ -1019,6 +1019,22 @@ describe('AI flight label', ()=>{
         if(split){const r2=await h.say('Ajman');assert.notEqual(r2.turn?.text,'How can we help you? 🙂');assert.doesNotMatch(r2.turn?.text||'',/where from/i);}
       }finally{h.done();}
     }
+  });
+  test('the video: "Farms" → every farm in the catalogue, with place, nights and price', async()=>{
+    const P=[['DESERT SAFARI-35 AED','DUBAI',35],['Ajman Farm Helio','Ajman',150,1,'farm'],['MASAFI FARM STAY','MASAFI',150,1],['SALALAH NEW YEAR TRIP','SALALAH',999,4]]
+      .map(([name,destination,sell_price,nights,keywords],i)=>({Id:i+1,client_id:7,name,destination,sell_price,nights,keywords,currency:'AED',status:'active'}));
+    const h=await withPackages(P);
+    try{
+      await h.say('menu');
+      for(const t of ['Farms','farm','Farm house?','Farms available today?']){
+        const m0=h.meta.length;await h.say(t);
+        const rows=h.lists(m0)[0].action.sections[0].rows;
+        assert.deepEqual(rows.map(r=>r.title),['Ajman Farm Helio','MASAFI FARM STAY'],t);
+        assert.match(rows[1].description,/MASAFI · 1N · from AED 150/);
+      }
+      // Named exactly → that one's details straight away.
+      assert.match(JSON.stringify([(await h.say('Masafi farm stay')).turn.text,h.cw,h.meta]),/MASAFI FARM STAY/);
+    }finally{h.done();}
   });
   test('nothing listed → "our team will connect with you", not silence and not the flight question', async()=>{
     const h=await quick({client:{lt_airindia_match_language:false}});

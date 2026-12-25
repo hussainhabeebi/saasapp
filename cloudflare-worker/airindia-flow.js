@@ -694,7 +694,7 @@ const MATCH_FILLER=new Set(('a an the and or of to in on at for from with by is 
   'pls plz please kindly details detail info information price prices rate rates cost how much what which when where any available availability '+
   'send share give tell want need like book booking about package packages tour tours trip trips holiday holidays visa visas umrah group groups fare fares '+
   'ticket tickets plan plans offer offers new hi hello sir madam bro ok okay yes no can could will would should get show more full day days night nights '+
-  'person per pax adult adults child children kid kids cheap cheapest best rent rental car cars service services '+
+  'stay stays staying person per pax adult adults child children kid kids cheap cheapest best rent rental car cars service services '+
   // Everyday chat words: "I will call back", "in a meeting", "busy now" never name a product,
   // even when an agency typed one of them into a package's keywords ("call us", "meeting point").
   'call calls calling called back later busy meeting now today tomorrow tonight morning evening time free wait waiting reach reached '+
@@ -723,9 +723,12 @@ function editDistance(a,b){
   }
   return d[a.length][b.length];
 }
+// "farms" and "farm", "safaris" and "safari" are the same word, not a misspelling.
+const mStem=w=>w.length>=5&&/[^s]s$/.test(w)?w.replace(/(?<=ss|sh|ch|x)es$|s$/,''):w;
+const sameWord=(a,b)=>a===b||mStem(a)===mStem(b);
 // 1 = the same word, 0.8 = a likely misspelling (1 edit from 4 letters, 2 from 8), else 0.
 function wordScore(w,t){
-  if(w===t) return 1;
+  if(sameWord(w,t)) return 1;
   if(w.length<4||t.length<4) return 0;
   if((w.length>=5&&t.startsWith(w))||(t.length>=5&&w.startsWith(t))) return 0.8;
   const dist=editDistance(w,t);
@@ -734,6 +737,9 @@ function wordScore(w,t){
 export function airMatchCatalogue(entries, text){
   const said=[...new Set(mWords(text).filter(w=>!MATCH_FILLER.has(w)))];
   if(!said.length) return null;
+  // The message is just the word (or two): "Farms", "farm house?" — then a 4-letter word of an item's
+  // name counts too, so every farm is found, not only the ones with "farm" as a keyword.
+  const minLen=said.length<=2?4:5;
   const scored=[];
   for(const e of entries||[]){
     const terms=(e.terms&&e.terms.length?e.terms:[e.title]).map(t=>mWords(t).filter(w=>!MATCH_FILLER.has(w))).filter(t=>t.length);
@@ -747,7 +753,7 @@ export function airMatchCatalogue(entries, text){
       if(!hits||!wordHit) continue;
       // A place / name word of 5+ letters said on its own ("sharjah" in "SALAM AIR SHARJAH",
       // or misspelt: "safri") is enough to be a candidate.
-      const longExact=tw.some(t=>t.length>=5&&said.includes(t));
+      const longExact=tw.some(t=>t.length>=minLen&&said.some(w=>sameWord(w,t)));
       const longFuzzy=tw.some(t=>t.length>=5&&said.some(w=>wordScore(w,t)>0));
       termBest=Math.max(termBest,sum/tw.length,longExact?0.6:longFuzzy?0.5:0);
     }
@@ -761,14 +767,14 @@ export function airMatchCatalogue(entries, text){
     }
     // Every word of its title was said (exactly): the customer named this very item.
     const titleWords=mWords(e.title).filter(w=>!MATCH_FILLER.has(w));
-    const titleFull=titleWords.length>0&&titleWords.every(t=>said.includes(t));
+    const titleFull=titleWords.length>0&&titleWords.every(t=>said.some(w=>sameWord(w,t)));
     // Words of the item's own names (title, name, destination — not the agency's free-typed
     // keywords). A match made only of keyword words is clear only when a keyword word of 5+ letters
     // ("safari", "kalba") or two of them were said exactly; otherwise the customer is asked.
     const kw=new Set((e.keywords||[]).map(k=>mNorm(k)));
     const core=new Set((e.terms&&e.terms.length?e.terms:[e.title]).filter(t=>!kw.has(mNorm(t))).concat(e.title).flatMap(t=>mWords(t)));
-    const exactWords=said.filter(w=>all.includes(w));
-    const strong=exactWords.some(w=>core.has(w)||w.length>=5)||exactWords.length>=2;
+    const exactWords=said.filter(w=>all.some(t=>sameWord(w,t)));
+    const strong=exactWords.some(w=>[...core].some(t=>sameWord(w,t))||w.length>=5)||exactWords.length>=2;
     scored.push({e,covered,exactHits,termBest,titleFull,anyFuzzy,strong});
   }
   if(!scored.length) return null;

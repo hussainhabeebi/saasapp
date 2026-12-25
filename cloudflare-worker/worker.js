@@ -34656,7 +34656,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     const cache=new Map(),out=[];
     for(const source of Object.keys(LT_PORTAL_SOURCES)){
       const rows=await ltPortalListings(env,c,clientId,source,cache).catch(()=>[]);
-      for(const r of rows)out.push({source,id:r.id,title:r.title,terms:r.terms||[r.title],keywords:r.keywords||[]});
+      for(const r of rows)out.push({source,id:r.id,title:r.title,description:r.description||'',terms:r.terms||[r.title],keywords:r.keywords||[]});
     }
     return out;
   };
@@ -34675,10 +34675,15 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     if(keep.lastItem&&airChatOngoing(st,state.lastMsgAt)&&AIR_BACK_REF.test(text))return null;
     await airSave(env,clientId,phone,{...keep,t:stamp});
     const q=airMatchQuestion(m.options,m.typo);
-    const rows=m.options.map(o=>({title:o.title,value:`${LT_PORTAL_PREFIX}${o.source}:${o.id}`}));
-    if(rows.length<=2)rows.push({title:'📋 Menu',value:`${AIR_PREFIX}menu`});
-    const interactive=rows.length>3?{type:'list',body:{text:q},action:{button:'Choose',sections:[{title:'Did you mean',
-      rows:rows.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24)}))}]}}:null;
+    return itemsTurn(q,m.options);
+  };
+  // Catalogue items to choose from: one → buttons; more → a list with each one's place, nights and
+  // price as saved in the catalogue (buttons cut the names and show no details).
+  const itemsTurn=(q,items)=>{
+    const rows=items.slice(0,10).map(o=>({title:o.title,value:`${LT_PORTAL_PREFIX}${o.source}:${o.id}`,description:o.description||''}));
+    if(rows.length===1)rows.push({title:'📋 Menu',value:`${AIR_PREFIX}menu`});
+    const interactive=items.length>1?{type:'list',body:{text:q},action:{button:'View list',sections:[{title:'Options',
+      rows:rows.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24),...(o.description?{description:engineTruncateButtonTitle(o.description,72)}:{})}))}]}}:null;
     return {turn:{...base,text:q,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,q,rows,interactive?{interactive}:{})}};
   };
   // A route is known: what is still missing is asked, or the flights are searched.
@@ -34910,9 +34915,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
         if(hit.length===1)return portalTurn(hit[0].source,hit[0].id);
         if(hit.length){
           await airSave(env,clientId,phone,{...keep,t:stamp,asked:product||hit[0].source,askedAt:stamp});
-          const q='Here\'s what we have 👇',rows=hit.map(o=>({title:o.title,value:`${LT_PORTAL_PREFIX}${o.source}:${o.id}`}));
-          const interactive=rows.length>3?{type:'list',body:{text:q},action:{button:'View list',sections:[{title:'Options',rows:rows.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24)}))}]}}:null;
-          return {turn:{...base,text:q,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,q,rows,interactive?{interactive}:{})}};
+          return itemsTurn('Here\'s what we have 👇\nTap *View list* for details.',hit);
         }
       }
       if(!src&&product&&!ai?.known&&LT_PORTAL_SOURCES[product]&&!(keep.lastItem&&airChatOngoing(st,state.lastMsgAt))){const t=await catalogueTurn(product);if(t)return t;}
