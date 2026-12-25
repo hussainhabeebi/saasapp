@@ -209,3 +209,14 @@ the Worker once per session when online — not live, not on a timer. With an ov
 device, Home never downloads the lead list (`_leadsNeeded` in dashboard.html): the first other page,
 or a lead opened from anywhere, loads it as before. The first open after the update still loads
 leads once (no saved overview yet). Travel accounts land on their own Travel Home (unchanged).
+
+## Light lead refresh (GET /leads/changes, dashboard _leadsDelta)
+
+After one full read of the lead list, the dashboard's refreshes (60 s poll past the 5-min cache,
+live updates, back to the tab) ask `GET /leads/changes?since=<cursor>` for the ids written / removed
+since the last check, then fetch only those leads by Id through the normal lead list (so staff
+visibility applies: an id asked for but not returned leaves that person's list). D1 marks each write
+in `leads_d1.changed_at` (indexed per account) and each delete in `leads_d1_removed` (kept 7 days).
+The full read still runs at first open, every 30 minutes, and when the Worker answers `{full:true}`
+(over 1,500 changes, cursor older than ~a week, account not on D1, D1-only mode off). A busy server
+(5xx / timeout) leaves the list as it is until the next refresh — never a full reload.

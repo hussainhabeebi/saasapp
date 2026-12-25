@@ -100,7 +100,7 @@ import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
-import {ldSavedColumns,ldClientReady,ldRecent,ldDuplicatePhones,ldCopyQueue,ldSetMode,ldMode,ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor,ldFallbackList, ldIsRefusal, ldQueueRefused, ldReviveFailed, ldClearMisses, ldFindByPhoneTail, ldRemoveLead} from './leads-d1.js';
+import {ldSavedColumns,ldClientReady,ldRecent,ldDuplicatePhones,ldCopyQueue,ldSetMode,ldMode,ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor,ldFallbackList, ldIsRefusal, ldQueueRefused, ldReviveFailed, ldClearMisses, ldFindByPhoneTail, ldRemoveLead, ldChanges} from './leads-d1.js';
 import {plPark,plParkMessage,plDrain,plPendingCount,plPeek} from './pending-leads.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
@@ -61158,6 +61158,18 @@ async function handleHomeSummary(request, env, url){
   return new Response(body, {headers:{'Content-Type':'application/json', 'x-home-snapshot':'built'}});
 }
 
+// GET /leads/changes?since=<cursor> — the dashboard's light refresh: ids of the account's leads
+// written / removed since its last check (it then reads only those, through the lead list, so
+// staff visibility still applies). {full:true}: read the whole list as before (leads not on D1,
+// D1 not the store, too many changes or a cursor too old). No since → a fresh cursor only.
+async function handleLeadChanges(request, env, url){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const cid=Number(payload.cid);
+  if(!env.DB || !cid || await ldMode(env)==='off' || !await ldClientReady(env, cid)) return json({full:true});
+  return json(await ldChanges(env, cid, url.searchParams.get('since')||''));
+}
+
 /* ── Scheduled NocoDB copy (nc-copy.js, Phase 6A) ──
    The four queues of changes for NocoDB are sent only during a copy window (nightly by default,
    wrangler NC_COPY_MODE="scheduled"; Admin → Tools → NocoDB copy). */
@@ -61346,6 +61358,7 @@ export default {
       else if(url.pathname==='/session/auto-provision' && request.method==='POST'){ res=await handleAutoProvision(request, env); }
       else if(url.pathname==='/session/me' && request.method==='GET'){ res=await handleSessionMe(request, env); }
       else if(url.pathname==='/home/summary' && request.method==='GET'){ res=await handleHomeSummary(request, env, url); }
+      else if(url.pathname==='/leads/changes' && request.method==='GET'){ res=await handleLeadChanges(request, env, url); }
       else if(url.pathname==='/voice/settings' && request.method==='GET'){ res=await handleVoiceSettingsGet(request, env); }
       else if(url.pathname==='/voice/settings' && request.method==='POST'){ res=await handleVoiceSettingsUpdate(request, env); }
       else if(url.pathname==='/voice/logs' && request.method==='GET'){ res=await handleVoiceLogs(request, env); }
