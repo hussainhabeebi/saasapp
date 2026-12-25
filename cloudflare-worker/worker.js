@@ -4900,11 +4900,13 @@ export async function engineEarlyInbound(env, c, body, parsed, {findLead=(env, c
 // together from the phone share one, and every one after the first was silently ignored. A message
 // with its own id (Chatwoot's or WhatsApp's) that clashed with a DIFFERENT message moves on by a
 // millisecond; the same message again still adds nothing. Returns the insert's result, or null.
-async function leadMessageClashInsert(env, leadId, clientId, msg, v2){
+// `early`: a text shown on arrival has no id of its own, but engineEarlyInbound has already ruled out
+// a repeat, so it moves on too (else a text landing in the same millisecond as a photo is lost).
+async function leadMessageClashInsert(env, leadId, clientId, msg, v2, early=false){
   const m=leadMessageNormalize(msg);
   const cw=Number(m?.cw_id||m?.attachment?.cw_id)||0, wa=String(m?.wamid||m?.attachment?.wamid||'');
   const base=Date.parse(m?.ts||'');
-  if(!(cw||wa)||!Number.isFinite(base)) return null;
+  if(!(cw||wa||early)||!Number.isFinite(base)) return null;
   const obj=v=>{ try{ return JSON.parse(v||'{}')||{}; }catch(e){ return {}; } };
   const files=a=>JSON.stringify([a?.url||'', a?.lat??'', a?.lng??'', a?.phone||'']);
   let ts=m.ts;
@@ -4929,7 +4931,7 @@ export async function d1InsertLeadMessage(env, leadId, clientId, msg){
   if(!Number(leadId)) return null;
   // The customer's text was already put in the thread the moment it arrived (engineEarlyInbound):
   // the bot turn's own copy of it is not written a second time.
-  const waitForTurn=msg?.early==='wait';
+  const waitForTurn=msg?.early==='wait', early=!!msg?.early;
   if(msg?.early) msg={...msg, early:undefined};
   else{
     const mark=msg?.role==='user'?await engineEarlyNewByLead(env, leadId):null;
@@ -4947,7 +4949,7 @@ export async function d1InsertLeadMessage(env, leadId, clientId, msg){
   let res=null;
   try{ res=await leadMessageStmt(env, leadId, clientId, msg, v2)?.run(); }
   catch(e){ if(v2){ try{ await leadMessageStmt(env, leadId, clientId, msg, false)?.run(); }catch(e2){} } }
-  if(res&&!res.meta?.changes) try{ res=await leadMessageClashInsert(env, leadId, clientId, msg, v2)||res; }catch(e){}
+  if(res&&!res.meta?.changes) try{ res=await leadMessageClashInsert(env, leadId, clientId, msg, v2, early)||res; }catch(e){}
   // Chats v2 list row + live delta — only when a row actually landed (not a replayed duplicate).
   if(v2&&res?.meta?.changes){
     try{ await chatsV2AfterInsert(env, leadId, clientId, {...leadMessageNormalize(msg), ts:msg.ts||new Date().toISOString()}, res.meta.last_row_id, {broadcast:engineBroadcastUpdate}); }catch(e){}

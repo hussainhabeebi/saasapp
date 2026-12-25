@@ -15,6 +15,10 @@ const UO = 'file://' + path.resolve(__dirname, '../umrah-ops.html') + '?client=7
 const TA = 'file://' + path.resolve(__dirname, '../travel-agency.html') + '?client=7&token=boss@x.com&tab=modules';
 const ids = { packages: 'tp', bookings: 'tb', cases: 'tc', itineraries: 'ti', umrah_groups: 'tu' };
 
+// The Departures list starts from today, so trips are dated relative to it (fixed dates expire).
+const inDays = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+const fdate = iso => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
+
 function d1() {
   const db = new DatabaseSync(':memory:');
   const norm = a => a.map(v => v === undefined ? null : typeof v === 'boolean' ? (v ? 1 : 0) : v);
@@ -83,15 +87,15 @@ test('departure → family booking with a free child → payment → visa queue 
   // New departure with a 25-seat VIP bus.
   await page.click('text=🚌 Departures');
   await page.click('button:has-text("+ New departure")');
-  const f = page.locator('#depF');
+  const f = page.locator('#depF'), depart = inDays(30);
   await f.locator('[name=package]').selectOption('7 days VIP');
-  await f.locator('[name=depart_date]').fill('2026-12-19');
-  await f.locator('[name=return_date]').fill('2026-12-25');
+  await f.locator('[name=depart_date]').fill(depart);
+  await f.locator('[name=return_date]').fill(inDays(36));
   await f.locator('[name=rate_adult]').fill('850');
   await f.locator('[name=visa_rate]').fill('450');
   await f.locator('.busrow [name=bus_type]').selectOption('vip');
   await page.click('#modal button:has-text("Save")');
-  await expect(page.locator('#app')).toContainText('7 days VIP · 19 Dec 2026');
+  await expect(page.locator('#app')).toContainText('7 days VIP · ' + fdate(depart));
   await expect(page.locator('#app')).toContainText('25 free of 25');
   // Family of four, one child free.
   await page.click('button:has-text("+ New booking")');
@@ -139,7 +143,7 @@ test('departure → family booking with a free child → payment → visa queue 
   const dl = page.waitForEvent('download');
   await page.click('button:has-text("⬇️ Excel")');
   const file = await dl;
-  expect(file.suggestedFilename()).toBe('manifest-2026-12-19-7_days_VIP.xlsx');
+  expect(file.suggestedFilename()).toBe(`manifest-${depart}-7_days_VIP.xlsx`);
 });
 
 test.describe('travel workspace nav', () => {
@@ -259,6 +263,7 @@ function xlsx(rows) {
   return Buffer.concat([...parts, cd, end]);
 }
 
+// Already departed: revenue is recognised and the cancellation policy is at 100%.
 async function newDeparture(page) {
   await page.click('text=🚌 Departures');
   await page.click('button:has-text("+ New departure")');
@@ -410,7 +415,7 @@ test('Import template round-trips, and duplicate passports are flagged before im
   // On another upcoming trip the same passport is a warning only.
   await page.click('button:has-text("← All departures")');
   await page.click('button:has-text("+ New departure")');
-  await page.locator('#depF [name=depart_date]').fill('2027-01-10');
+  await page.locator('#depF [name=depart_date]').fill(inDays(60));
   await page.click('#modal button:has-text("Save")');
   await expect(page.locator('#app')).toContainText('free of');
   await page.click('button:has-text("Import sheet")');

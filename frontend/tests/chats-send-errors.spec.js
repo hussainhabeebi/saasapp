@@ -86,6 +86,7 @@ test('a customer-side refusal (24-hour window) is not resent when the banner cle
   let alert = ALERT;
   const { calls } = await open(page, {
     alert,
+    messages: [{ role: 'assistant', content: 'Hi from us', ts: minsAgo(30) }], // the customer has not written, so the refusal is true
     recheck: () => null,
     send: route => route.fulfill({ status: 422, json: { error: 'x', detail: { kind: 'customer', title: '24-hour window closed', fix: 'Send an approved template instead.', action: 'template', raw: 'Re-engagement message · (code 131047)' } } }),
   });

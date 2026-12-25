@@ -153,11 +153,14 @@ test('admin billing console: KPIs, filters, manage a Razorpay subscription, manu
   await page.locator('#billing-row-7').getByRole('button', { name: 'Manage' }).click();
   await expect(page.locator('#bill-overlay')).toBeVisible();
   await expect(page.locator('#bm-events')).toContainText('subscription.charged');
+  // Home may have loaded the overview as well, so count from here.
+  const overviews = () => calls.filter((c) => c.path === '/admin/billing/overview').length;
+  const before = overviews();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   await page.locator('#ui-dlg-ok').click();
   await expect.poll(() => calls.find((c) => c.path === '/admin/razorpay/subscription')?.body).toEqual({ client_id: 7, action: 'pause' });
   // The modal re-renders with fresh data after the action.
-  await expect.poll(() => calls.filter((c) => c.path === '/admin/billing/overview').length).toBe(2);
+  await expect.poll(overviews).toBe(before + 1);
   await expect.poll(() => calls.filter((c) => c.path === '/admin/billing/events').length).toBe(2);
 
   await page.locator('#bm-tier').selectOption('standard');
