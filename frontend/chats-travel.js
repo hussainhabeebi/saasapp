@@ -835,7 +835,7 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
   }
   function accPaint(l){
     if(typeof current==='undefined'||!current||String(current.Id)!==String(l.Id)) return;
-    const el=document.querySelector('#infoPanel .tv-acc'); if(el&&!el.contains(document.activeElement)) el.innerHTML=accHtml(l);
+    const el=document.querySelector('#infoPanel .tv-acc'); if(el&&!el.contains(document.activeElement)){ const keep=openForms(el); el.innerHTML=accHtml(l); keep(el); }
   }
   function accHtml(l){
     const a=acc[String(l.Id)];
@@ -994,9 +994,22 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
       try{ toast(r.alert_sent?`↪ ${r.to} has been alerted — check the customer's message and press Send`:`↪ Transferred, but ${r.to} was not alerted: ${r.alert_detail}`); }catch(_){}
     }catch(x){ err.textContent=x?.message||'Could not transfer.'; btn.disabled=false; }
   }
+  // The panel repaints whenever trips, accounts or the chat list refresh. A form someone has started
+  // typing in (quote, transfer, payment) is carried over as it is, with the cursor, never blanked.
+  const formKey=f=>f.classList.contains('tv-tr')?'transfer':'pay'+(f.querySelector('[data-c="acc-save"]')?.dataset.trip||'')+(f.querySelector('[data-c="q-save"]')?'quote':'');
+  function openForms(root){
+    const at=document.activeElement, was=new Map([...(root?.querySelectorAll('.tv-q')||[])].map(f=>[formKey(f),{f, dirty:!!f.dataset.dirty, at:f.contains(at)?at:null}]));
+    return now=>now.querySelectorAll('.tv-q').forEach(n=>{
+      const o=was.get(formKey(n)); if(!o) return;
+      if(o.dirty) n.replaceWith(o.f);
+      if(o.at) (o.dirty?o.at:n.querySelector('.'+(o.at.classList[0]||'none')))?.focus({preventScroll:true});
+    });
+  }
+  let extraBox=null;
   function paintInfoExtras(){
     const p=document.getElementById('infoPanel'), l=typeof current!=='undefined'?current:null;
     if(!p||!l||p.classList.contains('hidden')) return;
+    const keep=openForms(extraBox?.dataset.lead===String(l.Id)?extraBox:null);
     p.querySelector('.tv-extra')?.remove();
     const list=leadTrips(l), b=primary(l), cs=leadCases(l), nm=(typeof who==='function'?who(l):l.Name)||'Customer';
     let ig=false; try{ ig=isIg(l); }catch(_){}
@@ -1025,10 +1038,12 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
       <div class="tv-sec"><h4>Tags (${tags.length})</h4><a data-c="tag">Add new</a></div>
       ${tags.length?`<div class="tv-tags">${tags.map(t=>`<span>${e(t)}</span>`).join('')}</div>`:'<div class="tv-none">No tags</div>'}`;
     const head=p.querySelector('.info-head');
-    const box=document.createElement('div'); box.className='tv-extra'; box.innerHTML=html;
+    const box=document.createElement('div'); box.className='tv-extra'; box.dataset.lead=String(l.Id); box.innerHTML=html; extraBox=box;
     if(head) head.insertAdjacentElement('afterend',box); else p.insertBefore(box,p.firstChild);
+    keep(box);
     paintConv();
     accLoad(l);
+    box.oninput=ev=>{ const f=ev.target.closest('.tv-q'); if(f) f.dataset.dirty='1'; };
     box.onchange=ev=>{ if(ev.target.matches('.tv-lst select')) statusPicked(l,ev.target); else if(ev.target.matches('.t-who')) transferPicked(ev.target); };
     box.onclick=ev=>{
       const t=ev.target.closest('[data-t]'); if(t){ goParent('openTrip',{tripId:t.dataset.t,leadId:l.Id}); return; }
