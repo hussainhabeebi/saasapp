@@ -256,10 +256,85 @@ export function airParseTyped(text, today=new Date()){
   if(/[?？]/.test(s)&&!f.date&&!/\b(?:flights?|tickets?|fares?)\b/i.test(s)) return null; // "do you fly CCJ to DXB?" is a question
   return f;
 }
+// "tkt", "tikt", "flght" → the word they meant, so a misspelt flight question is still one.
+export function airFixFlightWords(text){
+  return String(text||'').replace(/\b(?:tkts|tickts|tikets|tickets?s|tikts)\b/gi,'tickets').replace(/\b(?:tkt|tikt|tickt|tiket|tikket|ticke|tcket|ticet|tickat|tikkat)\b/gi,'ticket')
+    .replace(/\b(?:flights?s|flghts|fligts|flites|flihgts)\b/gi,'flights').replace(/\b(?:flght|fligt|flite|filght|flight|flihgt|fligh|flght|flait)\b/gi,'flight');
+}
+// Every place a message names, in order: [{v, at, end}]. isPlace must be exact (no fuzzy matching:
+// this reads free text). A Manglish ending is dropped ("dubaiyilekk" → "dubai").
+const MANGLISH_END=/(?:y?il(?:ek?k?u?)?|lek?k?u?)$/i;
+function airPlacesIn(text, isPlace){
+  const t=String(text||''),w=[...t.matchAll(/[\p{L}\p{M}]+/gu)].map(m=>({v:m[0],at:m.index,end:m.index+m[0].length})),out=[];
+  for(let i=0;i<w.length;i++) for(let n=1;n<=3&&i+n<=w.length;n++){
+    const last=w[i+n-1],v=t.slice(w[i].at,last.end);
+    if(!/^[\p{L}\p{M}]+(?: +[\p{L}\p{M}]+)*$/u.test(v)) break;
+    const bare=n===1&&v.length>6?v.replace(MANGLISH_END,''):v;
+    const hit=isPlace(v)?v:bare!==v&&isPlace(bare)?bare:'';
+    if(!hit) continue;
+    // "go abu dhabi" only counts from "abu".
+    if(n>1&&isPlace(t.slice(w[i+1].at,last.end))) break;
+    out.push({v:hit,at:w[i].at,end:last.end}); i+=n-1; break;
+  }
+  return out;
+}
+// Travel wording that is not a flight search: the catalogues, the AI or the team answer these.
+const AIR_NOT_SEARCH=/\b(?:baggage|luggage|kgs?|check[\s-]?in|documents?|passport|visas?|packages?|tours?|hotels?|cancel\w*|refund\w*|reschedul\w*|pnr|status|delay\w*|transit|layover|meals?|insurance|umrah?|bus|train|taxi|cabs?|office|branch|address|payment|paid|invoice)\b/i;
+const AIR_PRICE_WORD=/\b(?:rates?|prices?|costs?|how\s+much|cheap\w*|lowest|seats?|available|availability|ethra\w*|ethre\w*|kitna|undo)\b/i;
+const AIR_TRAVEL_VERB=/\b(?:fly(?:ing)?|(?:want|need|have|like|plan(?:ning)?|looking)\s+to\s+(?:go|travel|fly|come|reach)|travel(?:ling|ing)?\s+to|going\s+to|go\s+to|pokan\w*|povan\w*)\b/i;
+// "Kochi Dubai 25 Jan", "Dubai to Kochi rate?", "Kochi to Dubai" → {origin, destination}, or null.
+// Without a "to" between them the two places need a date, travellers, a price or a flight word (or
+// nothing else in the message), and neither may be a country ("Dubai UAE").
+export function airRouteIn(text, isPlace=()=>false, {isCountry=()=>false,today=new Date()}={}){
+  const t=airFixFlightWords(text).replace(/\([^)]*\)/g,' ').replace(/[ \t]+/g,' ');
+  if(AIR_NOT_SEARCH.test(t)&&!airIsFlightAsk(t)) return null;
+  const list=airPlacesIn(t,isPlace);
+  for(let i=0;i+1<list.length;i++){
+    const a=list[i],b=list[i+1],mid=t.slice(a.end,b.at).trim().toLowerCase();
+    if(a.v.toLowerCase()===b.v.toLowerCase()) continue;
+    const fwd={origin:airPlace(a.v),destination:airPlace(b.v)};
+    if(/^(?:(?:airport|y?il|l)\s+)?(?:to|→|->|–>|>|to the)$/.test(mid)) return fwd;
+    if(mid==='from') return {origin:airPlace(b.v),destination:airPlace(a.v)};
+    if(!/^[-–—]*$/.test(mid)||isCountry(a.v)||isCountry(b.v)) continue;
+    const rest=(t.slice(0,a.at)+' '+t.slice(b.end)).trim();
+    if(!/[\p{L}\p{N}]/u.test(rest)||airIsFlightAsk(rest)||AIR_PRICE_WORD.test(rest)||airParseDate(rest,today)||airRelativeDate(rest,today)||Object.values(PAX_RE).some(re=>re.test(rest))) return fwd;
+  }
+  return null;
+}
+// A trip to one place without the word flight — "I want to go to Dubai", "Dubai rate", "travel Dubai
+// 5 Jan". Only used once the catalogues and the AI had no answer, so it is never left unanswered.
+// {} or the side named; null when it isn't one.
+export function airTravelAsk(text, isPlace=()=>false, today=new Date()){
+  const t=airFixFlightWords(text).replace(/\([^)]*\)/g,' ');
+  if(AIR_NOT_SEARCH.test(t)||airCatalogueAsk(t)||airIsChatReply(t)) return null;
+  const list=airPlacesIn(t,isPlace);
+  if(!list.length) return null;
+  if(!(airIsFlightAsk(t)||AIR_PRICE_WORD.test(t)||AIR_TRAVEL_VERB.test(t)||airParseDate(t,today))) return null;
+  if(list.length>1) return {};
+  const v=airPlace(list[0].v);
+  return /\bfrom\s+(?:the\s+)?$/i.test(t.slice(0,list[0].at))?{origin:v}:{destination:v};
+}
+// "tomorrow", "day after tomorrow" (also "naale", "mattannal") → YYYY-MM-DD, '' when neither.
+export function airRelativeDate(text, today=new Date()){
+  const t=String(text||''),iso=today.toISOString().slice(0,10);
+  if(/\bday\s+after\s+tom+or+ow\b|\bmattann?aa?l\b|മറ്റന്നാൾ/i.test(t)) return airShiftDate(iso,2);
+  return /\b(?:tom+or+ow|tmrw|tmw|naa?le)\b|നാളെ/i.test(t)?airShiftDate(iso,1):'';
+}
+// Words around a place that are never part of its name ("how much to dubai", "kochi tomorrow").
+const SIDE_NOISE=new Set(('hi hello hey sir madam bro dear please pls plz kindly ok okay thanks thank you i we me my need want book booking looking for from to the a an any is are there do have get give send check show '+
+  'how much what whats rate rates price prices cost fare fares cheap cheapest lowest seat seats available availability ticket tickets flight flights fly flying go going travel travelling one way oneway round trip return '+
+  'on in at by with and today tomorrow tmrw tonight next this week month morning evening night date').split(' '));
+function airTidySide(v){
+  const w=String(v||'').trim().split(/\s+/).filter(Boolean);
+  while(w.length&&SIDE_NOISE.has(w[0].toLowerCase())) w.shift();
+  while(w.length&&SIDE_NOISE.has(w.at(-1).toLowerCase())) w.pop();
+  return airPlace(w.join(' '));
+}
 // A message about flights that the flow must answer (never the out-of-scope silence): a flight /
 // ticket / fare question, or a route typed ("AUH to KUT").
 export function airIsFlightAsk(text){
-  const t=String(text||'');
+  const t=airFixFlightWords(text);
+  if(/तिकट|टिकट|फ्लाइट|फ़्लाइट|تذكرة|تذاكر|طيران/.test(t)) return true;
   if(/\b(?:flights?|tickets?|air\s*fares?|fares?|airline|one[\s-]?way|round[\s-]?trip|return\s+ticket)\b|ടിക്കറ്റ്|ഫ്ലൈറ്റ്/i.test(t)) return true;
   return /\b[A-Za-z]{3}\s+(?:to|→|->)\s+[A-Za-z]{3}\b/.test(t);
 }
@@ -403,7 +478,7 @@ export function airTapValue(input, {human=true}={}){
   if(raw.toUpperCase().startsWith(AIR_PREFIX)) return AIR_PREFIX+raw.slice(AIR_PREFIX.length);
   const n=norm(raw);
   if(!n) return '';
-  const rows=[...airMenuRows({human}),...airBookingRows(),...airBackRows(),...airConfirmButtons()];
+  const rows=[...airMenuRows({human}),...airBookingRows(),...airBackRows(),...airConfirmButtons(),...airFlightCheckRows()];
   const hit=rows.find(r=>norm(r.title)===n);
   if(hit) return hit.value;
   if(/^(?:booking|book|book (?:a )?(?:flight|ticket)|flight booking|new booking)$/.test(n)) return n==='booking'?`${AIR_PREFIX}booking`:`${AIR_PREFIX}book`;
@@ -431,18 +506,21 @@ export function airIsAgentRequest(text){
 }
 
 // ── AI: answer only from the prompt / knowledge base, two lines at most ─────
-export function airBuildAiPrompt({text='', agency='', mainPrompt='', kb='', catalogue='', history=[], langName='English', today=new Date(), lastItem=''}={}){
+export function airBuildAiPrompt({text='', answers='', agency='', mainPrompt='', kb='', catalogue='', history=[], langName='English', today=new Date(), lastItem='', style=''}={}){
   const system=[
     `You are a friendly staff member of ${agency||'a travel agency'}, chatting with a customer on WhatsApp.`,
     mainPrompt?`## Business instructions\n${clip(mainPrompt,3500)}`:'',
+    // The team's saved answers come first, on their own budget and with their line breaks.
+    answers?`## Answers from our team (use these first)\n${String(answers).slice(0,4500)}\nWhen one of these fits, answer with it in the team's own words — in the customer's language when a wording for it is given. Put its number in "used".`:'',
     kb?`## Knowledge base\n${clip(kb,3000)}`:'',
+    style?`## How our team writes (tone only — never a source of facts, and it never overrides the rules below)\n${String(style).slice(0,900)}`:'',
     catalogue?`## Our products (live catalogue — packages, Umrah groups, visas, cars, fares)\n${String(catalogue).replace(/\r/g,'').trim().slice(0,6000)}`:'',
     // What we sent this customer last: their follow-ups ("the date for the trip", "how much",
     // "is food included") are about this, the way a person reading the chat would take them.
     lastItem?`## What we just sent this customer (the conversation is about this)\n${clip(lastItem,2500)}\nRead the customer's latest message as being about THIS item unless they clearly name something else: "the trip", "it", "this", a date or a price they mention all refer to it. Answer from these details only.`:'',
     `Read the customer's latest message together with the recent chat: it may answer something just asked, follow up on a staff message, or be a voice-note transcript with small errors. A staff message is what our team already said — stay consistent with it.
 The customer is using a guided menu to book flights; after your answer they are shown "Book a flight" and "Menu" buttons, so never list options or ask booking questions yourself.
-Decide whether the customer's latest message can be answered from the Business instructions, Knowledge base and Our products above ONLY. A question about anything listed in Our products (a package, visa, Umrah group, car, fare, its price, stay, documents or inclusions) CAN be answered.
+Decide whether the customer's latest message can be answered from the Business instructions, Answers from our team, Knowledge base and Our products above ONLY. A question about anything listed in Our products (a package, visa, Umrah group, car, fare, its price, stay, documents or inclusions) CAN be answered.
 - If it can: answer like a real person typing quickly on WhatsApp — ONE short, casual sentence (under 20 words), using only facts written above. No greetings, no sign-off, no follow-up question, no lists. Never say you are a bot, AI or assistant.
 - If it can't (the information is not above, or you would have to guess a price, schedule, rule or policy): do not answer — set "known" to false.
 - Be strict: if the message is unclear, half-finished, confusing, a voice-note transcript you can't make sense of, or you are not completely sure what is asked, set "known" to false. Never apologise, never talk about voice notes, photos or technical issues, never ask them to type or resend.
@@ -451,7 +529,9 @@ Decide whether the customer's latest message can be answered from the Business i
 - "topic": always — what the customer asked about, in 2–5 words, in the customer's own wording or plain English (e.g. "Canton Fair details", "visa for Dubai").
 - "kind": what the message is about — "partner" (a travel partner, supplier or another agency doing business with our team: payments or settlements between the businesses, cash to collect, ticket counts they took, PNR lists, a fare forwarded from another agency — not a customer booking their own trip), "business" (anything about travel, our products, prices, bookings, documents, payments, our company), "personal" (chit-chat, a personal or family message, a wrong number, forwards, jokes, spam — nothing to do with our business), or "unclear" (you honestly can't tell which). Use the recent chat to decide.
 - "clarify" and "options": only when kind is "unclear" — one short friendly question to find out what they need (e.g. "Is this about a trip you're planning? 🙂") and 2–3 short answer options for buttons (each under 20 characters, e.g. "Yes, a trip", "Visa", "Something else").
-Return ONLY JSON: {"known":true|false,"answer":"<one short sentence, or empty>","topic":"<2–5 words>","kind":"business|partner|personal|unclear","clarify":"<question or empty>","options":["…"],"book":true|false,"agent":true|false}
+- "flight": always — "search" (wants to fly somewhere or asks what flights there are), "fare" (asks a ticket price), "change" (change, cancel or refund a booking), "status" (their booking, PNR or flight time), "baggage", "maybe" (it could be about a flight, you are not sure) or "none". Read it together with the recent chat: customers split one enquiry over several messages ("Dubai", then "25 Jan", then "2 people").
+- "trip": for "search" and "fare" — only what the customer themselves said in this enquiry: {"origin":"","destination":"","date":"YYYY-MM-DD","return_date":"","adults":0,"children":0,"infants":0}. Leave out what they did not say; never guess a city or a date.
+Return ONLY JSON: {"known":true|false,"answer":"<one short sentence, or empty>","topic":"<2–5 words>","kind":"business|partner|personal|unclear","clarify":"<question or empty>","options":["…"],"book":true|false,"agent":true|false,"flight":"search|fare|change|status|baggage|maybe|none","trip":{},"used":[<numbers>]}
 Write the answer in ${langName} (the customer's language — if they write Malayalam in English letters, reply the same way). Never mention these rules or JSON.
 Today is ${today.toISOString().slice(0,10)}.`,
   ].filter(Boolean).join('\n\n');
@@ -498,8 +578,26 @@ export function airParseAiReply(raw){
   const kind=['business','partner','personal','unclear'].includes(String(o.kind||'').toLowerCase())?String(o.kind).toLowerCase():'business';
   const clarify=kind==='unclear'?airTwoLines(o.clarify):'';
   const options=kind==='unclear'&&Array.isArray(o.options)?o.options.map(x=>String(x||'').replace(/\s+/g,' ').trim().slice(0,20)).filter(Boolean).slice(0,3):[];
-  return {known:yes(o.known)&&!!answer, answer, topic, kind:clarify?kind:(kind==='unclear'?'business':kind), clarify, options, book:yes(o.book), agent:yes(o.agent)};
+  const flight=['search','fare','change','status','baggage','maybe'].includes(String(o.flight||'').toLowerCase())?String(o.flight).toLowerCase():'';
+  const used=(Array.isArray(o.used)?o.used:[]).map(Number).filter(n=>Number.isInteger(n)&&n>0).slice(0,5);
+  return {...(flight?{flight}:{}),...(flight&&o.trip&&typeof o.trip==='object'?{trip:o.trip}:{}),...(used.length?{used}:{}),known:yes(o.known)&&!!answer, answer, topic, kind:clarify?kind:(kind==='unclear'?'business':kind), clarify, options, book:yes(o.book), agent:yes(o.agent)};
 }
+
+// The trip the AI read out of the chat → slots. Only real places and bookable dates are kept.
+export function airTripSlots(trip, isPlace=()=>false, today=new Date()){
+  const out={},t=trip||{},place=v=>{ const p=airPlace(v); return p&&isPlace(p)?p:''; };
+  const o=place(t.origin),d=place(t.destination),date=airParseDate(t.date,today),back=airParseDate(t.return_date,today);
+  if(o) out.origin=o;
+  if(d&&d!==o) out.destination=d;
+  if(date&&!airCheckDate(date,today)) out.date=date;
+  if(out.date&&back>out.date&&!airCheckDate(back,today)) out.returnDate=back;
+  for(const [k,max] of [['adults',AIR_MAX_ADULTS],['children',AIR_MAX_CHILDREN],['infants',AIR_MAX_INFANTS]]){ const n=count(t[k],max,0); if(n) out[k]=n; }
+  return out;
+}
+// Not sure it is about a flight (or the AI is down): one question, two taps — once in 12 hours.
+export const AIR_FLIGHT_CHECK_TEXT='Are you looking for a flight? ✈️';
+export const AIR_FLIGHT_CHECK_GAP_MS=12*60*60*1000;
+export const airFlightCheckRows=()=>[{title:'Yes, a flight',value:`${AIR_PREFIX}book`},{title:'No, something else',value:`${AIR_PREFIX}nothanks`}];
 
 // Steps where the customer is in the middle of a booking: the bot never goes silent there — an
 // answer, or a short nudge, and the step again.
@@ -692,18 +790,22 @@ export function airDecide(state, text, opts={}){
   const portal=/^(TPORTAL|TENQUIRE):([a-z_]+):(.+)$/i.exec(t);
   if(portal) return {type:portal[1].toUpperCase()==='TENQUIRE'?'enquire':'portal',source:portal[2].toLowerCase(),id:portal[3]};
   const tap=airTapValue(t,{human});
+  // ft: the message with Malayalam / Manglish / Hindi / Arabic travel words in English (opts.localText).
+  const ft=opts.localText?String(opts.localText(t)||t):t;
+  const exact={isPlaceExact:opts.isPlaceExact||(()=>false),isCountryName:opts.isCountryName||(()=>false)};
+  const route=tap?null:airRouteIn(ft,exact.isPlaceExact,{isCountry:exact.isCountryName,today});
   // A new chat: a greeting gets the welcome; a person request hands over; a question is answered
   // (the catalogues, then the AI) — never ignored behind a bare welcome.
   if(!st&&!tap){
     if(human&&airIsAgentRequest(t)) return {type:'agent'};
     // "Book me a ticket to Georgia" / "Kochi to Dubai 25 Dec" as the first message: keep what
     // they said, ask the rest.
-    if(airIsFlightAsk(t)||airParseTyped(t,today)){
-      const sl=airParseSlots(t,today,opts.isPlace||(()=>false));
+    if(airIsFlightAsk(ft)||airParseTyped(t,today)||route){
+      const sl=airParseSlots(ft,today,opts.isPlace||(()=>false),exact);
       if(sl.origin&&sl.destination) return {type:'details',details:{adults:1,children:0,infants:0,...sl}};
       if(sl.origin||sl.destination) return {type:'slots',partial:sl};
     }
-    return airIsQuestionLike(t)?{type:'ai',first:true}:{type:'welcome'};
+    return airIsQuestionLike(t)||airIsFlightAsk(ft)||airTravelAsk(ft,exact.isPlaceExact,today)?{type:'ai',first:true}:{type:'welcome'};
   }
   if(tap){
     const [kind,a]=tap.slice(AIR_PREFIX.length).split(':');
@@ -748,7 +850,7 @@ export function airDecide(state, text, opts={}){
   const isPlace=opts.isPlace||(()=>false);
   if(st.details&&['confirm','flights','chosen','portal'].includes(st.step)){
     const ask=airRefineAsk(t);
-    const sl=airParseSlots(t,today,isPlace);
+    const sl=airParseSlots(ft,today,isPlace,exact);
     // "Next day?", "a week later?" → the same trip moved, searched again.
     if(ask?.mode==='shift'&&st.details.date&&!sl.origin&&!sl.destination&&!sl.date) return {type:'details',details:airShiftTrip(st.details,ask.days)};
     // "26 Dec?", "2 adults", "what about Kutaisi?" → the same trip with that changed (a new date
@@ -770,8 +872,8 @@ export function airDecide(state, text, opts={}){
   }
   // Travel details — all at once, or bit by bit: what they said before (st.partial) is kept, and
   // only what is still missing is asked ("a ticket for Georgia" → where from and when?).
-  if(st.step==='form'||st.partial||airIsFlightAsk(t)){
-    const sl=airParseSlots(t,today,isPlace);
+  if(st.step==='form'||st.partial||airIsFlightAsk(ft)||route){
+    const sl=airParseSlots(ft,today,isPlace,exact);
     // A bare place ("Abu Dhabi", "Dubai, 25 Dec") fills the side still open — or picks the city
     // when we asked which one in a country.
     if(!sl.origin&&!sl.destination){
@@ -812,11 +914,14 @@ export function airDecide(state, text, opts={}){
      match_language — every bot message goes in the customer's language
      trip_messages  — check-in reminder the day before departure and a safe-trip note on the day,
                       for bookings the team marked Won / Booked
+     flight_check   — "Are you looking for a flight?" when the bot can't tell (never silence)
+     learn          — staff replies to questions the bot couldn't answer go to 📚 Learned answers,
+                      for a person to approve (airindia-learn.js)
    template / template_lang — an approved WhatsApp template ({{1}} name, {{2}} message) for any of
    these that falls outside WhatsApp's 24-hour window; without one those go to the team instead.
    ═══════════════════════════════════════════════════════════════════════════ */
 export const AIR_PAX_FORM_MODES=['manual','always','off'];
-export const AIR_EXTRA_SWITCHES=['followups','visa_offer','price_alerts','cross_sell','hot_alerts','office_hours','repeat','match_language','trip_messages','staff_quiet','partners','see_more'];
+export const AIR_EXTRA_SWITCHES=['followups','visa_offer','price_alerts','cross_sell','hot_alerts','office_hours','repeat','match_language','trip_messages','staff_quiet','partners','see_more','flight_check','learn'];
 export const AIR_EXTRAS_DEFAULTS={
   ...Object.fromEntries(AIR_EXTRA_SWITCHES.map(k=>[`lt_airindia_${k}`,true])),
   lt_airindia_pax_form:'manual',lt_airindia_office_start:9,lt_airindia_office_end:21,
@@ -904,6 +1009,7 @@ const AIR_COUNTRY_OF={
   JFK:'USA',EWR:'USA',ORD:'USA',IAD:'USA',YYZ:'Canada',SYD:'Australia',MEL:'Australia',ALA:'Kazakhstan almaty',TAS:'Uzbekistan',
   HKG:'Hong Kong',NRT:'Japan',HND:'Japan',ICN:'Korea',MNL:'Philippines',SGN:'Vietnam',HAN:'Vietnam',
 };
+export const airIsKnownCode=v=>String(v||'').toUpperCase() in AIR_COUNTRY_OF;
 // Words to look the destination's visa up by: its code's country, its city, what was typed.
 export function airVisaWords(destination, cityOf=()=>''){
   const d=String(destination||'').trim();
@@ -1054,14 +1160,15 @@ export function airLedgerLine(e){
 // Georgia", "from Kochi"), the dates and the travellers they typed. isPlace(v) says whether words
 // name a place (the worker passes its airport / country lookup). {} when there is nothing.
 const PAX_RE={adults:/(\d{1,2})\s*(?:adults?|adt|pax|persons?|people)\b/i,children:/(\d{1,2})\s*(?:child(?:ren)?|kids?|chd)\b/i,infants:/(\d{1,2})\s*(?:infants?|bab(?:y|ies)|inf)\b/i};
-export function airParseSlots(text, today=new Date(), isPlace=()=>false){
-  const t=String(text||'').replace(/\([^)]*\)/g,' ').replace(/[ \t]+/g,' ').trim();
+export function airParseSlots(text, today=new Date(), isPlace=()=>false, {isPlaceExact=()=>false,isCountryName=()=>false}={}){
+  const t=airFixFlightWords(text).replace(/\([^)]*\)/g,' ').replace(/[ \t]+/g,' ').trim();
   if(!t) return {};
   const out={};
   // A typed route, also inside a question ("do you fly CCJ to DXB?").
   const full=airParseTyped(t,today)||(/[?？]/.test(t)?airParseTyped(t.replace(/[?？]/g,' '),today):null);
-  const tidy=v=>airPlace(String(v||'').replace(/(?:\s+(?:please|pls|plz|bro|sir|dear|thanks|thank you|ok|okay|ticket|tickets|flight|flights))+$/i,'').trim());
-  if(full){ out.origin=tidy(full.origin); out.destination=tidy(full.destination); }
+  const route=airRouteIn(t,isPlaceExact,{isCountry:isCountryName,today});
+  if(route) Object.assign(out,route);
+  else if(full){ const o=airTidySide(full.origin),d=airTidySide(full.destination); if(o) out.origin=o; if(d) out.destination=d; }
   else{
     const PLACE=String.raw`([\p{L}][\p{L} .'-]{1,30}?)`,END=String.raw`(?=\s*(?:[,.?!;]|\b(?:on|from|to|for|in|and|with|by|please|pls|plz|next|this|tomorrow|today)\b|\d|$))`;
     const side=re=>{
@@ -1078,7 +1185,9 @@ export function airParseSlots(text, today=new Date(), isPlace=()=>false){
   const retM=flat.match(/\b(?:return(?:ing)?|coming back|come back|back)\b(?:\s+(?:on|date))?\s*[:\-]?\s*(.+)$/i);
   const outText=retM?flat.slice(0,retM.index):flat;
   const todayIso=today.toISOString().slice(0,10);
-  const date=airParseDate(outText,today)||airParseDayOnly(outText,todayIso);
+  let date=airParseDate(outText,today)||airParseDayOnly(outText,todayIso);
+  // "tomorrow" is a travel date with a place or a flight word, or on its own — not in "I'll tell you tomorrow".
+  if(!date&&(out.origin||out.destination||airIsFlightAsk(t)||t.split(/\s+/).length<=3)&&!airIsChatReply(t)) date=airRelativeDate(outText,today);
   if(date) out.date=date;
   if(retM){ const r=airParseDate(retM[1],today)||airParseDayOnly(retM[1],date||todayIso); if(r) out.returnDate=r; }
   for(const [k,re] of Object.entries(PAX_RE)){ const m=flat.match(re); if(m) out[k]=Number(m[1]); }

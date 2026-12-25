@@ -405,7 +405,8 @@ test('chat replies never send a catalogue item: "I will call back", "Oru meeting
   assert.equal(airMatchCatalogue(E,'Baku')?.sure?.id,'2');
 });
 
-test('typed flight details: brackets, day-only dates, return dates; flight questions are never silent', async()=>{
+test('typed flight details: brackets, day-only dates, return dates; flight questions are never silent', async(t)=>{
+  t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-10T08:00:00Z')}); // "25th" below is 25 Dec
   const { airParseTyped, airPortalLink } = await import('./airindia-flow.js');
   const T=new Date('2026-12-05T10:00:00Z');
   assert.deepEqual(airParseTyped('AUH to KUT ( Georgia) 25th  and return January 2nd',T),{origin:'AUH',destination:'KUT',date:'2026-12-25',adults:1,children:0,infants:0,returnDate:'2027-01-02'});

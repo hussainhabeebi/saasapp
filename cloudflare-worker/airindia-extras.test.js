@@ -739,3 +739,228 @@ describe('refine: worker', ()=>{
     }finally{h.done();}
   });
 });
+
+// ── Flight messages are never missed ────────────────────────────────────────
+describe('flight queries without the word flight, misspelt or in Manglish', ()=>{
+  // Each in a chat that is already open (it saw the menu), with an AI that has no answer.
+  const reads=async(list,{open=true}={})=>{
+    const h=await harness(),out={};
+    try{
+      for(const text of list){
+        h.env.DB.db.exec('DROP TABLE IF EXISTS lt_airindia_state');
+        if(open) await h.say('menu');
+        const r=await h.say(text);
+        const row=h.env.DB.db.prepare('SELECT state_json FROM lt_airindia_state').get();
+        const st=JSON.parse(row?.state_json||'{}'),f=st.details||st.partial||{};
+        out[text]={reply:r?.turn?.text||'',silent:!!r?.silent,trip:`${f.origin||'?'}>${f.destination||'?'}`,date:f.date||'',step:st.step};
+      }
+    }finally{h.done();}
+    return out;
+  };
+  test('a route is read whatever way it is typed', async()=>{
+    const want={'Dubai to Kochi':'Dubai>Kochi','Dubai to kochi rate?':'Dubai>Kochi','Dubai to Kochi how much':'Dubai>Kochi','kochi dubai ticket':'Kochi>Dubai','kochi dubai rate':'Kochi>Dubai',
+      'one way kochi dubai':'Kochi>Dubai','calicut il ninnu dubai lekku':'Calicut>Dubai','abu dhabi ninnu kochi ticket ethra':'Abu Dhabi>Kochi','to Dubai from Kochi ticket':'Kochi>Dubai',
+      'cok to dxb tkt rate':'COK>DXB','I NEED TICKET FOR KOCHI TO DUBAI':'KOCHI>DUBAI'};
+    const got=await reads(Object.keys(want));
+    for(const [t,trip] of Object.entries(want)){
+      assert.equal(got[t].silent,false,t);assert.equal(got[t].trip.toLowerCase(),trip.toLowerCase(),t);assert.match(got[t].reply,/Which date/,t);
+    }
+  });
+  test('route and date → searched straight away', async()=>{
+    const d=futureDate(40).split('-').reverse().join('/');
+    const tom=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date(Date.now()+86400000));
+    const want=[[`Kochi Dubai ${d}`,'COK','DXB',futureDate(40)],[`COK DXB ${d}`,'COK','DXB',futureDate(40)],[`cok-dxb ${d} 2 pax`,'COK','DXB',futureDate(40)],
+      [`seat available ${d} calicut to dubai?`,'CCJ','DXB',futureDate(40)],['dubai to kochi tomorrow','DXB','COK',tom]];
+    const h=await harness();
+    try{
+      for(const [t,o,dest,date] of want){
+        h.env.DB.db.exec('DROP TABLE IF EXISTS lt_airindia_state');h.searches.length=0;
+        await h.say('menu');await h.say(t);
+        const q=h.searches[0]||{};
+        assert.equal(q.origin,o,t);assert.equal(q.destination,dest,t);assert.ok(JSON.stringify(q).includes(date),`${t}: ${JSON.stringify(q)}`);
+      }
+    }finally{h.done();}
+  });
+  test('one place: the rest is asked, in an open chat and as the first message', async()=>{
+    const list=['I want to go to Dubai','Dubai rate','how much to dubai','any seat to Dubai','tkt to dubai','flght to dubai','Fly to Dubai','dubaiyilekk ticket ethraya','ദുബായ് ടിക്കറ്റ് എത്ര'];
+    for(const open of [true,false]){
+      const got=await reads(list,{open});
+      for(const t of list){
+        assert.match(got[t].reply,/[\u0D00-\u0D7F]/.test(t)?/^\[ML\] translated/:/Where are you flying from/,`${t} (open: ${open}) ${JSON.stringify(got[t])}`);
+        assert.match(got[t].trip,/^\?>Dubai$/i,t);
+      }
+    }
+  });
+  test('other messages are not turned into a flight search', async()=>{
+    const got=await reads(['Dubai office address?','baggage Kochi to Dubai?','Dubai UAE','I will call you tomorrow','my cousin lives in Dubai','can you send the documents','Dubai and Sharjah are hot']);
+    for(const [t,g] of Object.entries(got)) assert.equal(g.trip,'?>?',`${t}: ${JSON.stringify(g)}`);
+  });
+  test('"tomorrow" in chat talk never changes the trip on screen', async()=>{
+    const h=await harness();
+    try{
+      await h.toFlights();const n=h.searches.length;
+      await h.say('I will ask my wife and tell you tomorrow');
+      assert.equal(h.searches.length,n);
+    }finally{h.done();}
+  });
+});
+
+// ── 📚 Learned answers, team tone, AI flight label ──────────────────────────
+import { airCleanAnswer, airAnswerSensitive, airParseLearned, airRankAnswers, airCleanStyle } from './airindia-learn.js';
+import { airTripSlots } from './airindia-flow.js';
+import { airStyleRefreshAll } from './worker.js';
+describe('learned answers: pure helpers', ()=>{
+  test('personal details never enter the library', ()=>{
+    assert.equal(airCleanAnswer('Hi Asha, 30 kg check-in 👍',{customerName:'Asha K'}),'Hi 30 kg check-in 👍');
+    for(const t of ['Call me on +91 98765 43210','mail me at a@b.com','Your PNR is ABC123','passport M1234567 ok']) assert.equal(airCleanAnswer(t),'',t);
+    assert.equal(airCleanAnswer('Valid from 01/02/2027 to 01/03/2027'),'Valid from 01/02/2027 to 01/03/2027','dates are not phone numbers');
+  });
+  test('prices, seats and offers are marked', ()=>{
+    for(const t of ['AED 150 per pass','only 3 seats left','10% off','₹500']) assert.ok(airAnswerSensitive(t),t);
+    for(const t of ['30 kg check-in, 7 kg cabin','Yes, we do attestation']) assert.ok(!airAnswerSensitive(t),t);
+  });
+  test('the AI can only point at questions and entries it was given', ()=>{
+    const raw=JSON.stringify({pairs:[{q:1,question:'Baggage?',answer:'30 kg',reusable:true,lang:'xx',same_as:99,same_answer:true},{q:7,question:'x',answer:'yy',reusable:true},{q:2,question:'My PNR?',answer:'It is confirmed',reusable:false}]});
+    const r=airParseLearned(raw,{questions:[{id:5},{id:6}],known:[{id:1}]});
+    assert.equal(r.length,1);assert.equal(r[0].srcId,5);assert.equal(r[0].sameAs,0);assert.equal(r[0].sameAnswer,false);assert.equal(r[0].lang,'en');
+    assert.equal(airParseLearned('nope'),null);assert.deepEqual(airParseLearned('{"pairs":[]}'),[]);
+  });
+  test('ranking, tone and trip clean-up', ()=>{
+    assert.equal(airRankAnswers([{id:1,question:'Office timing?'},{id:2,question:'Baggage allowance?'}],'how much baggage')[0].id,2);
+    assert.equal(airCleanStyle('Short and warm\nCall 9876543210\nUses 👍'),'Short and warm\nUses 👍');
+    const today=new Date('2026-12-06T10:00:00Z'),isPlace=v=>/^(dubai|kochi)$/i.test(v);
+    assert.deepEqual(airTripSlots({origin:'Kochi',destination:'Narnia',date:'2020-01-01',adults:2},isPlace,today),{origin:'Kochi',adults:2});
+  });
+});
+describe('learned answers: worker', ()=>{
+  const setup=async(client)=>{
+    const h=await harness({client:{main_prompt:'Travel agency',...client}}),db=h.env.DB.db;
+    h.env.AIRINDIA_LEARN_QUIET_MS=0;h.env.AIRINDIA_STAFF_WAIT_MS=0;h.learned=null;h.learnPrompts=[];
+    const inner=globalThis.fetch;
+    globalThis.fetch=async(url,opts={})=>{
+      if(String(url).includes('generativelanguage.googleapis.com')){
+        const b=String(opts.body||'');
+        if(/answer library/.test(b)){h.learnPrompts.push(b);return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(h.learned)}]}}]});}
+        if(/how a travel agency's staff write/.test(b))return Response.json({candidates:[{content:{parts:[{text:JSON.stringify({style:'Short, warm, uses 👍'})}]}}]});
+      }
+      return inner(url,opts);
+    };
+    h.staff=(text,plusMs=20)=>db.prepare(`INSERT INTO lead_messages (lead_id,client_id,role,content,ts,sender_type,sender_name) VALUES (501,7,'assistant',?,?,'agent','Saheer')`).run(text,new Date(Date.now()+plusMs).toISOString());
+    h.ask=async(q)=>{h.ai={known:false,answer:'',topic:'baggage rule',kind:'business',book:false,agent:false};return engineHandleAirIndia(h.env,h.c,7,h.state,PHONE,'',q,'text');};
+    h.learn=async()=>{h.dueNow('learn');await new Promise(r=>setTimeout(r,40));await airRunDueJobs(h.env);};
+    h.answers=async()=>(await h.call('/live-travel/airindia/answers')).json();
+    h.act=async(b)=>{const r=await h.call('/live-travel/airindia/answers','POST',b);return {status:r.status,data:await r.json()};};
+    return h;
+  };
+  const pair=(x={})=>({pairs:[{q:1,question:'How many kg can I carry?',answer:'30 kg check-in, 7 kg cabin 👍',topic:'allowance',lang:'en',reusable:true,sensitive:false,same_as:0,same_answer:false,...x}]});
+  test('staff answer → waits for approval → used by the bot → pause stops it', async()=>{
+    const h=await setup({lt_airindia_staff_quiet:false});
+    try{
+      await h.ask('How many kg can I carry?');
+      // Nobody answered yet: nothing is learned, the job keeps waiting.
+      await h.learn();assert.equal(h.learnPrompts.length,0);assert.ok(h.jobs().some(j=>j.kind==='learn'));
+      h.staff('30 kg check-in');h.staff('7 kg cabin 👍',25);h.learned=pair();
+      await h.learn();
+      assert.equal(h.learnPrompts.length,1);assert.match(h.learnPrompts[0],/Staff: 7 kg cabin/);
+      assert.ok(!h.jobs().some(j=>j.kind==='learn'),'done');
+      let d=await h.answers();
+      assert.equal(d.enabled,true);assert.equal(d.answers.length,1);
+      const a=d.answers[0];assert.equal(a.status,'new');assert.equal(a.staff_name,'Saheer');
+      h.gemini.length=0;await h.ask('how many kg allowed?');
+      assert.ok(!h.gemini.some(b=>b.includes('7 kg cabin 👍')&&b.includes('[#')),'not before approval');
+      assert.equal((await h.act({action:'approve',id:a.id})).data.answers[0].status,'approved');
+      h.gemini.length=0;h.ai={known:true,answer:'30 kg check-in, 7 kg cabin 👍',topic:'x',kind:'business',book:false,agent:false,used:[a.id,999]};
+      const r=await engineHandleAirIndia(h.env,h.c,7,h.state,PHONE,'','kg limit?','text');
+      assert.match(r.turn.text,/30 kg/);assert.ok(h.gemini.some(b=>b.includes(`[#${a.id}]`)));
+      assert.equal((await h.answers()).answers[0].uses,1);
+      await h.act({action:'pause',id:a.id});
+      h.gemini.length=0;await h.ask('kg limit please?');
+      assert.ok(!h.gemini.some(b=>b.includes(`[#${a.id}]`)));
+    }finally{h.done();}
+  });
+  test('another language → a wording to approve; different facts → old stays until staff choose; a price expires', async()=>{
+    const h=await setup({lt_airindia_staff_quiet:false});
+    try{
+      await h.ask('How many kg can I carry?');h.staff('30 kg');h.learned=pair();await h.learn();
+      const id=(await h.answers()).answers[0].id;await h.act({action:'approve',id});
+      await h.ask('baggage ethra kg?');h.staff('30 kg kondupokam 👍');h.learned=pair({question:'baggage ethra kg?',answer:'30 kg kondupokam 👍',lang:'manglish',same_as:id,same_answer:true});await h.learn();
+      let d=await h.answers();const w=d.answers.find(x=>x.kind==='wording');
+      assert.ok(w);assert.deepEqual(d.answers.find(x=>x.id===id).wordings,{});assert.ok(d.answers.find(x=>x.id===id).questions.includes('baggage ethra kg?'));
+      d=(await h.act({action:'approve',id:w.id})).data;
+      assert.equal(d.answers.length,1);assert.equal(d.answers[0].wordings.manglish,'30 kg kondupokam 👍');
+      await h.ask('kg allowed now?');h.staff('Now AED 50 for 25 kg');h.learned=pair({question:'kg allowed now?',answer:'Now AED 50 for 25 kg',same_as:id,same_answer:false});await h.learn();
+      d=await h.answers();const x=d.answers.find(y=>y.kind==='conflict');
+      assert.equal(x.current,'30 kg check-in, 7 kg cabin 👍');assert.equal(d.answers.find(y=>y.id===id).answer,'30 kg check-in, 7 kg cabin 👍');
+      d=(await h.act({action:'approve',id:x.id})).data;
+      assert.equal(d.answers.length,1);assert.equal(d.answers[0].answer,'Now AED 50 for 25 kg');assert.deepEqual(d.answers[0].wordings,{});assert.ok(d.answers[0].expires_at);
+      h.env.DB.db.prepare('UPDATE lt_air_answers SET expires_at=? WHERE id=?').run('2020-01-01T00:00:00Z',id);
+      assert.equal((await h.answers()).answers[0].status,'expired');
+      h.gemini.length=0;await h.ask('kg allowed today?');assert.ok(!h.gemini.some(b=>b.includes(`[#${id}]`)),'an expired answer is not used');
+    }finally{h.done();}
+  });
+  test('switch off, another account, other chat styles', async()=>{
+    const h=await setup({lt_airindia_staff_quiet:false,lt_airindia_learn:false});
+    try{
+      await h.ask('How many kg can I carry?');h.staff('30 kg');h.learned=pair();await h.learn();
+      assert.equal(h.learnPrompts.length,0);
+      const add=await h.act({action:'add',question:'Q?',answer:'A yes'});assert.equal(add.data.answers[0].status,'approved');
+      h.env.DB.db.prepare('UPDATE lt_air_answers SET client_id=8').run();
+      assert.equal((await h.act({action:'delete',id:add.data.answers[0].id})).status,404);
+      h.c.lt_chat_style='';
+      assert.equal((await h.answers()).enabled,false);
+    }finally{h.done();}
+  });
+  test('team tone: built from staff messages, off until switched on, an edited one is kept', async()=>{
+    const h=await setup({lt_airindia_staff_quiet:false});
+    try{
+      await h.say('menu');
+      assert.equal((await h.act({action:'style_rebuild'})).status,400,'too few messages');
+      for(let i=0;i<12;i++)h.staff('sure 👍 '+i,-i*1000);
+      let d=(await h.act({action:'style_rebuild'})).data;
+      assert.equal(d.style.text,'Short, warm, uses 👍');assert.equal(d.style.enabled,false);
+      h.gemini.length=0;await h.ask('lounge open?');assert.ok(!h.gemini.some(b=>b.includes('How our team writes')));
+      d=(await h.act({action:'style',style:'Very short. Manglish ok.',enabled:true})).data;assert.equal(d.style.edited,true);
+      h.gemini.length=0;await h.ask('lounge timings?');assert.ok(h.gemini.some(b=>b.includes('How our team writes')&&b.includes('Manglish ok.')));
+      await airStyleRefreshAll(h.env);
+      assert.equal((await h.answers()).style.text,'Very short. Manglish ok.');
+    }finally{h.done();}
+  });
+});
+describe('AI flight label', ()=>{
+  const quick=async(o)=>{const h=await harness(o);h.env.AIRINDIA_STAFF_WAIT_MS=0;return h;};
+  const ai=x=>({known:false,answer:'',topic:'',kind:'business',book:false,agent:false,...x});
+  test('an enquiry over several messages is put together by the AI; invented places are dropped', async()=>{
+    const h=await quick();
+    try{
+      await h.say('menu');h.ai=ai({flight:'search',trip:{origin:'Kochi',destination:'Dubai',date:h.date,adults:2}});h.searches.length=0;
+      await h.say('we are planning for the family');
+      assert.equal(h.searches[0].origin,'COK');assert.equal(h.searches[0].destination,'DXB');assert.ok(JSON.stringify(h.searches[0]).includes(h.date));
+      h.env.DB.db.exec('DROP TABLE lt_airindia_state');await h.say('menu');h.ai=ai({flight:'search',trip:{origin:'Narnia'}});
+      assert.match((await h.say('we are planning for the family')).turn.text,/Where from, where to/);
+    }finally{h.done();}
+  });
+  test('not sure, or the AI is down → one question with Yes / No, then quiet; "ok" never triggers it', async()=>{
+    for(const broken of [false,true]){
+      const h=await quick({client:{lt_airindia_repeat:false}});
+      try{
+        await h.say('menu');h.ai=broken?'not json':ai({flight:'maybe'});
+        assert.equal((await h.say('ok')).silent,true);
+        const r=await h.say('is anything possible next month');
+        assert.equal(r.turn.text,'Are you looking for a flight? ✈️');
+        assert.ok(h.cw.some(x=>x.includes('Are you looking for a flight?')));
+        assert.equal((await h.say('hello anyone there please')).silent,true,'asked once');
+        assert.match((await h.say('Yes, a flight')).turn.text,/where from/i);
+      }finally{h.done();}
+    }
+    const off=await quick({client:{lt_airindia_flight_check:false}});
+    try{await off.say('menu');off.ai=ai({flight:'maybe'});assert.equal((await off.say('is anything possible next month')).silent,true);}finally{off.done();}
+  });
+  test('a change or status question is never met with silence', async()=>{
+    const h=await quick();
+    try{await h.say('menu');h.ai=ai({flight:'change',topic:'ticket date change'});
+      const r=await h.say('need to move my ticket to another date');
+      assert.equal(r.turn.text,'Our team will connect with you about *ticket date change* shortly 🙏');
+      assert.ok(h.cw.some(x=>/Flight enquiry/.test(x)));
+    }finally{h.done();}
+  });
+});
