@@ -220,12 +220,34 @@ from scratch blind — see the file's own header comment for why, and the safe w
 Apply via Authentik Admin UI → Customization → Blueprints → Create, after filling in its
 `CHANGE-ME` placeholders (your actual domain, logo/favicon URLs, redirect URI).
 
-**Password reset ("Forgot password?")** — needs a Recovery flow bound to your Brand, same as the
-Enrollment flow below; the Blueprint above does this automatically by pointing `flow_recovery` at
-Authentik's own built-in `default-recovery-flow`. Without this, a locked-out user (or a new
-teammate invited via "Create New User" below) has no self-serve way back in, and every lockout
-becomes a support request. Confirm it's bound: Authentik Admin UI → Customization → Brands →
-your Brand → check the "Recovery flow" field isn't blank.
+**Sign in and "Forgot password?" on our own page** (`cloudflare-worker/direct-login.js`) — the gate
+in `dashboard.html` asks for the email and password itself; people no longer see Authentik's page for
+an ordinary sign-in. Authentik still stores and checks every password:
+
+- `POST /session/password` runs Authentik's `default-authentication-flow` through its flow API (the
+  calls Authentik's own page makes) and then does exactly what `/session/exchange` does.
+- `POST /password/forgot` emails a 6-digit code (Resend, `TEAM_INVITE_FROM_EMAIL`);
+  `POST /password/reset` checks it, sets the password in Authentik and signs the person in. A code
+  lasts 10 minutes, works once and allows 5 tries. **No Recovery flow or email settings are needed in
+  Authentik.** The D1 table (`login_reset_codes`) is created on first use.
+- Whatever this form can't do (2FA, passkeys, captcha, Authentik's API failing) sends the browser to
+  Authentik's own page by itself. "Create account or other sign-in" goes there too.
+- Authentik administrators (superusers) can sign in here but can't reset here: they get an email
+  saying so. Otherwise one mailbox would be enough to take over the login server.
+- After a reset, that person's older sessions are refused the next time the app loads
+  (`/session/me`). Tokens are otherwise stateless, so a copied token still works on other routes
+  until it expires.
+
+Needs `AUTHENTIK_API_TOKEN` (view users, reset passwords) and `RESEND_API_KEY`, both already used by
+User Management. Optional `[vars]`: `DIRECT_LOGIN="off"` sends everyone to Authentik's page as before;
+`AUTHENTIK_LOGIN_FLOW_SLUG` if the login flow has another name. Authentik sees these sign-ins as
+coming from the Worker, not the person's IP, so don't bind an IP-based reputation policy to that flow;
+the Worker limits tries per person and per IP instead. On staging, sign-in works but resets don't:
+the staging guard blocks email and password changes.
+
+"Create reset link" in the admin console and team/sign-up emails still use Authentik's Recovery flow
+when one is set on the Brand (Authentik ships it only as an example blueprint). Without it, people can
+use "Forgot password?" above.
 
 **Per-client mapping:**
 Authentik only proves *who* logged in (their email); it has no concept of "Leadvyne clients."
@@ -234,7 +256,7 @@ no longer has a way to query NocoDB directly) looks up the CLIENTS row whose `au
 field matches Authentik's verified email.
 
 **Self-service signup (customer creates their own Authentik account, no admin step):**
-The gate screen is a single **"Continue with Authentik"** button — the same flow serves both
+The gate screen's **"Create account or other sign-in"** link opens Authentik's page — the same flow serves both
 login and signup, because Authentik's own hosted page offers a "Sign up" option once an
 enrollment flow is linked to it. This requires one more piece of Authentik configuration
 beyond the Application/Provider setup above:

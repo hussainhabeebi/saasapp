@@ -112,6 +112,7 @@ import {tfChatScan,TF_CHAT_AI_PROMPT} from './travel-accounts-chat.js';
 import {tfLoadSettings as tfLoadSettingsForScan} from './travel-accounts.js';
 import {tiHandleRoute,tiSyncAllTravelClients} from './travel-insights-routes.js';
 import {tiRunDueFollowups} from './travel-insights.js';
+import {akPasswordLogin,akResetTargets,newResetCode,saveResetCode,takeResetCode,restoreResetCode,markPasswordReset,sessionBeforeReset} from './direct-login.js';
 import {vdIsHeardVoice,vdPromptBlock,vdMayStartCollector} from './voice-direct.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
 // ── WHAT THIS IS ─────────────────────────────────────────────────────────────
@@ -341,6 +342,10 @@ function json(data, status, extraHeaders){
    for real users, which is the whole point of adding this without changing existing behavior. */
 const RATE_LIMIT_RULES = [
   {test:(p,m)=>p==='/session/exchange'&&m==='POST', bucket:'session-exchange', limit:30, windowSec:300},
+  // A whole office can share one IP; guesses at one person are limited per email in the handlers.
+  {test:(p,m)=>p==='/session/password'&&m==='POST', bucket:'session-password', limit:60, windowSec:300},
+  {test:(p,m)=>p==='/password/forgot'&&m==='POST', bucket:'password-forgot', limit:20, windowSec:3600},
+  {test:(p,m)=>p==='/password/reset'&&m==='POST', bucket:'password-reset', limit:40, windowSec:3600},
   {test:(p,m)=>p==='/session/auto-provision'&&m==='POST', bucket:'session-auto-provision', limit:10, windowSec:300},
   {test:(p,m)=>p==='/admin/login'&&m==='POST', bucket:'admin-login', limit:20, windowSec:300},
   {test:(p,m)=>p==='/ecom/public/order'&&m==='POST', bucket:'ecom-order', limit:20, windowSec:600},
@@ -2876,9 +2881,10 @@ async function loginStep(timings, label, promise, ms){
   try{ return await Promise.race([promise, new Promise((_, rej)=>{ timer=setTimeout(()=>rej(new Error(`${label} timed out after ${ms} ms`)), ms); })]); }
   finally{ clearTimeout(timer); timings.push(`${label}=${Date.now()-t}ms`); }
 }
-async function handleSessionExchange(request, env){
+async function handleSessionExchange(request, env){ return loginTimed(t=>handleSessionExchangeInner(request, env, t)); }
+async function loginTimed(run){
   const timings=[];
-  try{ return await handleSessionExchangeInner(request, env, timings); }
+  try{ return await run(timings); }
   catch(e){
     console.error('[session-exchange] failed:', e?.message||e, '|', timings.join(' '));
     return json({error:'Login is taking too long — please try again in a minute. ('+(e?.message||'error')+')'}, 504);
@@ -2914,6 +2920,11 @@ async function handleSessionExchangeInner(request, env, timings){
   const claims=await loginStep(timings, 'authentik-userinfo-body', info.json(), 5000);
   const email=(claims.email||claims.preferred_username||'').toLowerCase();
   if(!email) return json({error:'Your Authentik account has no email set.'}, 400);
+  return finishLogin(env, email, timings);
+}
+// Everything after Authentik has said who this is, whichever way they signed in: find (or create)
+// their account and sign the session. `email` must come from Authentik, never from a request body.
+async function finishLogin(env, email, timings){
   // Cloudflare first: the Worker's D1 copy of the Clients table answers an existing user's login;
   // NocoDB is asked only when the copy doesn't have them (new signup, or a row not copied yet).
   let rec=await loginStep(timings, 'd1-find-client', loginClientFromD1(env, email), 5000).catch(()=>null)
@@ -2957,6 +2968,104 @@ async function handleSessionExchangeInner(request, env, timings){
   // into the session token itself, see signSession) so the /nocodb passthrough can tell which
   // specific teammate is behind a request, not just which shared account.
   return json({session_token, client_id:String(rec.Id), client:await safeClientWithDashboard(env, rec), email, isNewSignup});
+}
+
+/* ── Sign in / Forgot password on our own page (direct-login.js) ──
+   POST /session/password {login, password}         → the same answer as /session/exchange
+   POST /password/forgot  {email}                   → emails a 6-digit code
+   POST /password/reset   {email, code, password}   → sets it in Authentik and signs in
+   {hosted:true} tells the browser to carry on at Authentik's own page (2FA, or this way being
+   unavailable). DIRECT_LOGIN="off" (wrangler [vars]) sends everyone there. ── */
+const directLoginOff=env=>String(env.DIRECT_LOGIN||'').toLowerCase()==='off';
+const LOGIN_EMAIL_RE=/^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+async function directLogin(env, login, password, timings){
+  const t=Date.now(), r=await akPasswordLogin(env, login, password);
+  timings.push(`authentik-flow=${Date.now()-t}ms`);
+  if(r.status==='ok') return finishLogin(env, r.email, timings);
+  if(r.status==='invalid') return json({error:'That email or password isn\'t right. Try again, or tap "Forgot password?".', code:'BAD_LOGIN'}, 401);
+  if(r.status==='denied') return json({error:'This login isn\'t allowed to sign in. Ask your admin for help.', code:'LOGIN_DENIED'}, 403);
+  console.warn('[session-password] continuing at Authentik:', r.why);
+  return json({hosted:true});
+}
+async function handleSessionPassword(request, env){
+  if(directLoginOff(env)) return json({hosted:true});
+  const body=await request.json().catch(()=>({}));
+  const login=String(body.login||'').trim(), password=String(body.password||'');
+  if(!login||!password) return json({error:'Enter your email and password.'}, 400);
+  if(login.length>254||password.length>1024) return json({error:'That email or password isn\'t right.', code:'BAD_LOGIN'}, 401);
+  if(!await checkRateLimit(env, 'session-password-user', login.toLowerCase(), 20, 900)) return json({error:'Too many tries. Wait 15 minutes, or tap "Forgot password?".'}, 429);
+  return loginTimed(t=>directLogin(env, login, password, t));
+}
+async function sendLoginEmail(env, {to, subject, bodyHtml}){
+  if(!env.RESEND_API_KEY) return false;
+  try{
+    const r=await fetchWithTimeout('https://api.resend.com/emails', {
+      method:'POST', headers:{Authorization:`Bearer ${env.RESEND_API_KEY}`, 'Content-Type':'application/json'},
+      body:JSON.stringify({from:env.TEAM_INVITE_FROM_EMAIL||'Leadvyne <team@leadvyne.com>', to:[to], subject,
+        html:`<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;color:#1f2937;padding:24px"><strong style="font-size:18px;color:#0d9c93">Leadvyne</strong>${bodyHtml}</div>`})
+    }, 10000);
+    if(!r.ok) console.error('[password-forgot] email not sent: HTTP', r.status);
+    return r.ok;
+  }catch(e){ console.error('[password-forgot] email not sent:', e?.message||e); return false; }
+}
+async function handlePasswordForgot(request, env){
+  if(directLoginOff(env)) return json({hosted:true});
+  const body=await request.json().catch(()=>({}));
+  const email=String(body.email||'').trim().toLowerCase();
+  if(email.length>254||!LOGIN_EMAIL_RE.test(email)) return json({error:'Enter the email you sign in with.'}, 400);
+  if(!env.AUTHENTIK_API_TOKEN||!env.RESEND_API_KEY||!env.DB) return json({hosted:true});
+  if(!await checkRateLimit(env, 'password-forgot-email', email, 5, 3600)) return json({error:'We\'ve already sent several codes. Use the newest one, or try again in an hour.'}, 429);
+  let who;
+  try{ who=await akResetTargets(p=>authentikApiFetch(env, p), email); }
+  catch(e){ console.error('[password-forgot]', e.message); return json({error:'We couldn\'t send the code just now. Please try again in a minute.'}, 503); }
+  let sent=true;
+  if(who.admin){
+    sent=await sendLoginEmail(env, {to:email, subject:'Your Leadvyne password', bodyHtml:'<p>Someone asked to reset the password for this email. It belongs to a login-server administrator, so it can only be changed in Authentik itself.</p><p>If this wasn\'t you, ignore this email.</p>'});
+  }else if(who.users.length){
+    const code=newResetCode();
+    await saveResetCode(env, t=>hmacSignB64(env, t), email, code);
+    sent=await sendLoginEmail(env, {to:email, subject:`${code} is your Leadvyne code`,
+      bodyHtml:`<p>Enter this code to choose a new password:</p><p style="font-size:32px;font-weight:700;letter-spacing:6px;margin:16px 0">${code}</p><p>It works for 10 minutes. Never share it with anyone.</p><p style="color:#6b7280;font-size:13px">Didn't ask for this? Ignore this email and your password stays the same.</p>`});
+  }
+  if(!sent) return json({error:'We couldn\'t send the code just now. Please try again in a minute.'}, 503);
+  // The same answer whether or not the email has a login.
+  return json({ok:true});
+}
+async function handlePasswordReset(request, env){
+  if(directLoginOff(env)) return json({hosted:true});
+  const body=await request.json().catch(()=>({}));
+  const email=String(body.email||'').trim().toLowerCase(), code=String(body.code||'').replace(/\D/g,''), password=String(body.password||'');
+  if(password.length<8) return json({error:'Use at least 8 characters for the new password.'}, 400);
+  if(password.length>1024) return json({error:'That password is too long.'}, 400);
+  const badCode=()=>json({error:'That code is wrong or has run out. Check the newest email, or send a new code.', code:'BAD_CODE'}, 400);
+  if(!email||code.length!==6) return badCode();
+  const hash=t=>hmacSignB64(env, t);
+  if(!await takeResetCode(env, hash, email, code)) return badCode();
+  try{
+    const {users}=await akResetTargets(p=>authentikApiFetch(env, p), email);
+    if(!users.length) throw new Error('no login with that email any more');
+    for(const u of users){
+      const r=await authentikApiFetch(env, `/core/users/${u.pk}/set_password/`, {method:'POST', body:JSON.stringify({password})});
+      if(r.ok) continue;
+      await restoreResetCode(env, hash, email, code);
+      const d=await r.json().catch(()=>({})), why=[].concat(d?.password||d?.non_field_errors||[])[0];
+      if(r.status===400&&why) return json({error:String(why), code:'BAD_PASSWORD'}, 400);
+      console.error('[password-reset] Authentik set_password: HTTP', r.status);
+      return json({error:'We couldn\'t save the new password. Please try again.'}, 502);
+    }
+  }catch(e){
+    console.error('[password-reset]', e.message);
+    await restoreResetCode(env, hash, email, code).catch(()=>{});
+    return json({error:'We couldn\'t save the new password. Please try again.'}, 502);
+  }
+  await markPasswordReset(env, email).catch(e=>console.error('[password-reset]', e.message));
+  try{
+    const c=await getClientByAuthentikEmail(env, email);
+    if(c?.Id){ await syncChatwootPassword(env, c, email, password); await tmAudit(env, c.Id, email, 'password_reset', email); }
+  }catch(e){ console.error('[password-reset] Chatwoot password not updated:', e.message); }
+  // Signed in through Authentik with the new password, so 2FA is still asked for.
+  const res=await loginTimed(t=>directLogin(env, email, password, t));
+  return res.ok?res:json({ok:true, signIn:true});
 }
 
 // Fetches with a hard timeout, for slow external dependencies. This Worker's fetch
@@ -3183,6 +3292,8 @@ async function handleSessionMe(request, env){
   // so a sliding refresh never silently drops a teammate back to "unknown user" and loses their
   // per-user restrictions.
   const email=String(payload.email).trim().toLowerCase();
+  // Signed in before this person's last "Forgot password": sign in again with the new one.
+  if(!payload.imp&&await sessionBeforeReset(env, email, payload.exp-SESSION_TTL_SECONDS)) return json({error:'Your password was changed. Please sign in again.', code:'PASSWORD_CHANGED'}, 401);
   // Admin "Log in as client" sessions keep their short expiry: hand the same token back.
   if(payload.imp){
     const auth=request.headers.get('Authorization')||'';
@@ -3934,6 +4045,32 @@ async function authentikFindUserByEmail(env, email){
   return (data?.results||[])[0]||null;
 }
 
+// Keeps a person's linked Chatwoot agent on the same password as their Leadvyne login. Best-effort.
+async function syncChatwootPassword(env, c, emailNorm, password){
+  let chatwootUpdated=false;
+  const isOwnerEmail=emailNorm===String(c.authentik_email||'').trim().toLowerCase();
+  let chatwootUserId=null;
+  if(isOwnerEmail){ chatwootUserId=c.chatwoot_user_id||null; }
+  else{ try{ chatwootUserId=JSON.parse(c.team_chatwoot_users||'{}')[emailNorm]||null; }catch(e){} }
+  if(chatwootUserId && env.CHATWOOT_PLATFORM_TOKEN){
+    try{
+      const cwR=await chatwootPlatformFetch(env, `/platform/api/v1/users/${chatwootUserId}`, {method:'PATCH', body:{password}});
+      chatwootUpdated=cwR.ok;
+    }catch(e){}
+  }
+  if(chatwootUpdated){
+    if(isOwnerEmail){
+      await patchClientFields(env, c.Id, {chatwoot_owner_password:password}).catch(()=>{});
+    }else{
+      await ensureClientColumns(env, ['team_chatwoot_passwords']);
+      let teamPw={}; try{ teamPw=JSON.parse(c.team_chatwoot_passwords||'{}'); }catch(e){}
+      teamPw[emailNorm]=password;
+      await patchClientFields(env, c.Id, {team_chatwoot_passwords:JSON.stringify(teamPw)}).catch(()=>{});
+    }
+  }
+  return chatwootUpdated;
+}
+
 // User Management → profile → "Set / Reset Password" (dashboard.html's renderUserProfileModal).
 // Sets a password directly on the Authentik account — and, if a linked Chatwoot agent exists, that
 // too — right here: no invite link, no email, for BOTH the account owner ("admin") and any
@@ -3975,27 +4112,7 @@ async function handleTeamSetPassword(request, env){
   // Best-effort: also update the matching Chatwoot agent's password so both logins stay in sync —
   // same createChatwootAgent-adjacent pattern as handleTeamCreateUser. Never fails the overall
   // request over this; the actual dashboard login (Authentik, above) is already set either way.
-  let chatwootUpdated=false;
-  const isOwnerEmail=emailNorm===ownerEmail;
-  let chatwootUserId=null;
-  if(isOwnerEmail){ chatwootUserId=c.chatwoot_user_id||null; }
-  else{ try{ chatwootUserId=JSON.parse(c.team_chatwoot_users||'{}')[emailNorm]||null; }catch(e){} }
-  if(chatwootUserId && env.CHATWOOT_PLATFORM_TOKEN){
-    try{
-      const cwR=await chatwootPlatformFetch(env, `/platform/api/v1/users/${chatwootUserId}`, {method:'PATCH', body:{password}});
-      chatwootUpdated=cwR.ok;
-    }catch(e){}
-  }
-  if(chatwootUpdated){
-    if(isOwnerEmail){
-      await patchClientFields(env, payload.cid, {chatwoot_owner_password:password}).catch(()=>{});
-    }else{
-      await ensureClientColumns(env, ['team_chatwoot_passwords']);
-      let teamPw={}; try{ teamPw=JSON.parse(c.team_chatwoot_passwords||'{}'); }catch(e){}
-      teamPw[emailNorm]=password;
-      await patchClientFields(env, payload.cid, {team_chatwoot_passwords:JSON.stringify(teamPw)}).catch(()=>{});
-    }
-  }
+  const chatwootUpdated=await syncChatwootPassword(env, c, emailNorm, password);
 
   return json({ok:true, email:emailNorm, chatwootUpdated});
 }
@@ -60951,6 +61068,9 @@ export default {
       }); }
       else if(url.pathname==='/signup' && request.method==='POST'){ res=await handleSignup(request, env); }
       else if(url.pathname==='/session/exchange' && request.method==='POST'){ res=await handleSessionExchange(request, env); }
+      else if(url.pathname==='/session/password' && request.method==='POST'){ res=await handleSessionPassword(request, env); }
+      else if(url.pathname==='/password/forgot' && request.method==='POST'){ res=await handlePasswordForgot(request, env); }
+      else if(url.pathname==='/password/reset' && request.method==='POST'){ res=await handlePasswordReset(request, env); }
       else if(url.pathname==='/session/auto-provision' && request.method==='POST'){ res=await handleAutoProvision(request, env); }
       else if(url.pathname==='/session/me' && request.method==='GET'){ res=await handleSessionMe(request, env); }
       else if(url.pathname==='/voice/settings' && request.method==='GET'){ res=await handleVoiceSettingsGet(request, env); }
