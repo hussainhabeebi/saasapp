@@ -492,6 +492,10 @@ describe('actions', ()=>{
     const seen=[];
     await chatsV2Act(env, {...deps(), afterLeadPatches:async(e, cid, patches)=>{ seen.push([cid, patches]); }}, P, CLIENT, owner, {op:'label_add', ids:[2], args:{label:'Order placed'}});
     assert.deepEqual(seen, [[CID, [{Id:2, Tags:'Kerala, Order placed'}]]]);
+    // …and only the tags that are new reach the KMC stage hook; its failure never fails the tag.
+    const added=[], tag=(op, args)=>chatsV2Act(env, {...deps(), afterTagsAdded:async(e, c, r)=>{ added.push(...r); throw new Error('stage'); }}, P, CLIENT, owner, {op, ids:[2], args});
+    await tag('label_add', {label:'No Answer'}); await tag('label_add', {label:'no answer'}); await tag('labels', {labels:['Kerala','Order placed','No Answer','Interested']}); await tag('label_remove', {label:'Interested'}); await tag('label_remove', {label:'No Answer'});
+    assert.deepEqual(added, [{id:2, added:['No Answer']}, {id:2, added:['Interested']}]); assert.equal(row(2).labels, 'Kerala, Order placed');
     await chatsV2Act(env, deps(), P, CLIENT, owner, {op:'handler', ids:[3], args:{mode:'human'}});
     assert.equal(row(3).handover, 'Yes');
     assert.equal(row(3).handover_by, OWNER);

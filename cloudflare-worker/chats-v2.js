@@ -1104,7 +1104,7 @@ export async function chatsV2Act(env, deps, payload, c, acc, body, opts={}){
   const events=[];
   const d1=[]; // [sql, vals] per row
   const nc=[];
-  const shareAdds=[];
+  const shareAdds=[], tagged=[];
   for(const row of rows){
     const id=Number(row.lead_id);
     const set={};
@@ -1152,6 +1152,7 @@ export async function chatsV2Act(env, deps, payload, c, acc, body, opts={}){
         const next=op==='labels'?given:op==='label_add'?[...cur, ...given.filter(g=>!cur.some(x=>lc(x)===lc(g)))]:cur.filter(x=>!given.some(g=>lc(g)===lc(x)));
         set.labels=next.join(', '); set.labels_key=chatsV2LabelsKey(set.labels); nc.push({Id:id, Tags:set.labels});
         const added=next.filter(x=>!cur.some(y=>lc(y)===lc(x))), removed=cur.filter(x=>!next.some(y=>lc(y)===lc(x)));
+        if(added.length) tagged.push({id, added});
         if(added.length||removed.length) ev=[[added.length?`Label ${added.join(', ')} added`:'', removed.length?`Label ${removed.join(', ')} removed`:''].filter(Boolean).join(' · ')+` by ${actor.name}`, {type:'labels', added, removed}];
         break;
       }
@@ -1174,6 +1175,8 @@ export async function chatsV2Act(env, deps, payload, c, acc, body, opts={}){
       throw Object.assign(new Error('Sharing isn\'t available yet — please try again in a minute'), {status:503});
     await ncPatchLeads(env, deps, nc);
     if(deps.afterLeadPatches) await deps.afterLeadPatches(env, cid, nc.filter(p=>'Tags' in p));
+    // KMC: No Answer / Interested… move the stage (kmc-crm.js). The tag itself is already saved, so this never fails it.
+    if(tagged.length&&deps.afterTagsAdded) try{ await deps.afterTagsAdded(env, c, tagged); }catch(e){ console.error('[chats-v2] tag stage', e.message); }
   }
   const stmts=d1.map(([id, set])=>{ const {sql, vals}=setClause(set); return env.DB.prepare(`UPDATE conversations SET ${sql} WHERE lead_id=?`).bind(...vals, id); });
   for(let i=0;i<stmts.length;i+=50) await env.DB.batch(stmts.slice(i, i+50));
@@ -1452,7 +1455,9 @@ export async function chatsV2HandleRoute(request, env, deps, url, ctx=null){
       }
       const {results:canned}=await env.DB.prepare('SELECT id, shortcut, body FROM canned_responses WHERE client_id=? ORDER BY shortcut LIMIT 500').bind(cid).all();
       const {results:lab}=await env.DB.prepare(`SELECT labels FROM conversations WHERE client_id=? AND labels<>'' GROUP BY labels LIMIT 500`).bind(cid).all();
-      const labels=[...new Set((lab||[]).flatMap(r=>labelsOf(r.labels)))].sort((x,y)=>x.localeCompare(y));
+      const used=[...new Set((lab||[]).flatMap(r=>labelsOf(r.labels)))];
+      // KMC: the tags that move the stage (kmc-crm.js KMC_CALL_TAGS) are always there to pick.
+      const labels=[...used, ...(chatsV2IsKmc(c)?['No Answer','Interested','Not Interested','Answered'].filter(t=>!used.some(u=>lc(u)===lc(t))):[])].sort((x,y)=>x.localeCompare(y));
       const settings={sla_warn_min:Number(c.chats_sla_warn_min)||15, sla_breach_min:Number(c.chats_sla_breach_min)||60};
       const {results:views}=await env.DB.prepare(`SELECT id, name, filter, owner_email, shared FROM chat_views WHERE client_id=? AND (shared=1 OR owner_email=?) ORDER BY name LIMIT 50`).bind(cid, acc.me).all();
       const {results:macros}=await env.DB.prepare(`SELECT id, name, ops FROM chat_macros WHERE client_id=? ORDER BY name LIMIT 50`).bind(cid).all();
@@ -1547,7 +1552,8 @@ export async function chatsV2HandleRoute(request, env, deps, url, ctx=null){
     }
     if(path==='/chats/v2/act'&&method==='POST'){
       const body=await request.json().catch(()=>({}));
-      return json({ok:true, ...await chatsV2Act(env, deps, payload, c, acc, body)});
+      const r=await chatsV2Act(env, deps, payload, c, acc, body);
+      return json({ok:true, ...r, rows:chatsV2WithBoard(r.rows, board)}); // with the stage, so the page shows it at once
     }
     if(path==='/chats/v2/ai'&&method==='POST'){
       const body=await request.json().catch(()=>({}));

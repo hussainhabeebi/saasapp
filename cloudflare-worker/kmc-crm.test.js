@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {sqliteD1} from './umrah-test-env.js';
 import {chatsV2Board, chatsV2BoardStage} from './chats-v2.js';
-import {kmcRule, kmcRuleCheck, kmcPlan, kmcManualHold, kmcWouldLoop, kmcStageOf, kmcMovePatch, kmcLocal, kmcNextFollowUp, kmcOnCustomerMessage, kmcCallPatch, kmcTick, kmcRules, kmcHoldSet,
+import {kmcRule, kmcRuleCheck, kmcPlan, kmcManualHold, kmcWouldLoop, kmcStageOf, kmcMovePatch, kmcLocal, kmcNextFollowUp, kmcOnCustomerMessage, kmcCallPatch, kmcTagPatch, kmcOnTagsAdded, kmcTick, kmcRules, kmcHoldSet,
   kmcTraveller, kmcDocClaim, kmcDocDone, kmcAlreadySent, kmcReceiptPdf, KMC_BUILTIN_RULES} from './kmc-crm.js';
 import {handleKmc} from './kmc-trips.js';
 import {fuaConfig, fuaOnCustomerMessage} from './travel-followup-auto.js';
@@ -218,6 +218,20 @@ test('a call outcome picks the stage; later stages and newer choices are never u
   const p=kmcCallPatch({Id:1,CallLog:callOf('Callback Requested',1,{callback:'2026-12-24T15:00'})},board,{now:NOW});
   assert.equal(p.TravelStatus,'follow_up_pending'); assert.equal(p.TravelFollowUpAt,'2026-12-24T15:00');
   assert.equal(kmcCallPatch({Id:1,TravelStatus:'follow_up_pending',TravelFollowUpAt:'2026-12-24T15:00',CallLog:callOf('No Answer')},board,{now:NOW}).ReminderDate,'2026-12-24T15:00','the promised time is kept');
+});
+test('a tag moves the stage: the four tags, however typed; bookings and quotations are kept', async()=>{
+  const to=(t,l={})=>kmcTagPatch({Id:1,...l},[].concat(t),board,{now:NOW});
+  for(const [t,s] of [['No Answer','not_reachable'],['Interested','c_qualified'],['Not Interested','lost'],['Answered','first_call'],['❌ not-interested','lost'],['NO ANSWER','not_reachable']]) assert.equal(to(t)?.TravelStatus,s,t);
+  assert.equal(to('Hot'),null); assert.equal(to('Interested in Kashmir'),null);
+  assert.equal(JSON.parse(to('Answered').TravelStatusLog)[0].rule,'Tag: Answered');
+  assert.equal(to('Interested',{TravelStatus:'new',TravelStatusBy:'a@kmc.org',TravelStatusAt:iso(NOW+60e3)}).TravelStatus,'c_qualified','a stage set by hand before the tag, on a phone whose clock runs ahead');
+  const back=to('Interested',{TravelStatus:'lost',Stage:'lost',TravelLostReason:'Not interested'}); assert.deepEqual([back.TravelStatus,back.Stage,back.TravelLostReason],['c_qualified','new','']);
+  for(const s of ['quote_sent','payment_pending']) for(const t of ['No Answer','Interested','Answered']) assert.equal(to(t,{TravelStatus:s}),null,s+t);
+  for(const t of ['No Answer','Interested','Not Interested','Answered']) assert.equal(to(t,{TravelStatus:'booking_closed',Stage:'won'}),null,t);
+  const leads=[{Id:1},{Id:2},{Id:3}], {env,deps,casts}=setup(leads);
+  await kmcOnTagsAdded(env,C,[{id:1,added:['Hot','No Answer']},{id:2,added:['Hot']}],deps,NOW);
+  assert.deepEqual(leads.map(l=>l.TravelStatus||''),['not_reachable','','']); assert.deepEqual(casts.map(m=>m.lead_ids),[[1]]);
+  await kmcOnTagsAdded(env,{...C,custom_dashboard:''},[{id:3,added:['No Answer']}],deps,NOW); assert.equal(leads[2].TravelStatus,undefined,'KMC only');
 });
 test('the 15-minute run catches up recent calls only, once, and not over a customer reply', async()=>{
   const leads=[{Id:1,CallLog:callOf('No Answer',5)},{Id:2,CallLog:callOf('No Answer',5),LastCustomerMsgAt:ago(1)},{Id:3,CallLog:callOf('No Answer',24*20)},{Id:4,CallLog:callOf('No Answer',5),OptOut:'Yes'},{Id:5,TravelStatus:'follow_up_pending',TravelStatusAt:ago(5.01),CallLog:callOf('Not Interested',5)}];

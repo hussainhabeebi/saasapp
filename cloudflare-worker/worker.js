@@ -105,7 +105,7 @@ import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLates
 import {travelSearch} from './travel-search.js';
 import {handleTravelAccounts,tfRunDaily,tfSetupBooks,tfInvoicePublic} from './travel-accounts-routes.js';
 import {handleKmc} from './kmc-trips.js';
-import {kmcOn,kmcHeld,kmcOnCustomerMessage,kmcOnCallSaved,kmcTick,kmcManualHold,kmcCrmSettings,kmcDocClaim,kmcDocDone,kmcAlreadySent,kmcTraveller} from './kmc-crm.js';
+import {kmcOn,kmcHeld,kmcOnCustomerMessage,kmcOnCallSaved,kmcOnTagsAdded,kmcTick,kmcTagOutcome,kmcManualHold,kmcCrmSettings,kmcDocClaim,kmcDocDone,kmcAlreadySent,kmcTraveller} from './kmc-crm.js';
 import {WA_WINDOW_MS,waInvoiceParams,waInvoiceText,waInvoiceMessage,waInvoiceTemplateState,WA_RECEIPT_TEMPLATE,waReceiptParams,WA_QUOTE_TEMPLATE,waQuoteParams,WA_INVOICE_TEMPLATE,waInvoiceTemplateNote} from './wa-invoice-template.js';
 import {handleTripFile} from './trip-file.js';
 import {tfChatScan,TF_CHAT_AI_PROMPT} from './travel-accounts-chat.js';
@@ -4620,7 +4620,16 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   if(r.ok && method==='PATCH' && upstreamPath===`api/v2/tables/${DEFAULT_LEADS_TABLE}/records` && body){
     try{
       const patches=[].concat(JSON.parse(body)).filter(x=>x&&x.Id).slice(0,100);
+      // KMC: which tags this save adds — read before the chat row takes the new ones. A save that sets the stage itself wins.
+      const tagged=patches.filter(p=>p.Tags&&!('TravelStatus' in p)&&!('CallLog' in p)&&String(p.Tags).split(',').some(kmcTagOutcome));
+      const kc=tagged.length?await getClientById(env, payload.cid).catch(()=>null):null, adds=[];
+      if(kc&&kmcOn(kc)) for(const p of tagged){
+        const row=await env.DB?.prepare('SELECT labels FROM conversations WHERE lead_id=? AND client_id=?').bind(Number(p.Id), Number(kc.Id)).first().catch(()=>null);
+        const had=new Set(String(row?.labels||'').split(',').map(x=>x.trim().toLowerCase()));
+        if(row) adds.push({id:Number(p.Id), added:String(p.Tags).split(',').map(x=>x.trim()).filter(x=>x&&!had.has(x.toLowerCase()))});
+      }
       for(const pt of patches) await chatsV2ApplyLeadPatch(env, pt.Id, pt, {broadcast:engineBroadcastUpdate});
+      if(adds.length) await kmcOnTagsAdded(env, kc, adds, KMC_CRM_DEPS);
     }catch(e){}
   }
   // 🏔️ KMC: a saved call outcome moves the stage, so the Inbox tag follows it. Awaited: the phone reads
@@ -53897,6 +53906,8 @@ const CHATS_V2_DEPS={
   ensureNotesColumn:async env=>{ const {names}=await ncTableMeta(env, DEFAULT_LEADS_TABLE); await ncEnsureField(env, DEFAULT_LEADS_TABLE, names, 'NotesList', 'LongText'); },
   // A label added in Chats that marks a purchase → Purchase to Meta (capiPurchaseFromLabels).
   afterLeadPatches:(env, cid, patches)=>capiPurchaseFromLabels(env, cid, patches),
+  // 🏔️ KMC: a No Answer / Interested / Not Interested / Answered tag moves the stage (kmc-crm.js).
+  afterTagsAdded:(env, c, rows)=>kmcOnTagsAdded(env, c, rows, KMC_CRM_DEPS),
   leadsTable:DEFAULT_LEADS_TABLE,
   ai:(env, c, systemText, userText, opts)=>engineGeminiGenerateWithFallback(env, c, systemText, userText, opts),
   broadcast:engineBroadcastUpdate,
