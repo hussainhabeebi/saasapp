@@ -89,15 +89,15 @@ const KmcPhone=(()=>{
  function stagePatch(l,to,extra={}){
   const at=new Date().toISOString(),from=stageKey(l),o=stage(to)?.outcome,s=String(l.Stage||'').toLowerCase();let log=[];try{log=JSON.parse(l.TravelStatusLog||'[]')}catch{}if(!Array.isArray(log))log=[];
   return{TravelStatus:to,TravelStatusAt:at,TravelStatusBy:myEmail,TravelStatusLog:JSON.stringify([{at,by:myEmail,from,to,...(extra.TravelLostReason?{reason:extra.TravelLostReason}:{})},...log].slice(0,200)),...extra,
-   ...(o==='won'&&!['won','converted'].includes(s)?{Stage:'won'}:o==='lost'&&s!=='lost'?{Stage:'lost'}:{})};
+   ...(o==='won'&&!['won','converted'].includes(s)?{Stage:'won'}:o==='lost'&&s!=='lost'?{Stage:'lost'}:o==='open'&&['won','converted','lost'].includes(s)?{Stage:'new'}:{})}; // an open stage reopens a closed enquiry
  }
  function sheet(id,start){
   const l=findLead(id);if(!l)return;callLeadId=String(id);callStart=start||0;outcome='';
-  const o=(list,cur)=>list.map(s=>`<option value="${esc(s.key)}"${s.key===cur?' selected':''}>${esc(s.label)}</option>`).join(''),tm=new Date(Date.now()+864e5);
+  const o=(list,cur)=>list.map(s=>`<option value="${esc(s.key)}"${s.key===cur?' selected':''}>${esc(s.label)}</option>`).join(''),tm=new Date(Date.now()+864e5),now=stage(stageKey(l)),won=now?.outcome==='won'?now:null; // a booked customer stays booked unless another stage is picked
   $id('callSheet').innerHTML=`<div class="grab"></div><div class="ls-head"><span class="av" style="${avStyle(l.Name||l.Phone)}">${esc((String(l.Name||l.Phone||'?').trim()[0]||'?').toUpperCase())}</span><div style="min-width:0"><h2>What happened?</h2><small>${esc(l.Name||'')} · ${esc(l.Phone||'')}</small></div><button class="icon ls-x" title="Close" onclick="dismissCall()">✕</button></div>
    <div class="oc">${OUT.map(([k,t])=>`<button data-o="${k}">${t}</button>`).join('')}</div>
    <div class="kv kp-r hidden" data-r="when"><span id="kpWhenL">Call back on</span><input type="datetime-local" id="kpWhen" value="${local(tm).slice(0,14)}00"></div>
-   <div class="kv kp-r hidden" data-r="stage"><span>Move to stage</span><select id="kpStage">${o(stages.filter(s=>s.outcome==='open'&&s.key!=='c_no_response'),'c_qualified')}</select></div>
+   <div class="kv kp-r hidden" data-r="stage"><span>Move to stage</span><select id="kpStage">${won?`<option value="${esc(won.key)}" selected>${esc(won.label)} (no change)</option>`:''}${o(stages.filter(s=>s.outcome==='open'&&s.key!=='c_no_response'),won?'':'c_qualified')}</select></div>
    <div class="kv kp-r hidden" data-r="no"><span>Move to stage</span><select id="kpNo">${stage('lost')?'':'<option value="">Choose</option>'}${o(stages.filter(s=>s.outcome!=='won'),'lost')}</select></div>
    <textarea class="cs-notes" id="csNotes" placeholder="Notes (optional)"></textarea><div class="kp-err" id="kpErr" role="alert"></div><button class="cs-save" id="csSave" disabled>Save</button>`;
   $id('callSheet').querySelectorAll('.oc button').forEach(b=>b.onclick=()=>{outcome=b.dataset.o;$id('callSheet').querySelectorAll('.oc button').forEach(x=>x.classList.toggle('on',x===b));
@@ -154,6 +154,6 @@ const KmcPhone=(()=>{
 #callSheet .oc button:last-child:nth-child(odd){grid-column:1/-1}.kp-r select,.kp-r input{font-size:16px;max-width:62%;min-width:0}.kp-err{color:#DC2626;font-size:13.5px;padding:0 4px 6px}`;document.head.appendChild(css);
  api('/kmc/stages').then(d=>{if(Array.isArray(d.stages)&&d.stages.length){stages=d.stages;try{localStorage.setItem(stagesKey,JSON.stringify(stages))}catch{}render()}}).catch(()=>{});
  trips(true);
- return{render,trips,attempt,sheet,lists,tab:k=>{tab=k;shown=8;render()},toggle:()=>{open=!open;render()},clear:()=>{for(const k in F)F[k]='';render()},more:()=>{shown+=20;render()}};
+ return{stageText:l=>stage(stageKey(l))?.label||'',render,trips,attempt,sheet,lists,tab:k=>{tab=k;shown=8;render()},toggle:()=>{open=!open;render()},clear:()=>{for(const k in F)F[k]='';render()},more:()=>{shown+=20;render()}};
 })();
 window.KmcPhone=KmcPhone;

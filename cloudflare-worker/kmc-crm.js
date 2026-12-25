@@ -224,6 +224,18 @@ export async function kmcOnCallSaved(env,c,ids,deps,now=Date.now()){
   if(rows.length){ await deps.patchLeads(env,rows); await kmcTold(env,c,rows,deps,now); }
   return rows;
 }
+// A person put these leads at an open stage, but the save left the pipeline Stage at Lost (a phone with an
+// older copy of the lead, or an app page from before the fix): Lost would win on every screen, so clear it.
+export async function kmcReopenLost(env,c,patches,deps){
+  const board=kmcOn(c)?chatsV2Board(c):null; if(!board) return [];
+  const rows=[];
+  for(const p of patches.filter(p=>!('Stage' in p)&&board.byKey[p.TravelStatus]?.outcome==='open').slice(0,20)){
+    const lead=await deps.getLead(env,Number(c.Id),Number(p.Id));
+    if(lead?.Stage==='lost'&&lead.TravelStatus===p.TravelStatus) rows.push({Id:Number(p.Id),Stage:'new'});
+  }
+  if(rows.length) await deps.patchLeads(env,rows);
+  return rows;
+}
 /* ── A tag with a call outcome's name moves the stage the same way, the moment it is added ──
    No Answer → Not Reachable · Interested → Qualified · Not Interested → Lost · Answered → First call done.
    Same limits as a call, except that "Interested" also reopens a Lost enquiry: a person asked for it now. */

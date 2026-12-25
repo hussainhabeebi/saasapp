@@ -141,6 +141,34 @@ test('No answer changes the tag in the open Chats list without a refresh', async
   expect(await page.evaluate(() => findLead(1).TravelStatus)).toBe('not_reachable');
 });
 
+test('a Lost customer marked Interested with another stage: Chats shows it at once and keeps it; a booked one stays booked', async ({ page }) => {
+  const data = DATA(); Object.assign(data[0], { Stage: 'lost', TravelStatus: 'lost' });
+  const LIST = [['c_qualified', 'Qualified', 'open'], ['quote_sent', 'Quotation Sent', 'open'], ['lost', 'Lost', 'lost']].map(([key, label, outcome]) => ({ key, label, color: '#2563EB', icon: '', grp: 'gray', outcome }));
+  // The Worker's rule (chats-v2.js chatsV2BoardStage): a pipeline Stage of Lost wins over an open status.
+  const key = () => data[0].Stage === 'lost' ? 'lost' : data[0].TravelStatus;
+  const row = () => ({ lead_id: 1, client_id: 9, channel: 'whatsapp', name: 'Older New', phone: '919800000001', conv_id: '501', inbox_id: '9', status: 'open', handover: 'No', labels: '', labels_key: ',', pinned: 0, unread_count: 0,
+    last_message_id: 1, last_message_at: ago(1), last_message_preview: 'hello', last_message_dir: 'in', last_customer_at: ago(1), synced: 1, updated_at: ago(0), stage: data[0].Stage, travel_status: data[0].TravelStatus, board_stage: key(), board_stage_label: LIST.find(s => s.key === key()).label, board_stage_grp: 'gray' });
+  const { patches } = await open(page, { data, mock: (r, url) => {
+    if (!url.pathname.includes('/chats/v2/')) return false;
+    const p = url.pathname;
+    r.fulfill({ json: p.endsWith('/bootstrap') ? { version: 'v1', me: { email: ME }, travel: true, board_stages: LIST, agents: [], labels: [], inboxes: [], canned: [], settings: {}, views: [], macros: [] }
+      : p.endsWith('/counts') ? { all: 1, by_stage: { [key()]: { whatsapp: 1, instagram: 0 } } } : p.endsWith('/list') ? { rows: [row()], cursor: null } : p.endsWith('/thread') ? { messages: [], conversation: row() } : {} });
+    return true;
+  } });
+  await page.evaluate(() => go('chats'));
+  const chats = page.frameLocator('#chatsFrame'), tag = chats.locator('.contact .lbl.stg'); await expect(tag).toHaveText('Lost');
+  await chats.locator('.contact').first().click();
+  await page.evaluate(() => openCallSheet(1, 0));
+  await page.locator('#callSheet [data-o="Interested"]').click(); await page.locator('#kpStage').selectOption('quote_sent'); await page.locator('#csSave').click();
+  await expect(tag).toHaveText('Quotation Sent', { timeout: 4000 });
+  expect(data[0].Stage).toBe('new');
+  await page.evaluate(() => openLeadSheet(findLead(1))); await expect(page.locator('#leadSheet')).toContainText('Quotation Sent');
+  await page.evaluate(() => { closeSheets(); openCallSheet(7, 0); });
+  await page.locator('#callSheet [data-o="Interested"]').click(); await expect(page.locator('#kpStage')).toHaveValue('booking_closed'); await page.locator('#csSave').click();
+  await expect.poll(() => patches.filter(p => p.Id === 7).length).toBeGreaterThan(0);
+  expect(data[6].Stage).toBe('won'); expect(data[6].TravelStatus).toBe('booking_closed');
+});
+
 const OUTCOMES = page => page.locator('#callSheet .oc button').evaluateAll(b => b.map(x => x.dataset.o));
 test('Interested and Not Interested are always there: the KMC script arriving late, or never', async ({ page }) => {
   let block = true;
