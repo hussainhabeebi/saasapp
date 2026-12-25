@@ -186,3 +186,11 @@ nothing is sent to NocoDB, so a slow or locked NocoDB (it runs on SQLite) no lon
 - The 08:00 ops report shows "NocoDB copy (nightly): last finished … · N change(s) waiting".
 - Mode `live` = every save copied at once, as before. A setup with neither the Admin setting nor
   `NC_COPY_MODE` behaves as live.
+
+### Lead lists sorted by Date (2026-12-25)
+The dashboard loads an account's leads `sort=-Date` in pages (100, then 1,000). Date was inside
+`data_json`, so every page made D1 read and sort all the account's leads (a temp b-tree) plus a full
+COUNT. Now `leads_d1.lead_date` (indexed with client_id, filled once for existing leads, kept on every
+write) serves the sort straight from the index (`COVERING INDEX`, no temp sort); Id / CreatedAt /
+UpdatedAt / Date sorts are index-friendly (leads without a Date come last); list totals are cached for
+15 s per server (cleared on writes) and the last page is a short page.

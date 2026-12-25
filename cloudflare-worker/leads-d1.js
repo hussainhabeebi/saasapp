@@ -34,7 +34,17 @@ const BIG=2000;                // values longer than this (as JSON) live in lead
 const PAGE=100;
 const MAX_LIMIT=1000;
 const MAX_TRIES=12;
-const HOT={Id:'id', ClientId:'client_id', Phone:'phone', ConversationID:'conv_id', Stage:'stage', Owner:'owner', CreatedAt:'created_at', UpdatedAt:'updated_at'};
+const HOT={Id:'id', ClientId:'client_id', Phone:'phone', ConversationID:'conv_id', Stage:'stage', Owner:'owner', CreatedAt:'created_at', UpdatedAt:'updated_at', Date:'lead_date'};
+// Date got its own indexed column (lead_date) on 2026-12-25: the dashboard lists leads sorted by
+// Date, and sorting by json_extract(data_json) made D1 read + sort every lead of the account for
+// each page ("Leads are taking too long to load", "D1 DB is overloaded"). Lists use the column only
+// once the one-time fill of existing leads has finished (_dateReady), so results are never wrong.
+let _dateReady=false;
+// List totals (pageInfo.totalRows) for a few seconds: the dashboard pages through an account's leads
+// (100, then 1,000 at a time) and every page used to recount them all. Cleared on any write here.
+const _counts=new Map(); const COUNT_MS=15000;
+function countCached(key){ const e=_counts.get(key); return e && Date.now()-e.at<COUNT_MS ? e.n : null; }
+function countPut(key, n){ if(_counts.size>500) _counts.clear(); _counts.set(key, {n, at:Date.now()}); }
 const COMPUTED=new Set(['Formula','Rollup','Lookup','Links','LinkToAnotherRecord','QrCode','Barcode','Count','Button','ForeignKey']);
 const DATES=new Set(['Date','DateTime','CreatedTime','LastModifiedTime','Time']);
 const NUMS=new Set(['Number','Decimal','Currency','Percent','Rating','Duration','AutoNumber','ID']);
@@ -98,13 +108,13 @@ export async function ldSetMode(env, on){
   _mode=null;
   return ldMode(env);
 }
-export function ldResetCaches(){ _mode=null; _modeAt=0; _revivedAt=Date.now(); _colsRetryAt=0; _colsLive=false; _ready=new WeakMap(); _clients=null; _clientsAt=0; _cols=null; _colsAt=0; _big=null; _bigAt=0; _dirty=false; _hasLocal=false; }
+export function ldResetCaches(){ _dateReady=false; _counts.clear(); _mode=null; _modeAt=0; _revivedAt=Date.now(); _colsRetryAt=0; _colsLive=false; _ready=new WeakMap(); _clients=null; _clientsAt=0; _cols=null; _colsAt=0; _big=null; _bigAt=0; _dirty=false; _hasLocal=false; }
 export function ldTakeDirty(){ const d=_dirty; _dirty=false; return d; }
 
 // Columns added after the first release (ALTER fails harmlessly once the column exists).
 // nc_id: NocoDB's own Id of a lead created in D1. NocoDB doesn't always keep the Id we send (it
 // gave its own, 2026-12-08), so the two are linked here; edits and NocoDB's copy go through it.
-const LD_ALTERS=[`ALTER TABLE leads_d1 ADD COLUMN origin TEXT`, `ALTER TABLE leads_d1 ADD COLUMN nc_id INTEGER`];
+const LD_ALTERS=[`ALTER TABLE leads_d1 ADD COLUMN origin TEXT`, `ALTER TABLE leads_d1 ADD COLUMN nc_id INTEGER`, `ALTER TABLE leads_d1 ADD COLUMN lead_date TEXT`];
 export async function ldEnsure(env){
   // Done once per D1 binding; only the finished result is kept (isolate-once.js — a pending promise
   // shared with a later request fails it with HTTP 500).
@@ -113,6 +123,14 @@ export async function ldEnsure(env){
   for(const sql of LD_ALTERS) await env.DB.prepare(sql).run().catch(()=>{});
   await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_leads_d1_origin ON leads_d1(client_id, phone, origin)`).run();
   await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_leads_d1_ncid ON leads_d1(nc_id)`).run();
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_leads_d1_date ON leads_d1(client_id, lead_date)`).run();
+  // One-time: every existing lead's Date into lead_date (then the flag; later writes keep it).
+  const done=await env.DB.prepare(`SELECT v FROM leads_d1_seq WHERE k='lead_date_v1'`).first().catch(()=>null);
+  if(!done){
+    await env.DB.prepare(`UPDATE leads_d1 SET lead_date=json_extract(data_json, '$.Date') WHERE lead_date IS NULL AND json_extract(data_json, '$.Date') IS NOT NULL`).run();
+    await env.DB.prepare(`INSERT INTO leads_d1_seq (k, v) VALUES ('lead_date_v1', 1) ON CONFLICT(k) DO UPDATE SET v=1`).run();
+  }
+  _dateReady=true;
   _ready.set(env.DB, true);
 }
 
@@ -246,7 +264,7 @@ function fieldSql(f, cols, big){
   if(!c) pass('unknown field '+f);               // NocoDB would refuse it — let it
   if(c.computed) pass('computed field '+f);       // NocoDB computes it — D1 can't
   if(big.has(f)) pass('big field '+f);
-  if(HOT[f]) return {sql:`l.${HOT[f]}`, text:(f==='Id'||f==='ClientId')?`CAST(l.${HOT[f]} AS TEXT)`:`l.${HOT[f]}`, c};
+  if(HOT[f] && (f!=='Date' || _dateReady)) return {sql:`l.${HOT[f]}`, text:(f==='Id'||f==='ClientId')?`CAST(l.${HOT[f]} AS TEXT)`:`l.${HOT[f]}`, c};
   const raw=`json_extract(l.data_json, '${jpath(f)}')`;
   return {sql:raw, text:`CAST(${raw} AS TEXT)`, c};
 }
@@ -314,16 +332,22 @@ function scopeOf(ast){
   return c?Number(c.v):0;
 }
 
+const INDEXED_SORT=new Set(['Id', 'CreatedAt', 'UpdatedAt', 'Date']);
 function orderSql(sort, cols, big){
-  const parts=[];
+  const parts=[]; let lastDesc=false;
   for(const raw of String(sort||'').split(',').map(x=>x.trim()).filter(Boolean)){
     const desc=raw.startsWith('-');
     const f=desc||raw.startsWith('+')?raw.slice(1):raw;
     const x=fieldSql(f, cols, big);
+    // Id / CreatedAt / UpdatedAt / Date have their own indexed columns: sorted plainly so D1 walks the
+    // index and stops after the page (with LIMIT) instead of reading and sorting every lead of the
+    // account. (Id, CreatedAt, UpdatedAt are never empty; leads without a Date come last.)
+    if(INDEXED_SORT.has(f) && x.sql===`l.${HOT[f]}`){ parts.push(`${x.sql} ${desc?'DESC':'ASC'}`); lastDesc=desc; continue; }
     // NULLS LAST ascending / NULLS FIRST descending, like NocoDB on Postgres.
     parts.push(`(${x.sql} IS NULL) ${desc?'DESC':'ASC'}`, `${x.sql} ${desc?'DESC':'ASC'}`);
+    lastDesc=false;
   }
-  parts.push('l.id ASC');
+  parts.push(`l.id ${lastDesc?'DESC':'ASC'}`);
   return parts.join(', ');
 }
 
@@ -375,9 +399,9 @@ async function rowStatements(env, o, syncedAt){
   const id=Number(o.Id);
   const st=await noteBigFields(env, Object.keys(bigPart));
   const hb=Object.keys(bigPart).length?1:0;
-  st.push(env.DB.prepare(`INSERT INTO leads_d1 (id, client_id, phone, conv_id, stage, owner, created_at, updated_at, data_json, has_big, nc_synced_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-    ON CONFLICT(id) DO UPDATE SET client_id=excluded.client_id, phone=excluded.phone, conv_id=excluded.conv_id, stage=excluded.stage, owner=excluded.owner, created_at=excluded.created_at, updated_at=excluded.updated_at, data_json=excluded.data_json, has_big=excluded.has_big, nc_synced_at=COALESCE(excluded.nc_synced_at, leads_d1.nc_synced_at)`)
-    .bind(id, hotVal('ClientId', o.ClientId), hotVal('Phone', o.Phone), hotVal('ConversationID', o.ConversationID), hotVal('Stage', o.Stage), hotVal('Owner', o.Owner), hotVal('CreatedAt', o.CreatedAt), hotVal('UpdatedAt', o.UpdatedAt), JSON.stringify(small), hb, syncedAt||null));
+  st.push(env.DB.prepare(`INSERT INTO leads_d1 (id, client_id, phone, conv_id, stage, owner, created_at, updated_at, lead_date, data_json, has_big, nc_synced_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET client_id=excluded.client_id, phone=excluded.phone, conv_id=excluded.conv_id, stage=excluded.stage, owner=excluded.owner, created_at=excluded.created_at, updated_at=excluded.updated_at, lead_date=excluded.lead_date, data_json=excluded.data_json, has_big=excluded.has_big, nc_synced_at=COALESCE(excluded.nc_synced_at, leads_d1.nc_synced_at)`)
+    .bind(id, hotVal('ClientId', o.ClientId), hotVal('Phone', o.Phone), hotVal('ConversationID', o.ConversationID), hotVal('Stage', o.Stage), hotVal('Owner', o.Owner), hotVal('CreatedAt', o.CreatedAt), hotVal('UpdatedAt', o.UpdatedAt), isBig(o.Date)?null:hotVal('Date', o.Date), JSON.stringify(small), hb, syncedAt||null));
   st.push(hb
     ? env.DB.prepare(`INSERT INTO leads_d1_big (lead_id, data_json) VALUES (?,?) ON CONFLICT(lead_id) DO UPDATE SET data_json=excluded.data_json`).bind(id, JSON.stringify(bigPart))
     : env.DB.prepare(`DELETE FROM leads_d1_big WHERE lead_id=?`).bind(id));
@@ -490,7 +514,7 @@ async function deleteLocal(env, ids){
 }
 
 function enqueue(env, leadId, clientId, op, fields={}){
-  _dirty=true;
+  _dirty=true; _counts.clear();
   const now=iso();
   return env.DB.prepare(`INSERT INTO leads_d1_outbox (lead_id, client_id, op, fields_json, next_at, created_at) VALUES (?,?,?,?,?,?)`).bind(Number(leadId), Number(clientId), op, JSON.stringify(fields), now, now);
 }
@@ -507,23 +531,28 @@ async function serveList(env, deps, pp, cl, countOnly){
   const big=await bigFields(env);
   const params=[];
   const where=nodeSql(ast, cols, big, params);
+  const ckey=`${cid}|${where}|${JSON.stringify(params)}`;
   if(countOnly){
-    const r=await env.DB.prepare(`SELECT COUNT(*) AS n FROM leads_d1 l WHERE l.client_id=? AND ${where}`).bind(cid, ...params).first();
-    return res({count:Number(r?.n||0)});
+    let n=countCached(ckey);
+    if(n===null){ const r=await env.DB.prepare(`SELECT COUNT(*) AS n FROM leads_d1 l WHERE l.client_id=? AND ${where}`).bind(cid, ...params).first(); n=Number(r?.n||0); countPut(ckey, n); }
+    return res({count:n});
   }
   const fields=fieldList(qs, cols);
   const order=orderSql(qs.get('sort'), cols, big);
   const limit=Math.min(Math.max(parseInt(qs.get('limit')||'25', 10)||25, 1), MAX_LIMIT);
   const offset=Math.max(parseInt(qs.get('offset')||'0', 10)||0, 0);
   if(params.length+3>100) pass('too many params');
-  const [list, count]=await env.DB.batch([
-    env.DB.prepare(`SELECT l.id, l.data_json, l.has_big FROM leads_d1 l WHERE l.client_id=? AND ${where} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(cid, ...params, limit, offset),
-    env.DB.prepare(`SELECT COUNT(*) AS n FROM leads_d1 l WHERE l.client_id=? AND ${where}`).bind(cid, ...params),
-  ]);
-  const rows=list.results||[];
-  const total=Number(count.results?.[0]?.n||0);
+  const listSt=env.DB.prepare(`SELECT l.id, l.data_json, l.has_big FROM leads_d1 l WHERE l.client_id=? AND ${where} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(cid, ...params, limit, offset);
+  let total=countCached(ckey), rows, fresh=false;
+  if(total===null){ fresh=true;
+    const [list, count]=await env.DB.batch([listSt, env.DB.prepare(`SELECT COUNT(*) AS n FROM leads_d1 l WHERE l.client_id=? AND ${where}`).bind(cid, ...params)]);
+    rows=list.results||[]; total=Number(count.results?.[0]?.n||0); countPut(ckey, total);
+  }else rows=(await listSt.all()).results||[];
   const objs=await loadRows(env, rows);
-  return res({list:objs.map(o=>shape(o, fields, cols)), pageInfo:{totalRows:total, page:Math.floor(offset/limit)+1, pageSize:limit, isFirstPage:offset===0, isLastPage:offset+rows.length>=total}});
+  // Last page: a short page, or (with a total counted just now) the total reached. A total from the
+  // cache may be a few seconds old, so then only a short page ends the list.
+  const last=rows.length<limit || (fresh && offset+rows.length>=total);
+  return res({list:objs.map(o=>shape(o, fields, cols)), pageInfo:{totalRows:Math.max(total, offset+rows.length), page:Math.floor(offset/limit)+1, pageSize:limit, isFirstPage:offset===0, isLastPage:last}});
 }
 
 async function serveOne(env, deps, pp, cl){
