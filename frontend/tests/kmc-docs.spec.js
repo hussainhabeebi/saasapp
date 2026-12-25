@@ -14,13 +14,14 @@ const PHONE = { width: 390, height: 844 };
 const noSideways = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
 async function server(page) {
-  const env = { DB: sqliteD1() }, sent = [], filed = [], patches = [];
+  const env = { DB: sqliteD1() }, sent = [], filed = [], patches = [], chat = [];
   const c = { Id: 9, client_name: 'KMC', business_name: 'KMC', industry: 'travel', ta_enabled: 'Yes', deal_currency: 'INR', currency: 'INR', authentik_email: OWNER, custom_dashboard: 'kmc', team_permissions: '{}',
     ta_table_ids: JSON.stringify({ bookings: 'tb', cases: 'cs' }) };
   const lead = { Id: 2, Name: 'Asha Menon', Phone: '919800000002', InboxId: '9' };
   const trips = [{ Id: 11, client_name: 'Asha Menon', client_phone: '919800000002', package_name: 'Hampta Pass', departure_date: day(20), status: 'confirmed', pax: 2, sell_price: 40000, cost_price: 20000, currency: 'INR' }];
-  const crm = { getLead: async (e, cid, id) => Number(id) === 2 ? lead : null, leadByPhone: async (e, cid, p) => String(p).endsWith('9800000002') ? lead : null, listLeads: async () => [lead],
-    sendDocument: async (e, cc, p, d) => { sent.push({ message: d.message, phone: d.phone, kind: d.kind, pdf: Buffer.from(d.bytes).toString('latin1') }); return { ok: true, via: 'chat' }; } };
+  const crm = { getLead: async (e, cid, id) => Number(id) === 2 ? lead : null, leadByPhone: async (e, cid, p) => String(p).endsWith('9800000002') ? lead : null, listLeads: async () => [lead], packages: async () => [{ name: 'Hampta Pass 5D', price: 9000, cur: 'INR' }], broadcast: async () => {},
+    patchLeads: async (e, rows) => { patches.push(rows); Object.assign(lead, rows[0]); }, fileTrip: async (e, cc, r) => { filed.push(r); return true; }, chatEvent: async (e, cc, l, t) => { chat.push({ id: 90 + chat.length, role: 'system', kind: 'event', content: t, ts: new Date().toISOString() }); },
+    sendDocument: async (e, cc, p, d) => { chat.push({ id: 90 + chat.length, role: 'assistant', content: d.message, ts: new Date().toISOString(), sender_type: 'agent', attachment: { kind: 'document', type: 'application/pdf', name: d.name, url: WORKER + '/inv/x' } }); sent.push({ message: d.message, phone: d.phone, kind: d.kind, pdf: Buffer.from(d.bytes).toString('latin1') }); return { ok: true, via: 'chat', url: WORKER + '/inv/x' }; } };
   const deps = { requireSession: async () => ({ cid: '9', email: OWNER }), getClient: async () => c, json: (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json' } }), crm, kmc: crm,
     nccLatest: async (e, cid, prefix) => prefix.includes('/tb/') ? { text: JSON.stringify({ list: trips }) } : null };
   const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -40,7 +41,7 @@ async function server(page) {
     if (p.endsWith('/chats/v2/bootstrap')) return route.fulfill({ json: { version: 'v1', me: { email: OWNER, staff: false }, agents: [], labels: [], inboxes: [], canned: [], settings: {}, views: [], macros: [] } });
     if (p.endsWith('/chats/v2/counts')) return route.fulfill({ json: { all: 1, unread: 0, unread_by_channel: { whatsapp: 0, instagram: 0 } } });
     if (p.endsWith('/chats/v2/list')) return route.fulfill({ json: { rows: u.searchParams.get('updated_since') !== null ? [] : [row], cursor: null } });
-    if (p.endsWith('/chats/v2/thread')) return route.fulfill({ json: { messages: [{ id: 1, role: 'user', content: 'Hi', ts: at }], has_more: false, conversation: row } });
+    if (p.endsWith('/chats/v2/thread')) return route.fulfill({ json: { messages: [{ id: 1, role: 'user', content: 'Hi', ts: at }, ...chat], has_more: false, conversation: row } });
     if (p.endsWith('/tables/tb/records')) { if (m === 'POST') { filed.push(req.postDataJSON()); return route.fulfill({ json: { Id: 99 } }); } return route.fulfill({ json: { list: trips } }); }
     if (p.includes('/meta/tables/')) return route.fulfill({ json: { columns: ['Id', 'Name', 'Phone', 'TravelStatus', 'TravelStatusAt', 'TravelStatusBy', 'TravelStatusLog', 'TravelFollowUpAt', 'TravelLostReason'].map(title => ({ title })) } });
     if (/\/records/.test(p)) { if (m === 'PATCH') patches.push(req.postDataJSON()); return route.fulfill({ json: { list: [], pageInfo: { isLastPage: true } } }); }
@@ -101,20 +102,34 @@ test('Trip Accounts on a phone: one main button, then message and PDF in one sen
   await expect(kd.getByRole('alert')).toContainText('Not sent again'); expect(sent).toHaveLength(1); expect(errors).toEqual([]);
 });
 
-test('Inbox: a quotation is written, checked and sent without leaving the chat', async ({ page }) => {
-  await page.setViewportSize(PHONE); const { sent, filed, patches, errors } = await server(page);
-  await page.goto(file('chats.html') + '?client=9&token=t&skin=travel', { waitUntil: 'domcontentloaded' });
+for (const [where, skin, size] of [['phone app', 'm', PHONE], ['desktop', 'travel', { width: 1280, height: 800 }], ['full-screen inbox', '', { width: 1280, height: 800 }]]) test(`Inbox (${where}): pick a package, preview, send once; chat, trip and stage follow`, async ({ page }) => {
+  await page.setViewportSize(size); const { sent, filed, patches, errors } = await server(page);
+  await page.goto(file('chats.html') + `?client=9&token=t${skin ? '&skin=' + skin : ''}`, { waitUntil: 'domcontentloaded' });
   await page.locator('#list .contact', { hasText: 'Asha' }).click(); await page.locator('#attachBtn').click(); await page.locator('#kmcQuoteBtn').click();
-  const kd = page.getByRole('dialog', { name: 'Send a quotation' }); await kd.locator('.q-dest').fill('Everest Base Camp'); await kd.locator('.q-price').fill('');
-  await kd.getByRole('button', { name: 'Send message + PDF' }).click(); await expect(kd.getByRole('alert')).not.toBeEmpty(); expect(sent).toHaveLength(0);
-  await kd.locator('.q-price').fill('90000'); await kd.locator('.q-pax').fill('2'); await kd.locator('.q-inc').fill('Permits, guide');
-  await expect(kd.locator('[data-kd-msg]')).toHaveValue(/Everest Base Camp[\s\S]*₹90,000[\s\S]*Permits, guide/);
-  expect(await noSideways(page)).toBe(true);
-  await kd.getByRole('button', { name: 'Send message + PDF' }).click(); await expect(kd).toHaveCount(0);
-  expect(sent).toHaveLength(1); expect(sent[0].message).toContain('Everest Base Camp'); expect(sent[0].pdf).toContain('Rs. 90,000');
-  await expect(page.locator('#thread .bubble.out')).toContainText('Everest Base Camp');
-  await expect.poll(() => filed.length).toBe(1); expect(filed[0]).toMatchObject({ package_name: 'Everest Base Camp', sell_price: 90000, status: 'quoted', lead_id: '2' });
-  await expect.poll(() => patches.flat().some(p => p.TravelStatus === 'quote_sent')).toBe(true); expect(errors).toEqual([]);
+  const kd = page.getByRole('dialog', { name: 'Send a quotation' }), sendBtn = kd.getByRole('button', { name: 'Send message + PDF' });
+  await kd.locator('.q-dest').fill('Everest Base Camp'); await kd.locator('.q-price').fill('');
+  await sendBtn.click(); await expect(kd.getByRole('alert')).not.toBeEmpty(); expect(sent).toHaveLength(0);
+  // A package fills the form; its per-person price follows the travellers until the total is typed.
+  await kd.locator('.q-pick').selectOption({ label: 'Hampta Pass 5D · ₹9,000 per person' }); await kd.locator('.q-pax').fill('2');
+  await expect(kd.locator('.q-price')).toHaveValue('18000'); await kd.locator('.q-price').fill('17000'); await kd.locator('.q-inc').fill('Permits, guide');
+  await expect(kd.locator('[data-kd-msg]')).toHaveValue(/Hampta Pass 5D[\s\S]*₹17,000[\s\S]*Permits, guide/);
+  // The page itself, inside the sheet.
+  await kd.getByRole('button', { name: 'Preview' }).click(); const img = kd.getByRole('img', { name: /preview/ });
+  await expect.poll(() => img.evaluate(i => i.naturalWidth)).toBeGreaterThan(0); expect(decodeURIComponent(await img.getAttribute('src'))).toContain('Rs. 17,000'); expect(sent).toHaveLength(0);
+  if (process.env.QUOTE_SHOT) { await page.screenshot({ path: `${process.env.QUOTE_SHOT}-${skin || 'full'}-preview.png` }); }
+  await page.keyboard.press('Escape'); await expect(img).toHaveCount(0); expect(await noSideways(page)).toBe(true);
+  if (process.env.QUOTE_SHOT) { await page.screenshot({ path: `${process.env.QUOTE_SHOT}-${skin || 'full'}-form.png` }); }
+  await kd.getByRole('button', { name: 'Preview' }).click(); await expect(img).toBeVisible(); await sendBtn.last().click(); await expect(kd).toHaveCount(0);
+  expect(sent).toHaveLength(1); expect(sent[0].message).toContain('Hampta Pass 5D'); expect(sent[0].pdf).toContain('Rs. 17,000');
+  await expect(page.locator('#thread .bubble.out')).toHaveCount(1); await expect(page.locator('#thread .bubble.out a[href*="/inv/x"], #thread .bubble.out [onclick*="/inv/x"]').first()).toBeVisible();
+  await expect(page.locator('#thread')).toContainText('Quotation KMC-Q-00001 sent');
+  expect(filed).toHaveLength(1); expect(filed[0]).toMatchObject({ package_name: 'Hampta Pass 5D', sell_price: 17000, status: 'quoted', lead_id: '2' });
+  expect(patches.flat().filter(p => p.TravelStatus === 'quote_sent')).toHaveLength(1);
+  if (process.env.QUOTE_SHOT) { await page.screenshot({ path: `${process.env.QUOTE_SHOT}-${skin || 'full'}-sent.png` }); }
+  // Next time it is there to pick; the same one again asks first.
+  await page.locator('#attachBtn').click(); await page.locator('#kmcQuoteBtn').click(); await kd.locator('.q-pick').selectOption({ index: 1 }); await expect(kd.locator('.q-price')).toHaveValue('17000');
+  page.once('dialog', d => d.dismiss()); await sendBtn.click(); await expect(kd.getByRole('alert')).toContainText('Not sent again'); expect(sent).toHaveLength(1);
+  expect(errors).toEqual([]);
 });
 
 test('Home: upcoming trips with their money, a payment added and corrected without leaving the page', async ({ page }) => {

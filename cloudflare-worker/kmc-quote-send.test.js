@@ -1,0 +1,67 @@
+// 🧾 KMC: a quotation from the Inbox, the whole way through the Worker with WhatsApp's own API answering.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {sqliteD1} from './umrah-test-env.js';
+import {chatsV2Ready} from './chats-v2.js';
+import worker from './worker.js';
+const LEADS='mvg6rcw0ia5qqrx', ME='a@kmc.test';
+async function token(cid){
+  const body=btoa(JSON.stringify({cid:String(cid),email:ME,exp:Math.floor(Date.now()/1000)+3600}));
+  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode('s'),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const sig=await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(body));
+  return `${body}.${btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}`;
+}
+async function run(t,cid,hoursSinceReply,{template='APPROVED'}={}){
+  const real=globalThis.fetch; t.after(()=>{ globalThis.fetch=real; });
+  const lead={Id:41,ClientId:cid,Name:'Anu',Phone:'919847000001',Stage:'new',TravelStatus:'c_qualified'}, wa=[], trips=[], store=new Map();
+  const client={Id:cid,industry:'tourism',custom_dashboard:'kmc',authentik_email:ME,wa_token:'tok',wa_phone_id:'555',waba_id:'777',ta_table_ids:JSON.stringify({bookings:'tb',packages:'tp'})};
+  globalThis.fetch=async(url,o={})=>{
+    const u=String(url?.url||url);
+    if(u.includes('graph.facebook.com')){
+      if(u.includes('/media')) return Response.json({id:'m1'});
+      if(u.includes('/messages')){ wa.push(JSON.parse(o.body)); return Response.json({messages:[{id:'wamid.1'}]}); }
+      if(u.includes('message_templates')) return Response.json({data:[{name:'leadvyne_quotation_link',language:'en',status:template}]});
+      return Response.json({});
+    }
+    if(u.includes('/meta/tables/')) return Response.json({columns:['Stage','LastMsgAt','TravelStatus','TravelStatusAt','TravelStatusBy','TravelStatusLog','TravelFollowUpAt','ReminderDate'].map(title=>({title}))});
+    if(u.includes('/tables/tb/')){ if(o.method==='POST') trips.push(JSON.parse(o.body)); return Response.json({Id:1,list:[]}); }
+    if(u.includes('/tables/tp/')) return Response.json({list:[{Id:3,name:'Hampta Pass',sell_price:9000}]});
+    if(u.includes(`/tables/${LEADS}/records`)){
+      if(o.method==='PATCH'){ [].concat(JSON.parse(o.body)).forEach(p=>Object.assign(lead,p)); return Response.json({Id:41}); }
+      return Response.json(/records\/41/.test(u)?lead:{list:[lead],pageInfo:{isLastPage:true}});
+    }
+    return Response.json(new RegExp(`/records/${cid}\\b`).test(u)?client:{list:[client]});
+  };
+  const env={SESSION_SIGNING_KEY:'s',NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'t',ALLOWED_ORIGINS:'https://app.leadvyne.com',DB:sqliteD1(),
+    ECOM_CATEGORY_MEDIA:{put:async(k,b)=>{ store.set(k,b); },get:async k=>store.has(k)?{body:store.get(k),customMetadata:{name:'Quotation.pdf'}}:null},
+    CLIENT_UPDATES:{idFromName:n=>n,get:()=>({fetch:async()=>new Response('ok')})}};
+  for(const q of readFileSync(new URL('./migrations/0076_lead_messages.sql',import.meta.url),'utf8').replace(/--.*$/gm,'').split(';').map(x=>x.trim()).filter(Boolean)) await env.DB.prepare(q).run();
+  assert.equal(await chatsV2Ready(env),true);
+  const at=new Date(Date.now()-hoursSinceReply*36e5).toISOString();
+  await env.DB.prepare(`INSERT INTO conversations (lead_id,client_id,name,phone,stage,travel_status,synced,updated_at,last_message_at) VALUES (41,?2,'Anu','919847000001','new','c_qualified',1,?1,?1)`).bind(at,cid).run();
+  await env.DB.prepare(`INSERT INTO lead_messages (lead_id,client_id,role,content,ts) VALUES (41,?,'user','price?',?)`).bind(cid,at).run();
+  const h={Authorization:'Bearer '+await token(cid),'Content-Type':'application/json'}, ctx={waitUntil:p=>{ Promise.resolve(p).catch(()=>{}); }};
+  const call=(p,body)=>worker.fetch(new Request('https://w.test'+p,{method:body?'POST':'GET',headers:h,...(body?{body:JSON.stringify(body)}:{})}),env,ctx);
+  const r=await call('/kmc/quote/send',{lead_id:41,dest:'Everest Base Camp',pax:2,price:90000,cur:'INR',message:'Hi Anu, നമസ്കാരം',record:1});
+  const rows=(await env.DB.prepare(`SELECT role,content,attachment,kind,sender_type FROM lead_messages WHERE role<>'user' ORDER BY id`).all()).results;
+  const conv=await env.DB.prepare('SELECT travel_status FROM conversations WHERE lead_id=41').first();
+  return {status:r.status,body:await r.json(),wa,trips,rows,lead,conv,call};
+}
+test('customer wrote in the last 24 hours: one WhatsApp message with the PDF, and everything recorded', async t=>{
+  const x=await run(t,91,1); assert.equal(x.status,200,JSON.stringify(x.body)); assert.equal(x.body.warn,undefined);
+  assert.equal(x.wa.length,1); assert.equal(x.wa[0].type,'document'); assert.equal(x.wa[0].document.caption,'Hi Anu, നമസ്കാരം'); assert.equal(x.wa[0].document.filename,'Quotation-Everest-Base-Camp.pdf');
+  assert.equal(x.rows.length,2); const a=JSON.parse(x.rows[0].attachment); assert.equal(a.kind,'document'); assert.equal(a.url,x.body.url); assert.equal(x.rows[1].kind,'event'); assert.match(x.rows[1].content,/KMC-Q-00001 sent/);
+  const pdf=await x.call(new URL(a.url).pathname); assert.equal(pdf.headers.get('Content-Type'),'application/pdf'); assert.match(await pdf.text(),/^%PDF[\s\S]*KMC-Q-00001/);
+  assert.equal(x.lead.TravelStatus,'quote_sent'); assert.equal(x.conv.travel_status,'quote_sent');
+  assert.equal(x.trips.length,1); assert.equal(x.trips[0].status,'quoted'); assert.equal(x.trips[0].sell_price,90000);
+  const l=await (await x.call('/kmc/quote/list?lead_id=41')).json(); assert.equal(l.mine.length,1); assert.deepEqual(l.packages,[{name:'Hampta Pass',price:9000,cur:'INR'}]);
+});
+test('after 24 hours: the approved template with a link to the PDF', async t=>{
+  const x=await run(t,92,30); assert.equal(x.status,200,JSON.stringify(x.body)); assert.equal(x.body.via,'template');
+  assert.equal(x.wa.length,1); assert.equal(x.wa[0].template.name,'leadvyne_quotation_link'); assert.equal(x.wa[0].template.components[0].parameters.at(-1).text,x.body.url); assert.equal(x.lead.TravelStatus,'quote_sent');
+});
+test('after 24 hours with the template not approved: nothing is sent or recorded, and the reason is given', async t=>{
+  const x=await run(t,93,30,{template:'PENDING'}); assert.equal(x.status,502); assert.match(x.body.error,/24-hour window is closed/); t.diagnostic(x.body.error);
+  assert.equal(x.wa.length,0); assert.equal(x.trips.length,0); assert.equal(x.lead.TravelStatus,'c_qualified'); assert.equal(x.rows.length,0);
+});

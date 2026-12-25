@@ -532,7 +532,7 @@ export async function handleKmc(request, env, {requireSession, getClient, json, 
     }
 
     if(crm&&path.startsWith('/quote/')){
-      const r=await kmcQuoteRoute({env,c,cid,payload,path,method,body,by,crm,settings,nextNo,audit,origin:url.origin});
+      const r=await kmcQuoteRoute({env,c,cid,payload,path,method,body,by,crm,settings,nextNo,audit,url});
       if(r) return r instanceof Response?r:json(r.body,r.status);
     }
 

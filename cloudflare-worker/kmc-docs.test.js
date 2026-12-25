@@ -73,6 +73,25 @@ test('quotation from the Inbox: preview, one send with message and PDF, asks bef
   assert.ok(full.pdf.includes('it99')&&full.pdf.includes('it70')); for(const m of full.pdf.matchAll(/Tf \d+ (-?\d+) Td/g)) assert.ok(Number(m[1])>=40);
   assert.throws(()=>kmcQuoteFields({...q,dest:'ഹംപ്ത'}),/English letters/); assert.throws(()=>kmcQuoteFields({...q,adv:99999}),/more than/);
 });
+test('a sent quotation records itself: stage, trip, chat line, list; a repeat keeps its number and trip; a failed record never hides the send', async()=>{
+  const env={DB:sqliteD1()}, log=[], lead={Id:1,Name:'Anu',Phone:'919847000001',TravelStatus:'c_qualified',Stage:'human_handover'}, other={Id:2,Name:'Biju',Phone:'919847000002',TravelStatus:'payment_pending'}; let broken=false;
+  const crm={getLead:async(e,c,id)=>[lead,other].find(l=>l.Id===Number(id))||null, leadByPhone:async()=>null, sendDocument:async()=>({ok:true,via:'chat',url:'https://w.test/inv/abc'}),
+    patchLeads:async(e,rows)=>{ if(broken) throw new Error('down'); for(const p of rows) Object.assign([lead,other].find(l=>l.Id===p.Id),p); }, broadcast:async(e,c,m)=>log.push(m.type),
+    fileTrip:async(e,c,row,core)=>{ log.push(['trip',row.package_name,row.sell_price,row.status,row.lead_id]); assert.equal(core.lead_id,undefined); return true; }, chatEvent:async(e,c,l,t)=>log.push(t), packages:async()=>[{name:'Hampta Pass',price:9000,cur:'INR'}]};
+  const call=async(path,body)=>{ const r=await handleKmc(new Request('https://w.test/kmc'+path,{method:body?'POST':'GET',...(body?{body:JSON.stringify(body)}:{})}),env,{requireSession:async()=>({cid:'9',email:ACC}),getClient:async()=>C,json:(d,s=200)=>new Response(JSON.stringify(d),{status:s}),crm}); return {status:r.status,body:await r.json()}; };
+  const q={lead_id:1,dest:'Everest <Base> Camp',pax:2,price:90000,cur:'INR',message:'Hi',record:1};
+  const page=await call('/quote/preview',{...q,page:1}); assert.match(page.body.svg,/^<svg[\s\S]*Everest &lt;Base&gt; Camp[\s\S]*Rs\. 90,000/); assert.equal(log.length,0);
+  const a=await call('/quote/send',q); assert.equal(a.status,200); assert.equal(a.body.warn,undefined); assert.equal(a.body.url,'https://w.test/inv/abc');
+  assert.equal(lead.TravelStatus,'quote_sent'); assert.equal(JSON.parse(lead.TravelStatusLog)[0].rule,`Quotation ${a.body.quote_no} sent`); assert.equal(a.body.stage.patch.TravelStatus,'quote_sent');
+  assert.deepEqual(log.find(x=>x[0]==='trip'),['trip','Everest <Base> Camp',90000,'quoted','1']); assert.ok(log.some(x=>String(x).includes(a.body.quote_no)));
+  const n=(await call('/quote/send',q)).body.last.attempt, b=await call('/quote/send',{...q,resend:n});
+  assert.equal(b.body.quote_no,a.body.quote_no); assert.equal(log.filter(x=>x[0]==='trip').length,1); assert.equal(b.body.stage,null);
+  const l=(await call('/quote/list?lead_id=1')).body; assert.equal(l.mine[0].q.price,90000); assert.equal(l.packages[0].name,'Hampta Pass'); assert.deepEqual(l.recent,[]);
+  const o=await call('/quote/list?lead_id=2'); assert.equal(o.body.recent.length,1); assert.doesNotMatch(JSON.stringify(o.body),/Anu|919847|KMC-Q/);
+  await call('/quote/send',{...q,lead_id:2}); assert.equal(other.TravelStatus,'payment_pending','never moved back');
+  lead.TravelStatus='new'; broken=true; const d=await call('/quote/send',{...q,price:80000}); assert.equal(d.status,200); assert.deepEqual(d.body.warn,['the pipeline stage']);
+  broken=false; const trips=log.filter(x=>x[0]==='trip').length; await call('/quote/send',{...q,price:70000,record:undefined}); assert.equal(log.filter(x=>x[0]==='trip').length,trips); assert.equal(lead.TravelStatus,'new','an older page files these itself');
+});
 test('Trip Accounts: invoice and receipt go with their message in one send; other accounts are refused', async()=>{
   const t=setup(); await t.call(BOSS,'/travel-acc/trip/from-quote',{id:11});
   const doc=b=>t.call(BOSS,'/travel-acc/trip/document',{id:11,kind:'invoice',message:'Your invoice',...b});

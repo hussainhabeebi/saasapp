@@ -48,7 +48,7 @@ import {shopifySyncHandleRoute,shopifySyncOnWebhook,SHOPIFY_SYNC_WEBHOOK_TOPICS,
 import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNumber,shopFlowIsPurchaseIntent,shopFlowInStock,shopFlowMoney,shopFlowMenuItems,shopFlowFindCategory,shopFlowCategoryProducts,shopFlowFindProduct,shopFlowProductHandle,shopFlowSizeOptions,shopFlowMatchOption,shopFlowCartLink,shopFlowProductCaption,shopFlowPhoneKey,shopFlowOrderSummary,shopFlowCustomerOrders,shopFlowProductId} from './shopify-flow.js';
 import {waShopProcessWebhook,waShopHandleRoute,waShopMaybeSendCatalog,waShopDailySync,waShopLoadClient,waShopOnInbound,WA_SHOP_CONFIG_FIELD,waShopConfig,waShopCheckoutGet,waShopCheckoutSave,waShopGuidedSend,waShopGuidedExplore,waShopGuidedConfirm,waShopGuidedCancel,waShopGuidedShipped,waShopButtonsPayload,WA_SHOP_TAKEN_BY} from './wa-commerce.js';
 import {BSHOP_BUTTONS,babyShopDecide,babyShopText,babyShopStepPrompt,babyShopIsOpen,babyShopItemLines,babyShopMoney} from './ecom-babyshop.js';
-import {chatsV2FillIdentity,chatsV2MarkRecovered,chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd,chatsV2Preview} from './chats-v2.js';
+import {chatsV2FillIdentity,chatsV2MarkRecovered,chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd,chatsV2Preview,insertEvent as chatsV2InsertEvent} from './chats-v2.js';
 import {wagHoldEchoes,wagHoldMedia,wagRun,wagWake} from './wa-message-guard.js';
 import {ipKeepMedia,ipReplayDelivery,ipPushToEmails,ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipIsDirectMsgId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor,ipNoteSendHealth,ipSendAlert,ipCredsStale} from './inbox-pro.js';
 import {waExplain,waSendError,waErrorJson,waStatusErrorText} from './wa-errors.js';
@@ -26286,7 +26286,14 @@ const KMC_CRM_DEPS={
     if(lead.OptOut==='Yes') return {ok:false, error:'This customer opted out of WhatsApp messages.'};
     const cid=Number(c.Id), file=new File([bytes], name, {type:'application/pdf'});
     const last=lead.Id?await env.DB.prepare(`SELECT MAX(ts) AS at FROM lead_messages WHERE lead_id=? AND role='user'`).bind(Number(lead.Id)).first().catch(()=>null):null;
-    if(last?.at&&Date.now()-Date.parse(last.at)<WA_WINDOW_MS) return leadDocsWhatsApp(env, c, payload, lead, {files:[file], text:message, together:true});
+    const token=pcShareToken(), link=`${origin}/inv/${token}`;
+    const store=()=>env.ECOM_CATEGORY_MEDIA.put(`invoices/${token}.pdf`, bytes, {httpMetadata:{contentType:'application/pdf'}, customMetadata:{name, client_id:String(cid)}});
+    if(last?.at&&Date.now()-Date.parse(last.at)<WA_WINDOW_MS){
+      // Our copy is saved while WhatsApp takes the file; without it the send still goes.
+      const kept=env.ECOM_CATEGORY_MEDIA&&origin?store().then(()=>link, ()=>''):Promise.resolve('');
+      const r=await leadDocsWhatsApp(env, c, payload, lead, {files:[file], text:message, together:true, link:()=>kept});
+      return {...r, url:await kept};
+    }
     const closed="WhatsApp's 24-hour window is closed for this customer. ";
     const creds=await resolveOrDetectMetaCredentials(env, c, cid, {inbox_id:lead.InboxId||''}).catch(()=>null);
     const [T,paramsOf]={receipt:[WA_RECEIPT_TEMPLATE,waReceiptParams], invoice:[WA_INVOICE_TEMPLATE,waInvoiceParams], quotation:[WA_QUOTE_TEMPLATE,waQuoteParams]}[kind];
@@ -26294,14 +26301,25 @@ const KMC_CRM_DEPS={
     if(tpl.status!=='APPROVED') return {ok:false, error:closed+waInvoiceTemplateNote(tpl, kind)};
     if(!env.ECOM_CATEGORY_MEDIA) return {ok:false, error:closed+'File storage is not set up for document links.'};
     const to=waTemplateRecipient(phone, hotLeadAlertDefaultCc(c)); if(!to) return {ok:false, error:`"${String(phone).slice(0,30)}" is not a valid WhatsApp number.`};
-    const token=pcShareToken();
-    await env.ECOM_CATEGORY_MEDIA.put(`invoices/${token}.pdf`, bytes, {httpMetadata:{contentType:'application/pdf'}, customMetadata:{name, client_id:String(cid)}});
-    const params=paramsOf({...template, link:`${origin}/inv/${token}`});
+    await store();
+    const params=paramsOf({...template, link});
     const sent=await metaDirectSend(env, c, cid, lead.InboxId||'', to, waInvoiceMessage(params, T));
     if(!sent.ok) return {ok:false, error:sent.missing?'WhatsApp is not connected — Settings → Channels.':sent.error?.message||'WhatsApp did not accept it.'};
     await logWaTemplateSend(env, cid, 'kmc_'+kind, {template:T.name, phone:to, leadId:lead.Id||null});
     if(lead.Id) await chatsRecordOutgoing(env, cid, lead.Id, {content:waInvoiceText(params, T), attachment:chatsTemplateAttachment(T.name)}, payload).catch(()=>{});
-    return {ok:true, via:'template'};
+    return {ok:true, via:'template', url:link};
+  },
+  // 🧾 Quotations (kmc-docs.js): what to start from, the Quoted trip, and the line in the chat.
+  packages:async (env, c)=>taResolveTable(c,'packages')?(await taReadRecords(env, c, c.Id, 'packages')).map(p=>taChatPkgFields({...p, currency:p?.currency||c.deal_currency||'INR'}))
+    .filter(p=>p.name&&!/^(inactive|draft|archived|no|false|0)$/.test(p.active)).slice(0,60).map(p=>({name:p.name.slice(0,120), price:p.price||0, cur:p.currency.toUpperCase().slice(0,3)})):[],
+  fileTrip:async (env, c, row, core)=>{
+    const t=taResolveTable(c,'bookings'); if(!t) return false;
+    let r; for(const body of [row, core]){ r=await ncFetch(env, `api/v2/tables/${t}/records`, {method:'POST', body}); if(r.ok) return true; if(r.status!==400&&r.status!==422) break; }
+    throw new Error('Trips HTTP '+r.status);
+  },
+  chatEvent:async (env, c, lead, text, meta, by)=>{
+    await chatsV2InsertEvent(env, Number(lead.Id), Number(c.Id), text, {...meta, by}, {email:by, name:chatsV2Agents(c).find(a=>a.email===by)?.name||''});
+    await engineBroadcastUpdate(env, Number(c.Id), {type:'conv', lead_ids:[Number(lead.Id)]}).catch(()=>{});
   },
 };
 export async function runKmcCrmForAllClients(env, now=Date.now()){
@@ -30484,7 +30502,7 @@ async function leadDocsFetchPdf(url,env){
 // Business number when there is no chat yet. The message first, then each file; stops at the
 // first refusal (e.g. the 24-hour window closed) and says how many went.
 // together: the (one) file carries the text as its caption, so the customer gets a single message.
-async function leadDocsWhatsApp(env,c,payload,lead,{files,text,together=false}){
+async function leadDocsWhatsApp(env,c,payload,lead,{files,text,together=false,link=null}){
   const cid=Number(payload.cid), leadId=Number(lead.Id);
   if(!lead.Phone||engineIsInstagramLeadKey(lead.Phone))return {ok:false,error:'This customer has no WhatsApp number.'};
   const phone=waTemplateRecipient(lead.Phone,hotLeadAlertDefaultCc(c));
@@ -30515,7 +30533,8 @@ async function leadDocsWhatsApp(env,c,payload,lead,{files,text,together=false}){
     }else{
       const r=await metaDirectSendFile(env,c,cid,lead.InboxId||'',phone,file,{caption:cap(file)});
       if(!r.ok)return {ok:false,sent,error:r.missing?'WhatsApp is not connected — Settings → Channels.':`${file.name}: ${why(r.error)}`};
-      await record({content:cap(file),attachment:doc});
+      const url=link?await link():'';   // WhatsApp gives no link back: our own copy opens it from the chat
+      await record({content:cap(file),attachment:{...doc,...(url?{url}:{})}});
     }
     sent++;
   }

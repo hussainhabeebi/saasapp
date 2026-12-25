@@ -5,9 +5,10 @@
    private link to the PDF (deps.sendDocument in worker.js). Each document is claimed first
    (kmcDocClaim): a second send of the same one asks before it repeats.
 
-     POST /kmc/quote/preview {…quote}                       → the PDF
-     POST /kmc/quote/send {lead_id, …quote, message, resend} → {ok, via, quote_no} */
-import {kmcDocClaim, kmcDocDone, kmcAlreadySent, kmcTraveller, kmcPdfText, kmcPdfFile, kmcPdfWrap} from './kmc-crm.js';
+     GET  /kmc/quote/list?lead_id=                           → {mine, recent, packages} to start from
+     POST /kmc/quote/preview {…quote, page?}                → the PDF (page: {svg}, the same page as a picture)
+     POST /kmc/quote/send {lead_id, …quote, message, resend, record} → {ok, via, quote_no, url, stage, filed, warn?} */
+import {kmcDocClaim, kmcDocDone, kmcAlreadySent, kmcTraveller, kmcPdfText, kmcPdfFile, kmcPdfWrap, kmcPageSvg, kmcOnQuoteSent} from './kmc-crm.js';
 
 const err=(status,message)=>Object.assign(new Error(message),{status});
 const clip=(v,n)=>String(v??'').replace(/\s+/g,' ').trim().slice(0,n);
@@ -34,7 +35,7 @@ export async function kmcSendPdf(env,c,payload,crm,{lead,kind,doc_key,title,mess
   catch(e){ out={ok:false,error:e.message}; }
   await kmcDocDone(env,claim.id,out.ok?'':out.error||'not sent');
   if(!out.ok) return {status:502,body:{error:out.error||'WhatsApp did not accept it.'}};
-  return {status:200,body:{ok:true,via:out.via||'chat'},claim_id:claim.id};
+  return {status:200,body:{ok:true,via:out.via||'chat'},claim_id:claim.id,url:out.url||''};
 }
 
 // A PDF made in the browser (Trip Accounts), as base64.
@@ -59,10 +60,11 @@ export function kmcQuoteFields(b){
   latinOnly('Package',q.dest); latinOnly('Includes',q.inc); latinOnly('Not included',q.exc);
   return q;
 }
-export function kmcQuotePdf(q,{quote_no='DRAFT',name='',phone='',traveller_no='',settings:s,today=new Date().toISOString().slice(0,10)}){
+export const kmcQuotePdf=(q,o)=>kmcPdfFile(kmcQuoteDraw(q,o));
+function kmcQuoteDraw(q,{quote_no='DRAFT',name='',phone='',traveller_no='',settings:s,today=new Date().toISOString().slice(0,10)}){
   const cur=q.cur==='INR'?'Rs. ':q.cur+' ', money=n=>cur+Number(n||0).toLocaleString('en-IN',{maximumFractionDigits:2});
   const day=v=>v?new Date(v+'T12:00:00Z').toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'}):'';
-  return kmcPdfFile(({t,box})=>{
+  return ({t,box})=>{
     const soft='0.85 0.93 0.89', grey='0.42 0.46 0.5';
     box(0,752,595,90,'0.12 0.36 0.28');
     t(44,806,clip(s.org_name,48),18,true,'1 1 1'); t(44,788,clip([s.phone,s.email,s.website].filter(Boolean).join(' | '),95),9,false,soft); t(44,774,clip(s.address,100),9,false,soft);
@@ -80,7 +82,7 @@ export function kmcQuotePdf(q,{quote_no='DRAFT',name='',phone='',traveller_no=''
     sum('Total price',money(q.price),'0.86 0.95 0.89'); if(q.adv) sum('Advance to confirm',money(q.adv),'0.99 0.93 0.86');
     t(400,78,clip(s.signatory,30),9.5,true); t(400,65,clip(s.org_name,34),8.5);
     t(44,40,'Seats and prices are confirmed only when the advance is received.',8.5,false,grey);
-  });
+  };
 }
 // The invoice when it is sent from the Inbox (Trip Accounts sends its own PDF, with the letterhead).
 export function kmcInvoicePdf({t,lines,s,cur,agency,traveller_no=''}){
@@ -96,19 +98,53 @@ export function kmcInvoicePdf({t,lines,s,cur,agency,traveller_no=''}){
     y-=8; for(const [k,v,b] of [[`Total${s.vat?` (incl. tax ${n(s.vat)})`:''}`,s.sales,true],['Received',s.received],['Balance due',s.balance,true]]){ if(b) box(44,y-7,507,22,'0.86 0.95 0.89'); put(52,y,k,11,b); put(440,y,n(v),11,b); y-=24; }
   });
 }
-export async function kmcQuoteRoute({env,c,cid,payload,path,method,body,by,crm,settings,nextNo,audit,origin}){
+/* What the Inbox can start a quotation from: this customer's own quotations, the account's packages, and the
+   team's latest (package and price only — never whose they were). */
+async function quoteChoices(env,c,cid,crm,lead_id){
+  const row=r=>({quote_no:r.quote_no,at:r.at,by:r.sent_by,url:r.url,q:JSON.parse(r.fields)});
+  const [mine,recent,packages]=await Promise.all([
+    env.DB.prepare(`SELECT * FROM kmc_quotes WHERE client_id=? AND lead_id=? ORDER BY id DESC LIMIT 10`).bind(cid,lead_id).all().then(r=>(r.results||[]).map(row)),
+    env.DB.prepare(`SELECT fields FROM kmc_quotes WHERE client_id=? AND lead_id<>? ORDER BY id DESC LIMIT 60`).bind(cid,lead_id).all().then(r=>(r.results||[]).map(x=>JSON.parse(x.fields))),
+    crm.packages?crm.packages(env,c).catch(()=>[]):[]]);
+  const seen=new Set();
+  return {mine, recent:recent.filter(q=>{ const k=q.dest.toLowerCase(); return seen.has(k)?false:seen.add(k); }).slice(0,12), packages};
+}
+// The trip a quotation is filed as (the ta_bookings row the Trips screen shows).
+export function kmcQuoteTrip(cid,lead,q,quote_no,now=new Date().toISOString()){
+  const note=[`Quotation ${quote_no} sent from the Inbox${q.valid?' - valid till '+q.valid:''}`,q.inc?'Includes: '+q.inc:'',q.exc?'Not included: '+q.exc:'',q.adv?`Advance to book: ${q.cur} ${q.adv}`:''].filter(Boolean).join('\n');
+  const core={client_name:lead.Name||String(lead.Phone||''),client_phone:String(lead.Phone||''),package_name:q.dest,departure_date:q.dep||null,pax:q.pax,currency:q.cur,sell_price:q.price,deposit:0,status:'quoted',notes:note,client_id:String(cid)};
+  return {core,row:{...core,destination:q.dest,adults:q.pax,status_changed_at:now,created_at:now.slice(0,10),lead_id:String(lead.Id),source:'whatsapp_chat'}};
+}
+export async function kmcQuoteRoute({env,c,cid,payload,path,method,body,by,crm,settings,nextNo,audit,url}){
+  if(path==='/quote/list'&&method==='GET') return {status:200,body:await quoteChoices(env,c,cid,crm,Number(url.searchParams.get('lead_id'))||0)};
   if(method!=='POST'||!/^\/quote\/(preview|send)$/.test(path)) return null;
   const lead=await crm.getLead(env,cid,body.lead_id); if(!lead) throw err(404,'Enquiry not found');
   const q=kmcQuoteFields(body), traveller_no=await kmcTraveller(env,cid,{phone:lead.Phone,name:lead.Name,lead_id:lead.Id});
   const base={name:lead.Name,phone:lead.Phone,traveller_no,settings};
-  if(path==='/quote/preview') return new Response(kmcQuotePdf(q,base),{headers:{'Content-Type':'application/pdf','Cache-Control':'no-store'}});
+  if(path==='/quote/preview') return body.page?{status:200,body:{svg:kmcPageSvg(kmcQuoteDraw(q,base))}}:new Response(kmcQuotePdf(q,base),{headers:{'Content-Type':'application/pdf','Cache-Control':'no-store'}});
   if(!text(body.message,KMC_CAPTION_MAX)) throw err(400,'Write the message that goes with the quotation.');
-  const doc_key=['inbox',q.dest.toLowerCase(),q.dep,q.pax,q.cur,q.price,q.adv,q.valid,q.inc,q.exc].join('|');
-  const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(doc_key)))].slice(0,12).map(x=>x.toString(16).padStart(2,'0')).join('');
+  const parts=['inbox',q.dest.toLowerCase(),q.dep,q.pax,q.cur,q.price,q.adv,q.valid,q.inc,q.exc].join('|');
+  const doc_key='inbox:'+[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(parts)))].slice(0,12).map(x=>x.toString(16).padStart(2,'0')).join('');
+  // The same quotation sent again keeps its number and its trip.
+  const prev=await env.DB.prepare(`SELECT quote_no, filed FROM kmc_quotes WHERE client_id=? AND lead_id=? AND doc_key=? ORDER BY id DESC LIMIT 1`).bind(cid,Number(lead.Id),doc_key).first();
   let quote_no='';
-  const r=await kmcSendPdf(env,c,payload,crm,{lead,kind:'quotation',doc_key:'inbox:'+hash,title:`Quotation: ${q.dest} · ${q.cur} ${q.price.toLocaleString('en-IN')}`,message:body.message,name:`Quotation-${q.dest.replace(/[^\w]+/g,'-').slice(0,40)}.pdf`,
-    build:async()=>{ quote_no=await nextNo(env,cid,'quotation','KMC-Q'); return kmcQuotePdf(q,{...base,quote_no}); },
-    template:{name:lead.Name,trip:q.dest,amount:`${q.cur} ${q.price.toLocaleString('en-IN')}`},traveller_no,by,resend:body.resend,origin});
-  if(r.status===200) await audit(env,cid,'quotation',Number(lead.Id),'sent',{quote_no,package:q.dest,price:q.price,to:lead.Phone,via:r.body.via},by);
-  return {status:r.status,body:{...r.body,...(r.status===200?{quote_no}:{})}};
+  const amount=`${q.cur} ${q.price.toLocaleString('en-IN')}`;
+  const r=await kmcSendPdf(env,c,payload,crm,{lead,kind:'quotation',doc_key,title:`Quotation: ${q.dest} · ${amount}`,message:body.message,name:`Quotation-${q.dest.replace(/[^\w]+/g,'-').slice(0,40)}.pdf`,
+    build:async()=>{ quote_no=prev?.quote_no||await nextNo(env,cid,'quotation','KMC-Q'); return kmcQuotePdf(q,{...base,quote_no}); },
+    template:{name:lead.Name,trip:q.dest,amount},traveller_no,by,resend:body.resend,origin:url.origin});
+  if(r.status!==200) return {status:r.status,body:r.body};
+  /* It is with the customer now. Everything about it is recorded here, not in the agent's browser, so it is
+     complete even if they close the app; one record failing never hides the send or stops the others.
+     (An Inbox page from before this sends no `record` and files the trip and the stage itself.) */
+  const warn=[], step=(what,p)=>Promise.resolve().then(p).catch(e=>{ console.error('[kmc-quote]',what,e.message); warn.push(what); return null; });
+  let filed=!!prev?.filed;
+  const [stage]=await Promise.all([
+    body.record?step('the pipeline stage',()=>kmcOnQuoteSent(env,c,lead,quote_no,crm)):null,
+    body.record&&!filed&&crm.fileTrip?step('Trips',async()=>{ const t=kmcQuoteTrip(cid,lead,q,quote_no); filed=await crm.fileTrip(env,c,t.row,t.core)!==false; }):null,
+    step('the history',()=>audit(env,cid,'quotation',Number(lead.Id),'sent',{quote_no,package:q.dest,price:q.price,to:lead.Phone,via:r.body.via},by)),
+    crm.chatEvent?step('the chat',()=>crm.chatEvent(env,c,lead,`🧾 Quotation ${quote_no} sent: ${q.dest}, ${amount}`,{type:'quotation',quote_no},by)):null,
+  ]);
+  await step('the quotation list',()=>env.DB.prepare(`INSERT INTO kmc_quotes (client_id,lead_id,quote_no,doc_key,fields,url,via,filed,sent_by,at) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+    .bind(cid,Number(lead.Id),quote_no,doc_key,JSON.stringify(q),r.url||'',r.body.via,filed?1:0,by,new Date().toISOString()).run());
+  return {status:200,body:{...r.body,quote_no,url:r.url||'',stage,filed,...(warn.length?{warn}:{})}};
 }
