@@ -114,7 +114,9 @@ export function ldTakeDirty(){ const d=_dirty; _dirty=false; return d; }
 // Columns added after the first release (ALTER fails harmlessly once the column exists).
 // nc_id: NocoDB's own Id of a lead created in D1. NocoDB doesn't always keep the Id we send (it
 // gave its own, 2026-12-08), so the two are linked here; edits and NocoDB's copy go through it.
-const LD_ALTERS=[`ALTER TABLE leads_d1 ADD COLUMN origin TEXT`, `ALTER TABLE leads_d1 ADD COLUMN nc_id INTEGER`, `ALTER TABLE leads_d1 ADD COLUMN lead_date TEXT`];
+// changed_at: D1's own time of the last write to the lead (one format, one clock), the cursor the
+// dashboard's "changed since" refresh reads (ldChanges); leads_d1_removed lists deleted ids for it.
+const LD_ALTERS=[`ALTER TABLE leads_d1 ADD COLUMN origin TEXT`, `ALTER TABLE leads_d1 ADD COLUMN nc_id INTEGER`, `ALTER TABLE leads_d1 ADD COLUMN lead_date TEXT`, `ALTER TABLE leads_d1 ADD COLUMN changed_at TEXT`];
 export async function ldEnsure(env){
   // Done once per D1 binding; only the finished result is kept (isolate-once.js — a pending promise
   // shared with a later request fails it with HTTP 500).
@@ -124,6 +126,9 @@ export async function ldEnsure(env){
   await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_leads_d1_origin ON leads_d1(client_id, phone, origin)`).run();
   await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_leads_d1_ncid ON leads_d1(nc_id)`).run();
   await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_leads_d1_date ON leads_d1(client_id, lead_date)`).run();
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_leads_d1_changed ON leads_d1(client_id, changed_at)`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS leads_d1_removed (id INTEGER NOT NULL, client_id INTEGER NOT NULL, removed_at TEXT NOT NULL)`).run();
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_leads_d1_removed ON leads_d1_removed(client_id, removed_at)`).run();
   // One-time: every existing lead's Date into lead_date (then the flag; later writes keep it).
   const done=await env.DB.prepare(`SELECT v FROM leads_d1_seq WHERE k='lead_date_v1'`).first().catch(()=>null);
   if(!done){
@@ -405,6 +410,7 @@ async function rowStatements(env, o, syncedAt){
   st.push(hb
     ? env.DB.prepare(`INSERT INTO leads_d1_big (lead_id, data_json) VALUES (?,?) ON CONFLICT(lead_id) DO UPDATE SET data_json=excluded.data_json`).bind(id, JSON.stringify(bigPart))
     : env.DB.prepare(`DELETE FROM leads_d1_big WHERE lead_id=?`).bind(id));
+  st.push(env.DB.prepare(`UPDATE leads_d1 SET changed_at=? WHERE id=?`).bind(iso(), id));
   return st;
 }
 
@@ -427,7 +433,7 @@ async function patchStatements(env, id, fields){
     if(part.length) expr=`json_set(${expr}, ${part.map(([k])=>`'${jpath(k)}', json(?)`).join(', ')})`;
     const sets=[`data_json=${expr}`];
     const vals=part.map(([, v])=>JSON.stringify(v===undefined?null:v));
-    if(i===0){ sets.push(...hotSets); vals.push(...hotVals); }
+    if(i===0){ sets.push(...hotSets, 'changed_at=?'); vals.push(...hotVals, iso()); }
     st.push(env.DB.prepare(`UPDATE leads_d1 SET ${sets.join(', ')} WHERE id=?`).bind(...vals, id));
   });
   if(bigE.length){
@@ -490,7 +496,7 @@ export async function ldIngest(env, rows, {syncedAt=iso()}={}){
   let n=0;
   for(const r of rows){
     const id=Number(r.Id);
-    if(!cl.has(Number(r.ClientId))){ st.push(env.DB.prepare(`DELETE FROM leads_d1 WHERE id=?`).bind(id), env.DB.prepare(`DELETE FROM leads_d1_big WHERE lead_id=?`).bind(id)); continue; }
+    if(!cl.has(Number(r.ClientId))){ st.push(tombstone(env, id), env.DB.prepare(`DELETE FROM leads_d1 WHERE id=?`).bind(id), env.DB.prepare(`DELETE FROM leads_d1_big WHERE lead_id=?`).bind(id)); continue; }
     let o=r;
     const keep=pend.get(id);
     if(keep?.size){
@@ -504,9 +510,36 @@ export async function ldIngest(env, rows, {syncedAt=iso()}={}){
   return n;
 }
 
+// A deleted (or moved / merged) lead is noted for the dashboard's "changed since" refresh (ldChanges).
+const tombstone=(env, id)=>env.DB.prepare(`INSERT INTO leads_d1_removed (id, client_id, removed_at) SELECT id, client_id, ? FROM leads_d1 WHERE id=?`).bind(iso(), id);
+// What changed in an account's leads since `since` (a cursor this returned before): ids written
+// and ids removed — the dashboard then reads just those leads (through the normal lead list, so
+// every visibility rule still applies). {full:true} → too much or too old: read the whole list.
+// No `since` → only a cursor, taken before the dashboard's full read.
+export const LD_CHANGES_MAX=1500, LD_REMOVED_KEEP_MS=7*864e5;
+export async function ldChanges(env, cid, since){
+  await ldEnsure(env);
+  const cursor=iso(Date.now()-1000);   // 1 s back: a write landing in this same moment is read next time too
+  if(!since) return {cursor};
+  const t=msOf(since);
+  if(!t || Date.now()-t>LD_REMOVED_KEEP_MS-36e5) return {full:true, cursor};
+  const s=iso(t);
+  const ch=await env.DB.prepare(`SELECT id FROM leads_d1 WHERE client_id=? AND changed_at>=? ORDER BY changed_at LIMIT ?`).bind(Number(cid), s, LD_CHANGES_MAX+1).all();
+  const changed=(ch.results||[]).map(r=>Number(r.id));
+  if(changed.length>LD_CHANGES_MAX) return {full:true, cursor};
+  const rm=await env.DB.prepare(`SELECT DISTINCT id FROM leads_d1_removed WHERE client_id=? AND removed_at>=? LIMIT ?`).bind(Number(cid), s, LD_CHANGES_MAX+1).all();
+  const keep=new Set(changed);
+  const removed=(rm.results||[]).map(r=>Number(r.id)).filter(id=>!keep.has(id));
+  if(removed.length>LD_CHANGES_MAX) return {full:true, cursor};
+  // Old removal notes go now and then (a cursor older than a week asks for the full list anyway).
+  if(Math.random()<0.02) await env.DB.prepare(`DELETE FROM leads_d1_removed WHERE removed_at<?`).bind(iso(Date.now()-LD_REMOVED_KEEP_MS)).run().catch(()=>{});
+  return {cursor, changed, removed};
+}
+
 async function deleteLocal(env, ids){
   const st=[];
   for(const id of ids.map(Number).filter(Boolean)) st.push(
+    tombstone(env, id),
     env.DB.prepare(`DELETE FROM leads_d1 WHERE id=?`).bind(id),
     env.DB.prepare(`DELETE FROM leads_d1_big WHERE lead_id=?`).bind(id),
     env.DB.prepare(`DELETE FROM leads_d1_outbox WHERE lead_id=?`).bind(id));

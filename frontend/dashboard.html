@@ -7760,6 +7760,71 @@ async function _ncLeadsPaged(params, offset, max){
   return {list, complete, total};
 }
 const LEAD_COLS_KEY='lv_lead_cols';
+/* ── Light refresh (GET /leads/changes) ──
+   The whole list (up to 20,000 leads) used to be downloaded again on every refresh and live update.
+   Now, after one full read, a refresh asks the Worker which leads were written or removed since the
+   last check and fetches just those by Id — through the normal lead list, so staff visibility
+   still applies (a lead asked for but not returned is no longer this person's, and leaves the list).
+   The full read still runs at first, every 30 minutes as a safety net, and whenever the Worker says
+   {full:true} (too many changes, old cursor, account not on D1). */
+const LEADS_FULL_EVERY_MS=30*60*1000, LEADS_DELTA_CHUNK=200;
+let _leadsCursor=null, _leadsFullAt=0;
+async function _leadsNewCursor(){
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/leads/changes`, {headers:ncAuthHeaders(), signal:AbortSignal.timeout(10000)});
+    if(!r.ok) return null;
+    const d=await r.json();
+    return d.full?null:(d.cursor||null);
+  }catch(e){ return null; }
+}
+// 'ok' (applied, or nothing changed) · 'later' (server busy / superseded: keep what's on screen) · 'full'.
+async function _leadsDelta(gen, silent){
+  let d;
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/leads/changes?since=${encodeURIComponent(_leadsCursor)}`, {headers:ncAuthHeaders(), signal:AbortSignal.timeout(15000)});
+    if(r.status===404) return 'full';          // an older Worker
+    if(!r.ok) return 'later';
+    d=await r.json();
+  }catch(e){ return 'later'; }
+  if(gen!==_leadsLoadGen) return 'later';
+  if(d.full || !Array.isArray(d.changed) || !d.cursor) return 'full';
+  const removed=Array.isArray(d.removed)?d.removed.map(Number):[];
+  if(!d.changed.length && !removed.length){ _leadsCursor=d.cursor; return 'ok'; }
+  const readAt=Date.now(), got=new Map();
+  try{
+    for(let i=0;i<d.changed.length;i+=LEADS_DELTA_CHUNK){
+      const part=d.changed.slice(i, i+LEADS_DELTA_CHUNK).map(Number).filter(Boolean);
+      const r=await ncGet(`${CONFIG.NOCODB_BASE}/api/v2/tables/${CONFIG.LEADS_TABLE_ID}/records?where=(ClientId,eq,${clientId})~and(Id,in,${part.join(',')})&limit=${part.length}`, {timeout:LEADS_FIRST_TIMEOUT_MS});
+      for(const l of (r.list||[])) got.set(Number(l.Id), l);
+    }
+  }catch(e){ return 'later'; }
+  if(gen!==_leadsLoadGen) return 'later';
+  const gone=new Set(removed);
+  for(const id of d.changed.map(Number)) if(!got.has(id)) gone.add(id);   // deleted, or no longer visible to me
+  const upToDate=_convSig!=='' && _convSig===_leadsSignature(allLeads);
+  let list=allLeads.concat(_personalLeads);
+  const before=list.length;
+  const pos=new Map(list.map((l, i)=>[Number(l.Id), i]));
+  const fresh=[];
+  for(const [id, row] of got){
+    if(pos.has(id)){ const old=list[pos.get(id)]; if(!('ConvHistory' in row) && old && 'ConvHistory' in old) row.ConvHistory=old.ConvHistory; list[pos.get(id)]=row; }
+    else fresh.push(row);
+  }
+  const t=l=>Date.parse(l.Date||l.CreatedAt||'')||0;
+  fresh.sort((a, b)=>t(b)-t(a));
+  list=fresh.concat(list.filter(l=>!gone.has(Number(l.Id))));
+  _leadsTotal=Math.max(list.length, (_leadsTotal||0)+list.length-before);
+  allLeads=_splitPersonal(_applyLeadEdits(list, readAt));
+  _leadsThisMonth=_countLeadsThisMonth(allLeads);
+  _cacheLeads(allLeads.concat(_personalLeads));
+  try{ asgCheckNewlyMine(); }catch(e){ console.error(e); }
+  if(fresh.length){ loadEcomOrderPhones(); mtgLoadLeadStates(); }
+  renderHome();
+  if(upToDate) _convSig=_leadsSignature(allLeads); else hydrateConvHistory();
+  if($id('hUpdated')) $id('hUpdated').textContent='Updated '+new Date().toLocaleTimeString();
+  _leadsCursor=d.cursor;
+  return 'ok';
+}
 let _leadsLoadGen=0, _convHydrating=null;
 
 function _leadsListUrl(params){
@@ -7935,8 +8000,15 @@ async function loadAll(silent=false, force=false){
       }
     }
   }catch(e){}
+  // 2a. Light refresh: with leads on screen and a cursor from the last read, only the leads changed
+  // since then are fetched (_leadsDelta). Server busy → keep what's on screen and try next time.
+  if(hadLeads && _leadsCursor && Date.now()-_leadsFullAt<LEADS_FULL_EVERY_MS){
+    const r=await _leadsDelta(gen, silent);
+    if(r!=='full') return;
+  }
   // 2. Fetch fresh data in background — newest page first, then the rest without transcripts
   const fetchStartedAt=Date.now();
+  const cursorP=_leadsNewCursor();   // taken before the read, so nothing written during it is missed
   try{
     // First page without transcripts (ConvHistory is MBs at scale and Home doesn't need it to
     // paint) — hydrateConvHistory below fills them in afterwards. With no known column list yet
@@ -7991,6 +8063,7 @@ async function loadAll(silent=false, force=false){
     // single request, just no longer blocking the first render.
     hydrateConvHistory(_convSig!=='' && _convSig!==_leadsSignature(allLeads));
     _homeLoadFailed(false);
+    if(gen===_leadsLoadGen){ _leadsCursor=await cursorP; _leadsFullAt=Date.now(); }
   }catch(e){
     console.error(e);
     if(gen===_leadsLoadGen && !allLeads.length){ _homeLoadFailed(true); if(!_leadsEverLoaded){ _leadsEverLoaded=true; _rerenderVisibleLeads(); } }
