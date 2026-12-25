@@ -919,3 +919,14 @@ An overloaded D1 no longer reads as "not on Leadvyne direct" (which sent replies
 30 s): the last known answer is kept, else the send stops with "busy — Retry" and nothing goes out.
 The resend after a refusal now covers one-file messages too. A timeout is never sent twice.
 **Tested:** `wa-window-guard.test.js`, `chat-send-recovery.test.js`, `inbox-pro.test.js`.
+
+### 51 — [backend] "Show me offers" got question after question instead of the offers
+**Area:** `lead-memory.js`, `engineAmendLeadMemory`, `engineLeadMemoryPromptBlock`, `engineRouteFlow`,
+`engineMaybeSendPromoOffer` (`worker.js`). Ecommerce and General accounts only.
+**Broke:** A customer who tapped "Show me offers" was asked their industry, then the type, then the
+subject, and saw no offer. Customer Facts were only updated every 6 turns, so a short chat left
+nothing behind and the same questions came back on the next visit.
+**Fix:** An offers ask is answered with the offers at once (never routed to a qualifying question),
+using what is known about the lead. Customer Facts (Leads table) are amended after every customer
+message; an empty or unreadable AI answer never wipes them and staff promises are kept.
+**Tested:** `lead-memory.test.js`.
