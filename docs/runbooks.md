@@ -194,3 +194,18 @@ COUNT. Now `leads_d1.lead_date` (indexed with client_id, filled once for existin
 write) serves the sort straight from the index (`COVERING INDEX`, no temp sort); Id / CreatedAt /
 UpdatedAt / Date sorts are index-friendly (leads without a Date come last); list totals are cached for
 15 s per server (cleared on writes) and the last page is a short page.
+
+## Analytical Home (home-summary.js, home-insights.js)
+
+Home shows one small summary instead of the full lead list: `GET /home/summary` → tiles (new today
+vs same day last week, this month vs last, won, open / hot, follow-ups due / overdue, chats waiting,
+6-month conversion), the last 6 months month by month (leads / won / lost, sources), outcome and
+pipeline pies, team, hot / follow-up / newest lists. Built from one compact read of the account's
+leads in D1, stored in `home_snapshots` and reused for 6 h ("Refresh" rebuilds at most every 10 min);
+staff get their own leads only; `{ready:false}` (leads not on D1 yet) → the old Home.
+
+The dashboard keeps it in localStorage (`lv_home_snap_<client>_<email>`), draws it at once, and asks
+the Worker once per session when online — not live, not on a timer. With an overview saved on the
+device, Home never downloads the lead list (`_leadsNeeded` in dashboard.html): the first other page,
+or a lead opened from anywhere, loads it as before. The first open after the update still loads
+leads once (no saved overview yet). Travel accounts land on their own Travel Home (unchanged).
