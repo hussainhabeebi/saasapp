@@ -413,7 +413,7 @@ function shade(h,p){ return rgbHex(hexToRgb(h).map(v=>v*(1+p))); }
 function tint(h,p){ return rgbHex(hexToRgb(h).map(v=>v+(255-v)*p)); }
 
 /* ═════════ Navigation & wiring ═════════ */
-const TITLES={dashboard:'Dashboard',leads:'Leads',pipeline:'Pipeline',followups:'Follow-ups',reports:'Reports',settings:'Settings'};
+const TITLES={dashboard:'Dashboard',leads:'Leads',pipeline:'Pipeline',followups:'Follow-ups',reports:'Reports',settings:'CRM Settings'};
 // The left menu is full on the Dashboard and folds to an icon rail on every other page (more room
 // for the leads table, the inbox and the modules); hovering the rail opens it over the page.
 // ☰ keeps it open (or folded) everywhere: the choice is remembered on this device.
@@ -436,6 +436,7 @@ function toggleMenu(){
 function go(p,opts={}){
   if(MODULES[p]&&!moduleOn(p)) p='dashboard';
   if(p!==page) _squeezed=false;
+  if(page==='gensettings'&&p!==page) refreshAccount();
   page=p;
   const mod=MODULES[p];
   setMenu();
@@ -449,6 +450,17 @@ function go(p,opts={}){
   if(mod) showModule(p,opts);
   try{ history.replaceState(null,'',location.pathname+location.search.replace(/([?&])page=[^&]*&?/,'$1').replace(/[?&]$/,'')+(p==='dashboard'?'':'#'+p)); }catch(e){}
   render();
+}
+// General Settings may have changed the name, team, numbers or modules: read them again on leaving it.
+async function refreshAccount(){
+  try{
+    const r=await fetch(`${WORKER}/session/me`,{headers:authH()}); const d=await r.json();
+    if(!r.ok||String(d.client_id)!==String(clientId)||!d.client) return;
+    clientRecord=d.client;
+    if(CUSTOM_PAGE_GUARD()) return;
+    await Promise.allSettled([loadNumbers(),loadAssignments()]);
+    applyBrand(); buildNav(); render(); saveSnapSoon();
+  }catch(e){}
 }
 function wire(){
   document.addEventListener('click',ev=>{ const b=ev.target.closest('[data-page]'); if(b&&!b.closest('#frames')){ go(b.dataset.page); } });
@@ -472,6 +484,7 @@ function wire(){
       if(!e.data.page||e.data.page==='/flight-crm.html') _updReady=true;
       else frameUpdated(e.data.page); }); }
   document.addEventListener('click',ev=>{
+    const gs=ev.target.closest('[data-gset]'); if(gs){ go('gensettings',{sub:gs.dataset.gset}); return; }
     const g=ev.target.closest('[data-go]'); if(g){ go(g.dataset.go); return; }
     const o=ev.target.closest('[data-open]'); if(o){ ev.preventDefault(); openLead(Number(o.dataset.open),o.dataset.enq); return; }
     if(!ev.target.closest('#remPanel')&&!ev.target.closest('#btnBell')) $('remPanel').classList.add('hidden');
@@ -1353,6 +1366,8 @@ const MODULES={
   campaigns:  {label:'Campaigns',            icon:'📣', src:()=>`broadcast.html?embed=1&fcframe=1&view=campaigns`, perm:'broadcast'},
   proposals:  {label:'Proposals',            icon:'📄', src:()=>`proposals.html?${qsAuth()}`},
   calendar:   {label:'Meetings Calendar',    icon:'📅', src:()=>`meetings-calendar.html?${qsAuth()}`},
+  // The dashboard's own Settings pages (team, channels, AI, billing…) without its menus: dashboard.html LV_SETONLY.
+  gensettings:{label:'General Settings',     icon:'⚙️', src:o=>`dashboard.html?classic=1&setonly=1&page=${encodeURIComponent(o?.sub||'settings')}`, admin:true},
 };
 const yes=v=>String(v||'').trim().toLowerCase()==='yes';
 // Sidebar: [group, [page…]] — CRM pages and modules side by side, in the order an agent works.
@@ -1363,9 +1378,9 @@ const NAV=[
   ['Catalogue', ['packages','pkgpro','visas','umrah','groupfares','specialfares','services','attestation','cars']],
   ['Finance', ['finance','accounts','accounting']],
   ['Grow', ['reports','campaigns','proposals','calendar']],
-  ['', ['settings']],
+  ['Settings', ['gensettings','settings']],
 ];
-const CRM_ICONS={dashboard:'📊',leads:'🧾',pipeline:'🗂️',followups:'⏰',reports:'📈',settings:'⚙️'};
+const CRM_ICONS={dashboard:'📊',leads:'🧾',pipeline:'🗂️',followups:'⏰',reports:'📈',settings:'🛠️'};
 function isTravelAccount(){ const c=clientRecord||{}; return String(c.industry||'').toLowerCase()==='travel'||c.ta_enabled==='Yes'; }
 function moduleOn(p){
   const m=MODULES[p]; if(!m) return false; const c=clientRecord||{};
@@ -1398,7 +1413,7 @@ function frameKey(p){ const m=MODULES[p]; return m.ta?'ta':(m.frame||p); }
 function frameSrc(p,opts){
   const m=MODULES[p];
   if(m.ta){ let u=`travel-agency.html?${qsAuth()}&shell=travel&tab=${encodeURIComponent(m.ta)}`; if(opts.action==='new') u+='&action=new'; if(opts.open) u+='&open='+encodeURIComponent(JSON.stringify(opts.open)); return u; }
-  return m.src();
+  return m.src(opts);
 }
 function showModule(p,opts={}){
   const key=frameKey(p), m=MODULES[p];
@@ -1413,6 +1428,7 @@ function showModule(p,opts={}){
   }
   Object.values(_frames).forEach(x=>{ if(x!==f&&x.classList.contains('on')&&x.dataset.stale) reloadFrame(x); x.classList.toggle('on',x===f); });
   if(m.ta&&!opts._fresh) postFrame('ta',{type:'ta:goto',page:m.ta,...(opts.action?{action:opts.action}:{}),...(opts.open?{open:opts.open}:{})});
+  if(p==='gensettings'&&opts.sub&&!opts._fresh) postFrame(key,{type:'set:goto',page:opts.sub});
   if(key==='chats'&&opts.leadId) postFrame('chats',{source:'lv-dashboard',leadId:opts.leadId});
 }
 function postFrame(key,msg){
@@ -1477,6 +1493,10 @@ function onFrameMessage(e){
   else if(d.type==='pc:openChat') openInbox(d.leadId);
   else if(d.type==='ta:navigate'&&TV_TO_MODULE[d.page]) go(TV_TO_MODULE[d.page]);
   else if(d.type==='ta:openLeadCategory') go('leads');
+  else if(d.type==='set:navigate'){ // a link in General Settings to a page outside Settings
+    const to={home:'dashboard',leads:'leads',chats:'inbox',reports:'reports',broadcast:'campaigns',accounting:'accounting',proposals:'proposals',profiles:'travellers',meetingscalendar:'calendar'}[d.page];
+    if(to) go(to); else location.href='dashboard.html?classic=1&page='+encodeURIComponent(d.page||'home');
+  }
 }
 async function openLeadAnywhere(id){
   id=Number(id); if(!id) return;

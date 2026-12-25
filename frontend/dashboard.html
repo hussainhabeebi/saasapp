@@ -16,6 +16,9 @@
   window.LV_LITE=phone;
   // Phones: this page wears the light app's top and bottom bars (html.lv-app, PHONE APP SHELL below).
   if(phone)document.documentElement.classList.add('lv-app');
+  // ?setonly=1 inside a skin's frame (flight-crm.js "General Settings"): only the Settings pages, no app bars.
+  window.LV_SETONLY=window.parent!==window&&/[?&]setonly=1(&|$)/.test(location.search);
+  if(window.LV_SETONLY)document.documentElement.classList.add('lv-setonly');
   var q=new URLSearchParams(location.search),other=[];q.forEach(function(v,k){if(k!=='client')other.push(k)});
   if(phone&&!other.length&&localStorage.getItem('lv_cid')&&localStorage.getItem('lv_session'))location.replace('m.html'+location.hash);
 }catch(e){}})();
@@ -462,6 +465,9 @@ html.lv-app .lead-item .li-right>*{max-width:100%;white-space:normal;text-align:
 
 /* pages */
 #pages{flex:1;overflow:hidden;position:relative;min-width:0}
+/* Settings inside a skin's frame (?setonly=1): the skin has its own menu, header and alerts. */
+html.lv-setonly :is(#gate,#hdr,#desktopNav,#travelNav,#bottomNav,#siteNotice,#asgPopups,#_installBanner,#_updateBanner,#lv-imp-bar,#pdResume){display:none!important}
+#setonlyFail{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;background:var(--bg);color:var(--ink);text-align:center;padding:24px}
 .page{position:absolute;inset:0;overflow-y:auto;padding-bottom:calc(var(--nav)+16px)}
 #pageChats{overflow:hidden;display:none;flex-direction:column}
 #pageChats:not(.hidden){display:flex}
@@ -7062,6 +7068,13 @@ function hideResumingGate(){
   $id('gPanelLogin').style.display='';
 }
 
+function setonlyFail(){
+  if($id('setonlyFail')) return;
+  const d=document.createElement('div'); d.id='setonlyFail';
+  d.innerHTML='<div>Could not open Settings. Check your connection and try again.</div><button class="save-btn" type="button">Try again</button>';
+  d.querySelector('button').onclick=()=>location.reload();
+  document.body.appendChild(d);
+}
 async function resumeSession(id){
   if(!sessionToken){ localStorage.removeItem('lv_cid'); return; }
   showResumingGate();
@@ -7077,6 +7090,8 @@ async function resumeSession(id){
     if(clientRecord?.client_name) localStorage.setItem('lv_cached_name',clientRecord.client_name);
     showApp();
   }catch(e){
+    // In a frame the skin owns the session: a failed load here must not sign the whole app out.
+    if(window.LV_SETONLY){ setonlyFail(); return; }
     localStorage.removeItem('lv_cid'); localStorage.removeItem('lv_session'); localStorage.removeItem('lv_me_email'); _leadsIdbClear(); sessionToken=''; myEmail='';
     hideResumingGate();
   }
@@ -7370,7 +7385,17 @@ if(window.LV_LITE){
   });
 }
 let _curPage='home'; // last page navigate() showed — a call started from a lead comes back to it
+// Settings inside a skin's frame: a link to any other page is opened by the skin (flight-crm.js).
+function setonlyTell(msg){ try{ window.parent.postMessage(msg,location.protocol==='file:'?'*':location.origin); }catch(e){} }
+// Payment pages refuse to open inside a frame, so they take the whole window.
+function leaveTo(url){ (window.LV_SETONLY?window.top:window).location.href=url; }
+if(window.LV_SETONLY) window.addEventListener('message',e=>{
+  if(e.source!==window.parent||(location.protocol!=='file:'&&e.origin!==location.origin)) return;
+  const p=e.data?.type==='set:goto'?String(e.data.page||''):'';
+  if(clientRecord&&(SETTINGS_GROUP.includes(p)||p==='billing')) navigate(p);
+});
 function navigate(page){
+  if(window.LV_SETONLY&&!SETTINGS_GROUP.includes(page)&&page!=='billing'){ setonlyTell({type:'set:navigate',page}); return; }
   _curPage=page;
   appSetTitle(page);
   const dd=$id('notifDropdown');if(dd)dd.style.display='none';
@@ -7537,6 +7562,7 @@ function showApp(){
   // Paint the cached list, then always fetch: a page refresh must show what is saved now (a
   // teammate's category change, say), not a copy from up to 5 minutes ago.
   loadAll(false, true);
+  if(!window.LV_SETONLY){ // the skin around the frame has its own polling and alerts
   connectLiveUpdates();
   clearInterval(refreshTimer);
   refreshTimer=setInterval(()=>{
@@ -7551,6 +7577,7 @@ function showApp(){
   setTimeout(checkReminders,3000);
   clearInterval(_reminderTimer);
   _reminderTimer=setInterval(checkReminders,6*3600*1000);
+  }
   // Default landing tab is Home. A deep-link query param (Billing/Channels/Integrations/Shopify
   // redirect) always wins over that default when present, same as before this changed.
   const params=new URLSearchParams(location.search);
@@ -7566,6 +7593,7 @@ function showApp(){
   // ?page=<page> — m.html's More menu opens a CRM page directly.
   const pageParam=String(params.get('page')||'');
   if(/^[a-z]+$/.test(pageParam)&&$id('page'+cap(PAGE_HOST[pageParam]||pageParam))) landingPage=pageParam;
+  if(window.LV_SETONLY&&!SETTINGS_GROUP.includes(landingPage)&&landingPage!=='billing') landingPage='settings';
   if(landingPage==='leads'&&params.get('view')==='pipeline') _leadsViewMode='pipeline';
   navigate(landingPage);
   // ?new=lead — the light app's ＋ on Leads.
@@ -20283,7 +20311,7 @@ async function subscribeRazorpay(plan_id, btn){
     // Razorpay's hosted page doesn't redirect back — remember to re-check status on return.
     try{ sessionStorage.setItem('lv_rzp_pending','1'); }catch(e){}
     Object.assign(clientRecord,{billing_provider:'razorpay', razorpay_subscription_id:data.subscription_id, razorpay_status:'created', razorpay_plan_id:plan_id, razorpay_short_url:data.url});
-    window.location.href=data.url;
+    leaveTo(data.url);
   }catch(e){
     if(btn){ btn.disabled=false; btn.textContent='Subscribe'; }
     wrap.insertAdjacentHTML('beforeend', `<div class="s-note">Error: ${esc(e.message)}</div>`);
@@ -20333,7 +20361,7 @@ async function subscribeToPlan(price_id, btn){
     const r=await fetch(`${CONFIG.WORKER_BASE}/billing/checkout-subscription`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({price_id})});
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'HTTP '+r.status);
-    window.location.href=data.url;
+    leaveTo(data.url);
   }catch(e){
     if(btn){ btn.disabled=false; btn.textContent=label; }
     note(`Error: ${esc(e.message)}`);
@@ -20713,7 +20741,7 @@ async function billingChoosePlan(tierKey, btn){
   billingSetMsg('Opening the secure Stripe page…');
   try{
     const d=await billingApi('/billing/portal/stripe-change',{method:'POST',body:JSON.stringify({price_id:price.id})});
-    window.location.href=d.url;
+    leaveTo(d.url);
   }catch(e){ billingSetMsg('Error: '+e.message); }
 }
 
@@ -20907,7 +20935,7 @@ async function openBillingPortal(){
   billingSetMsg('Opening the secure Stripe page…');
   try{
     const data=await billingApi('/billing/portal');
-    window.location.href=data.url;
+    leaveTo(data.url);
   }catch(e){ billingSetMsg('Error: '+e.message); }
 }
 
@@ -28670,6 +28698,7 @@ if('serviceWorker' in navigator){
   if('serviceWorker' in navigator){
     navigator.serviceWorker.register('/sw.js').then(reg=>{ if(reg) initSwUpdatePrompt(reg); _lvTellSw(); setTimeout(_lvTellSw, 5000); }).catch(()=>{});
   }
+  if(window.LV_SETONLY){ if(sessionToken) resumeSession(localStorage.getItem('lv_cid')); else setonlyFail(); return; }
   gatePrefill();
   if(CONFIG.AUTHENTIK_MAGIC_LINK_FLOW) $id('gMagicLink').style.display='block';
   // Authentik redirects back here with ?code=&state= — handle that before falling
