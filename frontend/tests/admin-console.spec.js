@@ -180,7 +180,7 @@ test('a name without @ in the email box signs in with the master passcode', asyn
 
 test('if an admin script is missing, Sign in says which one instead of doing nothing', async ({ page }) => {
   await page.route('**/admin-core.js*', r => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>dashboard</title>' }));
-  await page.route('https://**', r => r.abort());
+  await page.route(/^https:/, r => r.abort());
   await page.goto(adminUrl, { waitUntil: 'domcontentloaded' });
   await page.fill('#f-token', 'pass');
   await page.click('#btn-connect');
@@ -190,7 +190,7 @@ test('if an admin script is missing, Sign in says which one instead of doing not
 
 test('a sign-in the server never answers ends with an error after the timeout', async ({ page }) => {
   await page.clock.install();
-  await page.route('https://**', () => {}); // never answers
+  await page.route(/^https:/, r => { if (!r.request().url().endsWith('/admin/login')) return r.abort(); }); // the sign-in is never answered
   await page.goto(adminUrl, { waitUntil: 'domcontentloaded' });
   await page.fill('#f-token', 'pass');
   await page.click('#btn-connect');
