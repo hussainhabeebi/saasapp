@@ -807,7 +807,7 @@ describe('flight queries without the word flight, misspelt or in Manglish', ()=>
 
 // ── 📚 Learned answers, team tone, AI flight label ──────────────────────────
 import { airCleanAnswer, airAnswerSensitive, airParseLearned, airRankAnswers, airCleanStyle } from './airindia-learn.js';
-import { airTripSlots } from './airindia-flow.js';
+import { airTripSlots, airParseAiReply } from './airindia-flow.js';
 import { airStyleRefreshAll } from './worker.js';
 describe('learned answers: pure helpers', ()=>{
   test('personal details never enter the library', ()=>{
@@ -939,21 +939,56 @@ describe('AI flight label', ()=>{
       assert.match((await h.say('we are planning for the family')).turn.text,/Where from, where to/);
     }finally{h.done();}
   });
-  test('not sure, or the AI is down → one question with Yes / No, then quiet; "ok" never triggers it', async()=>{
-    for(const broken of [false,true]){
-      const h=await quick({client:{lt_airindia_repeat:false}});
-      try{
-        await h.say('menu');h.ai=broken?'not json':ai({flight:'maybe'});
-        assert.equal((await h.say('ok')).silent,true);
-        const r=await h.say('is anything possible next month');
-        assert.equal(r.turn.text,'Are you looking for a flight? ✈️');
-        assert.ok(h.cw.some(x=>x.includes('Are you looking for a flight?')));
-        assert.equal((await h.say('hello anyone there please')).silent,true,'asked once');
-        assert.match((await h.say('Yes, a flight')).turn.text,/where from/i);
-      }finally{h.done();}
-    }
+  const ASK='How can we help you? 🙂';
+  test('the AI can\'t tell → a neutral question once, never "a flight?"; "ok" never triggers it', async()=>{
+    const h=await quick({client:{lt_airindia_repeat:false}});
+    try{
+      await h.say('menu');h.ai=ai({flight:'maybe'});
+      assert.equal((await h.say('ok')).silent,true);
+      assert.equal((await h.say('is anything possible next month')).turn.text,ASK);
+      assert.equal((await h.say('hello anyone there please')).silent,true,'asked once');
+      assert.match((await h.say('✈️ Flight')).turn.text,/where from/i);
+    }finally{h.done();}
     const off=await quick({client:{lt_airindia_flight_check:false}});
     try{await off.say('menu');off.ai=ai({flight:'maybe'});assert.equal((await off.say('is anything possible next month')).silent,true);}finally{off.done();}
+  });
+  test('the real chat "Any stays available today / Camping": the AI reads it as a stay → matching items, or the team', async()=>{
+    const FARM=[...PK,{Id:4,client_id:7,name:'YEAR END FARM TRIP',destination:'Khorfakkan',status:'active',sell_price:200},{Id:5,client_id:7,name:'Desert Night Tents',destination:'Hatta',status:'active',sell_price:300}];
+    const h=await withPackages(FARM);
+    try{
+      await h.say('Hi');h.ai=ai({product:'stays',topic:'camping stay',items:['Year End Farm Trip','DESERT NIGHT TENTS','Invented Resort']});
+      const r=await h.say('Any stays available today\nCamping');
+      assert.equal(r.turn.text,"Here's what we have 👇");
+      assert.equal(r.turn.sentText,"Hi 👋 Here's what we have 👇",'Chats keeps the text that was sent');
+      assert.ok(!h.cw.some(x=>/Invented/.test(x)));
+    }finally{h.done();}
+    const n=await quick();
+    try{
+      await n.say('Hi');n.ai=ai({product:'stays',topic:'camping stay',flight:'maybe'});
+      assert.match((await n.say('Any stays available today\nCamping')).turn.text,/Our team will connect with you about \*camping stay\* shortly/);
+      // Named with a place and a price word: still a stay, never a flight form.
+      n.ai=ai({product:'stays',topic:'Dubai stay'});
+      assert.doesNotMatch((await n.say('dubai room price tomorrow')).turn?.text||'',/where from|when/i);
+    }finally{n.done();}
+  });
+  test('the AI fails: a short second try reads the words; twice down → the team, no guess', async()=>{
+    const h=await quick();const inner=globalThis.fetch;let second='';
+    globalThis.fetch=async(url,o={})=>{
+      if(String(url).includes('generativelanguage')&&/You read WhatsApp messages sent to/.test(String(o.body||'')))return second?Response.json({candidates:[{content:{parts:[{text:second}]}}]}):new Response('busy',{status:503});
+      return inner(url,o);
+    };
+    try{
+      await h.say('menu');h.ai='not json';second=JSON.stringify({topic:'camping stay',kind:'business',flight:'none',product:'stays'});
+      assert.match((await h.say('Any stays available today\nCamping')).turn.text,/about \*camping stay\* shortly/);
+      h.env.DB.db.exec('DELETE FROM lt_airindia_state');await h.say('menu');second='';
+      assert.match((await h.say('Any stays available today\nCamping')).turn.text,/^Our team will connect with you about this shortly/);
+    }finally{h.done();}
+  });
+  test('a cut-off or multi-line AI reply is still understood, without a half answer', ()=>{
+    const r=airParseAiReply('{"known":true,"answer":"We have a fa","topic":"farm stay","kind":"business","flight":"none","product":"stays","items":["Yea');
+    assert.equal(r.known,false);assert.equal(r.answer,'');assert.equal(r.product,'stays');assert.equal(r.topic,'farm stay');
+    assert.equal(airParseAiReply('{"known":true,"answer":"Yes\nwe do","topic":"x","kind":"business"}').known,true);
+    assert.equal(airParseAiReply('sorry'),null);
   });
   test('a change or status question is never met with silence', async()=>{
     const h=await quick();
@@ -981,7 +1016,7 @@ describe('AI flight label', ()=>{
         const r=await h.voice(split?VOICE:VOICE+'\nAjman');
         assert.match(r.turn.text,/We have 2 packages/);
         const rows=JSON.stringify(h.lists(m0));assert.match(rows,/Baku/);assert.match(rows,/Swiss/);assert.doesNotMatch(rows,/Kashmir/);
-        if(split){const r2=await h.say('Ajman');assert.notEqual(r2.turn?.text,'Are you looking for a flight? ✈️');assert.doesNotMatch(r2.turn?.text||'',/where from/i);}
+        if(split){const r2=await h.say('Ajman');assert.notEqual(r2.turn?.text,'How can we help you? 🙂');assert.doesNotMatch(r2.turn?.text||'',/where from/i);}
       }finally{h.done();}
     }
   });
@@ -992,7 +1027,7 @@ describe('AI flight label', ()=>{
       const r=await engineHandleAirIndia(h.env,h.c,7,h.state,PHONE,'',VOICE,'voice');
       assert.match(r.turn.text,/Our team will connect with you about \*package countries\* shortly/);
       h.ai=ai({flight:'maybe'});
-      assert.notEqual((await h.say('Ajman')).turn?.text,'Are you looking for a flight? ✈️');
+      assert.notEqual((await h.say('Ajman')).turn?.text,'How can we help you? 🙂');
     }finally{h.done();}
   });
   test('the AI names the product when no known word is used; a real flight request still searches', async()=>{
