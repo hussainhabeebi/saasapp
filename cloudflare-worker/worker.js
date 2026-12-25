@@ -24136,14 +24136,18 @@ function engineGeminiGenerationConfig(model, opts){
 // Cloudflare Workers AI — lightweight inference for structured/short-output tasks (classify,
 // extract-options, fp-snapshot, fp-forecast). Falls back gracefully when env.AI is absent so a
 // deployment without the [ai] binding still works (it just routes to Gemini instead).
+const CF_AI_TIMEOUT_MS=20000;
 async function engineCfAiGenerate(env, systemText, userText, opts={}){
   if(!env.AI) return null;
   try{
-    const result=await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
+    // The binding takes no abort signal and had no limit: a call it never answered held the
+    // customer's reply (and every later message of that chat) for good.
+    let timer;
+    const result=await Promise.race([env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
       messages:[{role:'system', content:systemText}, {role:'user', content:userText}],
       max_tokens:opts.maxOutputTokens||300,
       temperature:opts.temperature??0.3
-    });
+    }), new Promise((_, no)=>{ timer=setTimeout(()=>no(new Error('Workers AI did not answer in time')), opts.timeoutMs||CF_AI_TIMEOUT_MS); })]).finally(()=>clearTimeout(timer));
     const text=result?.response||result?.choices?.[0]?.message?.content||null;
     if(text) console.log('[gemini-call]', JSON.stringify({caller:opts.caller||'cf-ai', model:'llama-3.1-8b-instruct', ts:new Date().toISOString()}));
     return text?String(text).trim():null;
@@ -37178,11 +37182,13 @@ async function enginePersistFirstGreetingTurn(env,c,clientId,state,userText,mess
   if(c.bot_reply_disabled!=='Yes'&&turn.mediaUrl&&state.convId){
     await sendDriveMediaToChatwoot(c,state.convId,turn.mediaUrl,'').catch(()=>false);
   }
+  ctx?.turnStep?.('sending the reply');
   // turn.deliver: the turn sends itself (a WhatsApp list or link button) and returns the options it offered.
   const sentOptions=turn.deliver
     ?(c.bot_reply_disabled==='Yes'?false:await turn.deliver())
     :await engineDeliverReply(env,c,clientId,state.convId,replyText,{mediaType,langCode:replyLang,quickReplies:replyButtons,ctx});
   routing.quickReplies=Array.isArray(sentOptions)?sentOptions:null;
+  ctx?.turnStep?.('saving the chat');
   // A turn that only knows its text once it has sent (Resorts V1) fills turn.text in deliver().
   if(!replyText && turn.text){ replyText=turn.text; routing.reply=turn.text; }
   if(turn.serviceCategory){routing.serviceCategory=turn.serviceCategory;await ensureLeadsColumns(env,['ServiceCategory']).catch(()=>{});}
@@ -41873,7 +41879,7 @@ async function handleEngineLogsList(request, env){
       ? env.DB.prepare(`SELECT phone, conv_id, reason, detail, created_at FROM engine_event_log WHERE client_id=? AND phone=? ORDER BY created_at DESC LIMIT ?`).bind(Number(payload.cid), phone, limit)
       : env.DB.prepare(`SELECT phone, conv_id, reason, detail, created_at FROM engine_event_log WHERE client_id=? ORDER BY created_at DESC LIMIT ?`).bind(Number(payload.cid), limit);
     const r=await q.all();
-    skipRows=(r.results||[]).map(row=>({type:row.reason==='internal-error'?'error':'skipped', phone:row.phone, convId:row.conv_id, reason:row.reason, detail:row.detail, at:row.created_at}));
+    skipRows=(r.results||[]).map(row=>({type:row.reason==='internal-error'||row.reason==='bot-turn-stuck'?'error':'skipped', phone:row.phone, convId:row.conv_id, reason:row.reason, detail:row.detail, at:row.created_at}));
   }catch(e){}
 
   let repliedRows=[];
@@ -42789,7 +42795,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     try{
       const dedupR=await env.DB.prepare(`INSERT OR IGNORE INTO engine_processed_messages (client_id, message_id, at) VALUES (?,?,?)`)
         .bind(Number(clientId), earlyMessageId, new Date().toISOString()).run();
-      if(!dedupR.meta.changes){ await logEngineSkip(env, clientId, null, null, 'duplicate-delivery-fast', `message ${earlyMessageId}`); return json({ok:true, skipped:'duplicate-delivery-fast'}); }
+      // ctx.retry: the first try of this very message died before answering (ClientUpdatesHub).
+      if(!dedupR.meta.changes && !ctx?.retry){ await logEngineSkip(env, clientId, null, null, 'duplicate-delivery-fast', `message ${earlyMessageId}`); return json({ok:true, skipped:'duplicate-delivery-fast'}); }
       dedupGate=true;
     }catch(e){
       // Retry once after 50ms — transient D1 hiccup; if still failing, alert ops but pass through
@@ -42798,7 +42805,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       try{
         const dedupR2=await env.DB.prepare(`INSERT OR IGNORE INTO engine_processed_messages (client_id, message_id, at) VALUES (?,?,?)`)
           .bind(Number(clientId), earlyMessageId, new Date().toISOString()).run();
-        if(!dedupR2.meta.changes){ await logEngineSkip(env, clientId, null, null, 'duplicate-delivery-fast', `message ${earlyMessageId}`); return json({ok:true, skipped:'duplicate-delivery-fast'}); }
+        if(!dedupR2.meta.changes && !ctx?.retry){ await logEngineSkip(env, clientId, null, null, 'duplicate-delivery-fast', `message ${earlyMessageId}`); return json({ok:true, skipped:'duplicate-delivery-fast'}); }
       }catch(e2){ await reportOpsError(env,'D1 dedup gate failed twice — duplicate reply may occur',e2,{clientId,earlyMessageId}).catch(()=>{}); }
     }
   }
@@ -43037,7 +43044,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // before work starts) risks silently dropping a real message if processing then fails, which
     // is worse for a sales/support bot than an occasional duplicate reply.
     const messageId=String(body.id||body.message?.id||'');
-    if(messageId && state.lead?.LastProcessedMessageId===messageId){ await logEngineSkip(env, clientId, phone, convId, 'duplicate-delivery', `message ${messageId}`); return json({ok:true, skipped:'duplicate-delivery'}); }
+    if(messageId && state.lead?.LastProcessedMessageId===messageId && !ctx?.retry){ await logEngineSkip(env, clientId, phone, convId, 'duplicate-delivery', `message ${messageId}`); return json({ok:true, skipped:'duplicate-delivery'}); }
 
     // Healthcare always pauses the bot for five hours after human handover. Repeat button taps
     // and new patient messages stay silent in that window so the AI never talks over clinic staff.
@@ -43050,6 +43057,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     if(state.leadOptOut==='Yes' && text.trim().toLowerCase()!=='start' && await engineRqClearSoftOptOut(env, clientId, phone, state)) state.leadOptOut='No';
     if(state.leadOptOut==='Yes' && text.trim().toLowerCase()!=='start'){ await logEngineSkip(env, clientId, phone, convId, 'opted-out'); return json({ok:true, skipped:'opted-out'}); }
     tvBotReplies(true);
+    // Past every bot-off / takeover / silence check: this message is the bot's to answer.
+    ctx?.turnStep?.('working out the reply', true);
     // Reply Quality → a 👍 / 🙏 / WhatsApp reaction, or "ok" after a statement, needs no reply.
     if(rqConfig(c).ignore_reactions && mediaType==='text' && rqIsNoReplyNeeded(text, state.activeHistory||state.history, engineAttrsObj(body.content_attributes)?.is_reaction===true||engineAttrsObj(body.message?.content_attributes)?.is_reaction===true)){
       await logEngineSkip(env, clientId, phone, convId, 'rq-no-reply-needed', 'Reply Quality: reaction / emoji / acknowledgement — no reply needed');
@@ -43498,6 +43507,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       &&!ENGINE_OPT_OUT_WORDS.includes(userText.toLowerCase().trim())
       &&!/\b(?:human|agent|representative|real person|staff|manager)\b/i.test(userText)
       &&await ltLiveTicketsConnected(env,clientId)){
+      ctx?.turnStep?.('live flight search');
       const liveTurn=await engineHandleLiveTicketingChat(env,c,clientId,userText,state.activeHistory,phone);
       if(liveTurn?.handled){
         // Reply in the script the customer writes in (or has been writing in, for a button tap).
@@ -60687,7 +60697,7 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
     const id=env.CLIENT_UPDATES.idFromName(String(c.Id));
     return await env.CLIENT_UPDATES.get(id).fetch('https://internal/aggregate',{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({secret,body,conversationId:String(parsed.convId||parsed.phone),receivedAt:Date.now(),
+      body:JSON.stringify({secret,body,clientId:Number(c.Id),conversationId:String(parsed.convId||parsed.phone),receivedAt:Date.now(),
         // Reply Quality → burst wait: ~9 s so "How much" / "Plz sent dress pic" get one reply.
         aggregationMs:engineAggregationMs(c),...(body.leadvyne_tap===true?{now:true}:{})})
     });
@@ -60697,8 +60707,63 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
   }
 }
 
+// ── Bot turns that never finished (ClientUpdatesHub.runTurn) ──
+// Longest a turn may hold up the same customer's next message. The slowest ordinary one — a round-trip
+// flight search with every service at its own time limit — stays under it.
+export const BOT_TURN_LIMIT_MS=120000;
+const BOT_TURN_SOLO_LIMIT_MS=240000; // voice notes: download, transcription, AI, voice
+const BOT_TURN_RETRY_MAX_AGE_MS=30*60*1000;
+const turnParsed=group=>engineParseChatwootPayload(group?.solo?group.items?.[0]?.body:engineCombineBufferedChatwootBodies(group?.items));
+// Did anything reach the customer since this turn started? Then it is not run again: the customer
+// must never get the same reply twice.
+export async function engineTurnReplied(env, group, sinceMs){
+  const convId=turnParsed(group)?.convId, since=Number(sinceMs)||0;
+  if(!env?.DB||!convId||!since) return false;
+  const sent=await env.DB.prepare(`SELECT 1 AS x FROM bot_reply_log WHERE client_id=? AND conv_id=? AND ok=1 AND created_at>=? LIMIT 1`)
+    .bind(Number(group.clientId)||0, String(convId), new Date(since).toISOString()).first().catch(()=>null);
+  if(sent) return true;
+  if(!ipIsDirectConvId(convId)) return false;
+  return !!await env.DB.prepare(`SELECT 1 AS x FROM ip_msgs WHERE conv_id=? AND dir='out' AND private=0 AND status<>'failed' AND created_at>=? LIMIT 1`)
+    .bind(Number(convId), Math.ceil(since/1000)).first().catch(()=>null);
+}
+async function engineTurnRetrying(env, group, rec){
+  const p=turnParsed(group);
+  await logEngineSkip(env, group.clientId, p?.phone, p?.convId, 'bot-turn-retry', `the bot was cut off while ${rec.step||'replying'} — trying this message again`);
+  // Nothing went out, so a part the cut-off try had only claimed (health-fixes.js) may be sent now.
+  if(env?.DB&&p?.convId) await env.DB.prepare(`DELETE FROM health_reply_guard WHERE k LIKE ? AND at>=?`).bind(`${Number(group.clientId)||0}:${p.convId}:%`, Number(rec.startedAt)||0).run().catch(()=>{});
+}
+export const BOT_TURN_HOLDING_TEXT='Sorry, this is taking longer than usual. Our team will check this for you and reply here shortly.';
+const BOT_TURN_HOLDING_FLIGHT='Sorry, the flight search is taking longer than usual. Our team will check the fares for you and reply here shortly.';
+// A turn that ended without an answer: logged with the step it stopped at, alerted, noted for the
+// team on the chat, and the customer told a person will reply — only when the bot was going to
+// answer this message, and nobody has since.
+export async function engineTurnGaveUp(env, group, rec, {why='', tellCustomer=true}={}){
+  try{
+    const p=turnParsed(group), cid=Number(group.clientId)||0;
+    if(!cid||!p) return;
+    if(await engineTurnReplied(env, group, rec.startedAt)) return;
+    await logEngineSkip(env, cid, p.phone, p.convId, 'bot-turn-stuck', `the bot's reply ${why} — it stopped while ${rec.step||'replying'}`);
+    await reportOpsError(env, 'Bot reply did not finish', new Error(`${why} — stopped while ${rec.step||'replying'}`), {clientId:cid, convId:p.convId});
+    if(!rec.canReply) return; // bot off, taken over, opted out… or not known yet: the log and alert only
+    const c=await getClientById(env, String(cid)).catch(()=>null);
+    if(!c) return;
+    if(ltLiveAgencyEnabled(c)) Object.assign(c, await ltTravelSettingsStored(env, cid, c).catch(()=>({})));
+    const lead=await engineLeadForChatwootBody(env, cid, {conversation:{id:p.convId, meta:{sender:{phone_number:'+'+String(p.phone||'').replace(/\D/g,'')}}}}).catch(()=>null);
+    if(engineManualTakeoverActive(lead)) return;
+    // Accounts whose bot stays silent when it has no answer: the note only.
+    const silent=airIsStyle(c)||bpConfig(c).silent_unknown||bpStrictConfig(c).on;
+    let told=false;
+    if(tellCustomer&&!silent&&c.bot_reply_disabled!=='Yes'&&c.engine_disabled!=='Yes'){
+      const text=await engineLocalizeReply(env, c, rec.step==='live flight search'?BOT_TURN_HOLDING_FLIGHT:BOT_TURN_HOLDING_TEXT, c.language||'en');
+      told=await engineDeliverReply(env, c, String(cid), p.convId, text, {mediaType:'text', langCode:c.language||'en'})!==false;
+      if(told&&lead?.Id) await d1InsertLeadMessage(env, lead.Id, String(cid), {role:'assistant', sender_type:'bot', content:text, ts:new Date().toISOString(), inbox_id:p.inboxId||''}).catch(()=>{});
+    }
+    if(lead?.Id) await IP_DEPS.addNoteForLead(env, c, lead.Id, `⚠️ The bot could not finish its reply to: "${String(p.text||'').slice(0,300)}". ${told?'The customer was told the team will reply. ':''}Please answer this chat.`).catch(()=>{});
+  }catch(e){ await reportOpsError(env, 'Bot turn fallback failed', e, {clientId:group?.clientId}).catch(()=>{}); }
+}
+
 export class ClientUpdatesHub{
-  constructor(state, env){ d1Guard(env); this.state=state; this.env=env; this.running=new Map(); this.saved=new Map(); ipBind(env, IP_DEPS);
+  constructor(state, env){ d1Guard(env); this.state=state; this.env=env; this.running=new Map(); this.saved=new Map(); this.recovered=false; ipBind(env, IP_DEPS);
     // Chats asks "ping" every 10-20 s to notice a connection that died silently; answered by
     // Cloudflare itself, without waking this object.
     try{ state.setWebSocketAutoResponse?.(new WebSocketRequestResponsePair('ping', 'pong')); }catch(e){}
@@ -60720,7 +60785,7 @@ export class ClientUpdatesHub{
         // One message run on its own, straight away (direct-mode voice notes / media).
         buffers[key]={firstAt:now,dueAt:now,solo:true,clientId:Number(item.clientId)||0,items:[{body:item.body,secret:item.secret,receivedAt:now}]};
       }else{
-      const current=buffers[key]||{firstAt:now,items:[]};
+      const current=buffers[key]||{firstAt:now,clientId:Number(item.clientId)||0,items:[]};
       current.items.push({body:item.body,secret:item.secret,receivedAt:now});
       current.items=current.items.slice(-20);
       const waitMs=Math.min(Math.max(Number(item.aggregationMs)||ENGINE_MESSAGE_AGGREGATION_MS,1000),ENGINE_MESSAGE_AGGREGATION_CAP_MS);
@@ -60794,40 +60859,58 @@ export class ClientUpdatesHub{
     }
   }
   // The next alarm: the earliest message buffer or later-job still waiting.
-  async scheduleAlarm(){
+  async scheduleAlarm(heartbeat=false){
     const buffers=await this.state.storage.get('messageBuffers')||{},jobs=await this.state.storage.get('laterJobs')||{};
     const dues=[...Object.values(buffers),...Object.values(jobs)].map(x=>Number(x.dueAt)).filter(n=>n>0);
     // While replies are still being worked on, a heartbeat alarm keeps the object awake for them.
-    if(this.running?.size) dues.push(Date.now()+CLIENT_HUB_HEARTBEAT_MS);
+    if(heartbeat||this.running?.size) dues.push(Date.now()+CLIENT_HUB_HEARTBEAT_MS);
     if(dues.length) await this.state.storage.setAlarm(Math.min(...dues));
   }
   async alarm(){
     const now=Date.now();
+    await this.recoverTurns();
     const buffers=await this.state.storage.get('messageBuffers')||{};
-    const due=[];
+    const due=[], started={};
     for(const [key,value] of Object.entries(buffers)){
-      if(Number(value.dueAt)<=now+100){ due.push({...value,key}); delete buffers[key]; }
+      // (One storage write takes 128 keys; anything over that goes with the next alarm, at once.)
+      if(Number(value.dueAt)<=now+100 && due.length<100){
+        const group={...value,key,turnId:`turn:${now}:${crypto.randomUUID().slice(0,8)}`};
+        due.push(group); delete buffers[key];
+        started[group.turnId]={group,attempts:0,at:now,step:'waiting to start',canReply:false};
+      }
     }
-    await this.state.storage.put('messageBuffers',buffers);
+    // Out of the buffer and into its own record in one write: until the turn has answered, the
+    // message is always in storage, so a crash or a deploy mid-reply can't lose it.
+    await this.state.storage.put({messageBuffers:buffers,...started});
     const jobs=await this.state.storage.get('laterJobs')||{},dueJobs=[];
     for(const [key,job] of Object.entries(jobs)){
       if(Number(job.dueAt)<=now+100){ dueJobs.push(job); delete jobs[key]; }
     }
     await this.state.storage.put('laterJobs',jobs);
-    await this.scheduleAlarm();
-    await Promise.all(dueJobs.map(async job=>{
-      try{ if(job.kind==='air_staff_link') await airStaffLinkRun(this.env,job.payload); }
-      catch(e){ await reportOpsError(this.env,'scheduled job failed',e,{kind:job.kind}); }
-    }));
+    await this.scheduleAlarm(due.length>0);
     // Each due conversation runs on its own, without holding the alarm. Cloudflare never runs two
     // alarms of one object at once, and every customer of an account shares this object — so when
     // the alarm awaited the replies, one slow turn (voice note, AI reply + voice, a long send) held
     // every other customer's reply back until it finished: 2–3 minutes for a "Yes" tap on a busy
     // account. Turns of the same conversation still run one after another, in order.
-    for(const group of due) this.runGroup(group);
+    for(const group of due) this.runGroup(group,{rec:started[group.turnId]});
+    await Promise.all(dueJobs.map(async job=>{
+      try{ if(job.kind==='air_staff_link') await airStaffLinkRun(this.env,job.payload); }
+      catch(e){ await reportOpsError(this.env,'scheduled job failed',e,{kind:job.kind}); }
+    }));
     if(this.running.size) await this.scheduleAlarm();
   }
-  runGroup(group){
+  // Turns still on record when this object starts were cut off with the previous one (out of memory
+  // or CPU, a deploy). The heartbeat alarm brings us here within ~20 s. They run one at a time: if
+  // one message is what crashes the object, the others keep their retry.
+  async recoverTurns(){
+    if(this.recovered||!this.state.storage.list) return;
+    const left=[...await this.state.storage.list({prefix:'turn:'})].sort((a,b)=>Number(a[1]?.at)-Number(b[1]?.at));
+    this.recovered=true;
+    let after=null;
+    for(const [turnId,rec] of left) after=this.runGroup({...rec.group,turnId},{rec,after});
+  }
+  runGroup(group,{rec=null,after=null}={}){
     const key=String(group.key||'');
     const prev=this.saved.get(key)||Promise.resolve();
     // The customer's next message starts once this one is answered and saved (ctx.turnSaved) — not
@@ -60835,12 +60918,48 @@ export class ClientUpdatesHub{
     // stretch to 10-20 s.
     let release; const saved=new Promise(r=>{ release=r; });
     this.saved.set(key,saved);
-    const p=prev.then(()=>this.processGroup(group,{turnSaved:release}))
+    const p=Promise.all([prev,after]).then(()=>this.runTurn(group,rec||{group,attempts:0,at:Date.now(),step:'',canReply:false},release,()=>this.saved.get(key)!==saved))
       .catch(e=>reportOpsError(this.env,'aggregated conversation processing failed',e).catch(()=>{}))
       .finally(()=>{ release(); this.running.delete(group); if(this.saved.get(key)===saved) this.saved.delete(key); });
     this.running.set(group,p);
     try{ this.state.waitUntil?.(p); }catch(e){}
     return p;
+  }
+  // One turn, from its record: tried again once if it was cut off, never for longer than its limit.
+  // superseded(): the customer has written again and that message is waiting behind this one.
+  async runTurn(group,rec,release,superseded){
+    const id=group.turnId, st=this.state.storage;
+    let closed=false;
+    const save=()=>{ if(id&&!closed) Promise.resolve(st.put?.(id,rec)).catch(()=>{}); };
+    const close=()=>{ if(closed) return; closed=true; if(id) Promise.resolve(st.delete?.(id)).catch(()=>{}); };
+    const retry=rec.attempts>0;
+    if(retry){
+      const old=Date.now()-Number(rec.at)>BOT_TURN_RETRY_MAX_AGE_MS;
+      if(old||rec.attempts>=2||await engineTurnReplied(this.env,group,rec.startedAt)){
+        close();
+        return engineTurnGaveUp(this.env,group,rec,{why:old?'was cut off and is too old to answer now':'was cut off twice (crash or restart)',tellCustomer:!old&&!superseded()});
+      }
+      await engineTurnRetrying(this.env,group,rec);
+    }
+    rec.attempts++; rec.startedAt=Date.now(); rec.step='reading the message'; rec.canReply=false;
+    if(id) await st.put?.(id,rec);
+    const ctx={retry, turnSaved:()=>{ close(); release(); },
+      turnStep:(step,canReply)=>{ rec.step=step; if(canReply) rec.canReply=true; save(); }};
+    const limit=group.solo?BOT_TURN_SOLO_LIMIT_MS:BOT_TURN_LIMIT_MS;
+    let timer;
+    const work=Promise.resolve(this.processGroup(group,ctx)).then(()=>'done');
+    work.catch(()=>{});
+    const how=await Promise.race([work,new Promise(r=>{ timer=setTimeout(()=>r('stuck'),this.turnLimitMs||limit); timer?.unref?.(); })]).finally(()=>clearTimeout(timer));
+    const answered=closed;
+    close();
+    if(how==='stuck'&&!answered){
+      // Let the customer's next message through first; then tell them (unless it is already there).
+      const newer=superseded();
+      release();
+      await engineTurnGaveUp(this.env,group,rec,{why:`did not finish within ${Math.round((this.turnLimitMs||limit)/1000)} s`,tellCustomer:!newer});
+    }else if(ctx.failed&&!answered) await engineTurnGaveUp(this.env,group,rec,{why:`failed: ${ctx.failed}`,tellCustomer:!superseded()});
+    // Answered, but the bookkeeping behind it is still going: carry on as before, awake for it.
+    else if(how==='stuck') await Promise.race([work,new Promise(r=>{ const t=setTimeout(r,limit); t?.unref?.(); })]);
   }
   async processGroup(group,ctx=null){
     const body=group.solo?group.items?.[0]?.body:engineCombineBufferedChatwootBodies(group.items);
@@ -60854,12 +60973,14 @@ export class ClientUpdatesHub{
     if(solo) await logEngineSkip(this.env,group.clientId,solo.phone,solo.convId,'direct-media-start',`${solo.mediaType} handed to the bot`);
     try{
       const res=await handleEngineWebhook(new Request(`https://internal/engine/webhook/${secret}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),this.env,secret,ctx);
+      const out=await res?.clone?.().json().catch(()=>null);
+      if(ctx&&out?.skipped==='internal-error') ctx.failed='an error in the reply';
       if(solo){
-        const out=await res?.clone?.().json().catch(()=>null);
         const how=out?.skipped?`skipped: ${out.skipped}`:out?.handled?`handled: ${out.handled}`:`route: ${out?.route||'?'} · sent: ${out?.sent===undefined?'?':!!out.sent}`;
         await logEngineSkip(this.env,group.clientId,solo.phone,solo.convId,'direct-media-done',`${how} · ${Math.round((Date.now()-soloStart)/1000)} s`);
       }
     }catch(e){
+      if(ctx) ctx.failed=e?.message||String(e);
       await reportOpsError(this.env,'aggregated conversation processing failed',e);
       if(solo) await logEngineSkip(this.env,group.clientId,solo.phone,solo.convId,'direct-media-error',e?.message||String(e));
     }

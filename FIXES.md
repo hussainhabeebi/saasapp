@@ -930,3 +930,18 @@ nothing behind and the same questions came back on the next visit.
 using what is known about the lead. Customer Facts (Leads table) are amended after every customer
 message; an empty or unreadable AI answer never wipes them and staff promises are kept.
 **Tested:** `lead-memory.test.js`.
+
+### 52 — [backend] A bot reply that hung or crashed left the customer with no reply, and blocked their next messages
+**Area:** `ClientUpdatesHub` (`alarm`, `recoverTurns`, `runTurn`), `engineTurnGaveUp`, `engineCfAiGenerate` (`worker.js`),
+`graphJson`, `ipInstallFetch` (`inbox-pro.js`), `wa-errors.js`
+**Broke:** A travel customer answered "1 Adult", then wrote "Update" 7 minutes later: no reply to either and
+nothing in Conversation Logs but "No reply sent within 75 s". The live cause was not seen in server logs; two
+faults give exactly this. WhatsApp sends and Workers AI had no time limit, and a customer's messages run one
+after another, so one hung call blocked the chat. And a message left storage before it was answered, so
+a crash or deploy mid-reply lost it.
+**Fix:** Both calls have a 20 s limit. A turn holds up the next message for at most 2 minutes (voice / media 4).
+Each message stays in storage (`turn:*`) until answered; a cut-off one is tried once more, unless something already
+reached the customer. If that fails too, the customer gets a short "our team will check this" (never when the bot
+is off, taken over or set to stay silent), the team a note on the chat, and the log says which step it stopped at.
+**Don't revert:** deleting the message before the turn ends, or retrying without `engineTurnReplied` (double replies).
+**Tested:** `bot-turn-guard.test.js`.
