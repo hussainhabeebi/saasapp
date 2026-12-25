@@ -230,8 +230,11 @@ an ordinary sign-in. Authentik still stores and checks every password:
   `POST /password/reset` checks it, sets the password in Authentik and signs the person in. A code
   lasts 10 minutes, works once and allows 5 tries. **No Recovery flow or email settings are needed in
   Authentik.** The D1 table (`login_reset_codes`) is created on first use.
+- "Create account" uses the same code: `POST /signup/start` emails it, `POST /signup/finish` creates the
+  Authentik login and signs in, and the first sign-in creates the Leadvyne account as below. Nothing is
+  created before the code is right. The website's `?signup=1` and `?autoSignup=1&email=` links open this.
 - Whatever this form can't do (2FA, passkeys, captcha, Authentik's API failing) sends the browser to
-  Authentik's own page by itself. "Create account or other sign-in" goes there too.
+  Authentik's own page by itself. "Other ways to sign in" goes there too.
 - Authentik administrators (superusers) can sign in here but can't reset here: they get an email
   saying so. Otherwise one mailbox would be enough to take over the login server.
 - After a reset, that person's older sessions are refused the next time the app loads
@@ -256,7 +259,8 @@ no longer has a way to query NocoDB directly) looks up the CLIENTS row whose `au
 field matches Authentik's verified email.
 
 **Self-service signup (customer creates their own Authentik account, no admin step):**
-The gate screen's **"Create account or other sign-in"** link opens Authentik's page — the same flow serves both
+"Create account" on the gate needs nothing here (see above). The rest of this section is for people who
+sign up on Authentik's own page instead, reached with **"Other ways to sign in"** — the same flow serves both
 login and signup, because Authentik's own hosted page offers a "Sign up" option once an
 enrollment flow is linked to it. This requires one more piece of Authentik configuration
 beyond the Application/Provider setup above:

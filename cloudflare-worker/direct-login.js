@@ -8,6 +8,7 @@
 //             comes back as 'hosted': the browser is then sent to Authentik's own page.
 //   Reset     a 6-digit code by email, kept in D1 as an HMAC. No Authentik Recovery flow or
 //             Authentik email settings are needed.
+//   Sign up   the same code proves the email, then the Worker creates the login in Authentik.
 
 export const RESET_CODE_TTL=10*60;   // seconds
 export const RESET_CODE_TRIES=5;
@@ -92,8 +93,9 @@ export async function akResetTargets(fetchApi, email){
   let found=await read(`email=${encodeURIComponent(email)}`);
   // The email filter is case-sensitive; sign-ups on Authentik's page keep the capitals people type.
   if(!found.length) found=await read(`search=${encodeURIComponent(email)}`);
+  const any=found.length>0; // switched-off logins included: the email is taken
   found=found.filter(u=>u.is_active!==false&&!/service_account/.test(String(u.type||'')));
-  return {users:found.filter(u=>!u.is_superuser), admin:found.some(u=>u.is_superuser)};
+  return {any, users:found.filter(u=>!u.is_superuser), admin:found.some(u=>u.is_superuser)};
 }
 
 /* ── Reset codes (D1) ── */

@@ -50,6 +50,9 @@ beforeEach(async()=>{
       return ok({component:'xak-flow-redirect',to:'/'});
     }
     if(u.pathname==='/api/v3/core/users/me/'){ assert.equal(state.step,'done'); return ok({user:{email:users.find(x=>x.email===state.uid||x.username===state.uid).email}}); }
+    if(u.pathname==='/api/v3/core/users/'&&init.method==='POST'){ const n={...body,pk:90+users.length}; users.push(n); return ok(n,201); }
+    if(init.method==='DELETE'&&/users\/\d+\/$/.test(u.pathname)){ users=users.filter(x=>x.pk!==Number(u.pathname.split('/').at(-2))); return new Response(null,{status:204}); }
+    if(u.searchParams.has('username')) return ok({results:users.filter(x=>x.username===u.searchParams.get('username'))});
     if(u.pathname==='/api/v3/core/users/'){ const e=u.searchParams.get('email'), q=u.searchParams.get('search'); return ok({results:users.filter(x=>e!==null?x.email===e:x.email.toLowerCase().includes(q)).map(({pw,...x})=>x)}); }
     const m=u.pathname.match(/users\/(\d+)\/set_password/);
     if(m){ const bad=setPw(); if(bad) return bad; users.find(x=>x.pk===Number(m[1])).pw=body.password; return new Response(null,{status:204}); }
@@ -130,6 +133,28 @@ test('an email typed with capitals at sign-up is still found; everyone sharing i
   await post('/password/forgot',{email:'boss@x.com'});
   await post('/password/reset',{email:'boss@x.com',code:code(),password:'brand-new-1'});
   assert.deepEqual(users.map(u=>u.pw),['brand-new-1','brand-new-1']);
+});
+test('create account: nothing exists until the code is right, then they are signed in to a new account', async()=>{
+  for(let i=1;i<=25;i++) await cmPut(env,{Id:100+i,client_name:'C'+i,authentik_email:`c${i}@x.com`}); // a full client copy
+  assert.deepEqual((await post('/signup/start',{email:'Boss@shop.com'})).data,{ok:true});
+  assert.equal(users.length,2);
+  const c=code(), wrong=c==='000000'?'111111':'000000';
+  assert.equal((await post('/signup/finish',{email:'boss@shop.com',code:wrong,password:'brand-new-1'})).data.code,'BAD_CODE');
+  assert.equal(users.length,2);
+  const r=await post('/signup/finish',{email:'boss@shop.com',code:c,password:'brand-new-1'});
+  assert.equal(r.status,200,JSON.stringify(r.data)); assert.equal(r.data.isNewSignup,true); assert.equal(r.data.email,'boss@shop.com'); assert.equal(await me(r.data.session_token),200);
+  assert.notEqual(users[2].username,'boss','a taken username is not reused');
+  assert.equal((await post('/signup/start',{email:'boss@shop.com'})).data.code,'HAS_ACCOUNT');
+});
+test('create account: a refused password leaves no login behind, and the code still works', async()=>{
+  await post('/signup/start',{email:'new@shop.com'}); const c=code();
+  setPw=()=>new Response(JSON.stringify({password:['Too common.']}),{status:400});
+  assert.equal((await post('/signup/finish',{email:'new@shop.com',code:c,password:'password1'})).data.error,'Too common.');
+  setPw=()=>new Response('{}',{status:500});
+  assert.equal((await post('/signup/finish',{email:'new@shop.com',code:c,password:'password1'})).status,502);
+  assert.equal(users.length,2);
+  setPw=()=>null; await post('/signup/finish',{email:'new@shop.com',code:c,password:'brand-new-1'});
+  assert.equal(users.length,3);
 });
 test('codes are six digits', ()=>{ for(let i=0;i<500;i++) assert.match(newResetCode(),/^\d{6}$/); });
 test('staging may sign in through Authentik but still not change anyone', ()=>{

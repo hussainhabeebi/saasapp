@@ -8,7 +8,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dashboardUrl = 'file://' + path.resolve(__dirname, '../dashboard.html');
 const session = { session_token: 'tok', client_id: '7', email: 'boss@x.com', client: { Id: 7, client_name: 'Acme', industry: 'general' } };
 
-async function open(page, answers) {
+async function open(page, answers, query = '') {
   const calls = [], authentik = [];
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url());
@@ -26,7 +26,7 @@ async function open(page, answers) {
     if (a && route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' } });
     return route.abort();
   });
-  await page.goto(dashboardUrl, { waitUntil: 'domcontentloaded' });
+  await page.goto(dashboardUrl + query, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('#gBtn')).toBeEnabled();
   return { calls, authentik };
 }
@@ -87,4 +87,36 @@ test('no connection: says so and stays on the form', async ({ page }) => {
   await page.fill('#gLogin', 'boss@x.com'); await page.fill('#gPass', 'good-pass'); await page.click('#gBtn');
   await expect(page.locator('#gErr')).toContainText("Can't connect");
   await expect(page.locator('#gPass')).toHaveValue('good-pass');
+});
+
+test('create account: code, password, then the welcome setup, all on this page', async ({ page }) => {
+  const { calls, authentik } = await open(page, { '/signup/start': [200, { ok: true }], '/signup/finish': [200, { ...session, isNewSignup: true }] });
+  await page.click('#gNew');
+  await page.fill('#gForgotEmail', 'New@Shop.com'); await page.click('#gSendBtn');
+  await expect(page.locator('#gFormReset')).toContainText('We sent a code to new@shop.com');
+  await page.fill('#gCode', '123456'); await page.fill('#gNewPass', 'brand-new-1');
+  await expect(page.locator('#gResetBtn')).toHaveText('Create account');
+  await page.click('#gResetBtn');
+  await expect(page.locator('#gate')).toBeHidden();
+  expect(calls.filter(([p]) => p.startsWith('/signup'))).toEqual([['/signup/start', { email: 'new@shop.com' }], ['/signup/finish', { email: 'new@shop.com', code: '123456', password: 'brand-new-1' }]]);
+  expect(authentik).toEqual([]);
+});
+
+test('the website email form lands on the code box; "Sign Up Free" lands on the email box', async ({ page }) => {
+  const { calls } = await open(page, { '/signup/start': [200, { ok: true }] }, '?autoSignup=1&email=new%40shop.com');
+  await expect(page.locator('#gCode')).toBeVisible();
+  expect(calls).toEqual([['/signup/start', { email: 'new@shop.com' }]]);
+  await page.goto(dashboardUrl + '?signup=1', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#gForgotEmail')).toBeVisible();
+  await expect(page.locator('#gFormForgot')).toContainText('Create your account');
+});
+
+test('creating an account that exists goes to sign in with the email filled in', async ({ page }) => {
+  await open(page, { '/signup/start': [409, { error: 'You already have an account.', code: 'HAS_ACCOUNT' }], '/password/forgot': [200, { ok: true }] });
+  await page.click('#gNew'); await page.fill('#gForgotEmail', 'boss@x.com'); await page.click('#gSendBtn');
+  await expect(page.locator('#gErr')).toHaveText('You already have an account.');
+  await expect(page.locator('#gLogin')).toHaveValue('boss@x.com');
+  // From here "Forgot password?" is a reset again, not a sign-up.
+  await page.click('#gForgot'); await page.click('#gSendBtn');
+  await expect(page.locator('#gResetBtn')).toHaveText('Save and sign in');
 });
