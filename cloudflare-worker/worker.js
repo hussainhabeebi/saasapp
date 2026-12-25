@@ -513,6 +513,10 @@ async function botLogEnsure(env){
     _botLogReady=true; return true;
   }catch(e){ return false; }
 }
+// The whole message: a bot message that comes back from WhatsApp is recognised by its text here. It was
+// cut at 2000 characters, so a long itinerary came back as a teammate's message ("Leadvyne") and
+// showed twice. No single message is longer than this (WA_TEXT_MAX).
+const BOT_LOG_MAX=4096, BOT_LOG_OLD_MAX=2000;
 // One row per message sent. The steps collected so far go with it and are then cleared, so a
 // turn that sends three messages logs what led to each.
 async function botLogReply(env,c,clientId,convId,text,{kind='text',ok=true}={}){
@@ -522,7 +526,7 @@ async function botLogReply(env,c,clientId,convId,text,{kind='text',ok=true}={}){
     const turn=t?.turn||{},steps=t?.steps||[];
     if(!await botLogEnsure(env)) return;
     await env.DB.prepare(`INSERT INTO bot_reply_log (client_id,phone,conv_id,user_text,route,reply,kind,ok,steps_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)`)
-      .bind(Number(clientId||c.Id)||0,turn.phone||null,convId!=null?String(convId):(turn.conv_id||null),turn.user_text||null,turn.route||null,botTraceClip(text,2000),kind,ok?1:0,JSON.stringify(steps),new Date().toISOString()).run();
+      .bind(Number(clientId||c.Id)||0,turn.phone||null,convId!=null?String(convId):(turn.conv_id||null),turn.user_text||null,turn.route||null,botTraceClip(text,BOT_LOG_MAX),kind,ok?1:0,JSON.stringify(steps),new Date().toISOString()).run();
     if(t) t.steps=[];
   }catch(e){}
 }
@@ -5804,10 +5808,11 @@ function cwHistoryNorm(t){ return String(t||'').replace(/\s+/g,' ').trim().toLow
 // CW_HISTORY_PART_MS after it. * _ ~ ` are ignored (sends use WhatsApp formatting).
 export const CW_HISTORY_PART_MS=30*60*1000, CW_HISTORY_PART_MIN=12;
 const cwPartNorm=t=>cwHistoryNorm(String(t||'').replace(/[*_~`]/g, ''));
-function cwHistoryIsBotPart(idx, content, ms){
+// whole: a bot row with exactly this text counts too, not only a longer one.
+function cwHistoryIsBotPart(idx, content, ms, whole=false){
   const n=cwPartNorm(content);
   if(n.length<CW_HISTORY_PART_MIN || !Number.isFinite(ms)) return false;
-  return (idx.out||[]).some(o=>o.n.length>n.length && Number.isFinite(o.ms) && o.ms>=ms-60000 && o.ms-ms<=CW_HISTORY_PART_MS && o.n.includes(n));
+  return (idx.out||[]).some(o=>(o.n.length>n.length||(whole&&o.n===n)) && Number.isFinite(o.ms) && o.ms>=ms-60000 && o.ms-ms<=CW_HISTORY_PART_MS && o.n.includes(n));
 }
 // What the thread already holds, for chatwootHistoryDedupe.
 export function chatwootHistoryIndex(rows){
@@ -5908,16 +5913,16 @@ export async function chatsDropBotPartDuplicates(env, leadId, clientId){
   if(!rows.some(r=>r.sender_type==='agent')) return 0;
   const idx={out:[]};
   for(const r of rows) if(r.sender_type!=='agent'){ const ms=Date.parse(r.ts||''); idx.out.push({n:cwPartNorm(r.content), ms:Number.isFinite(ms)?ms:NaN}); }
-  const cands=rows.filter(r=>r.sender_type==='agent' && cwHistoryIsBotPart(idx, r.content, Date.parse(r.ts||'')));
+  const cands=rows.filter(r=>r.sender_type==='agent' && cwHistoryIsBotPart(idx, r.content, Date.parse(r.ts||''), true));
   if(!cands.length) return 0;
   const times=cands.map(r=>Date.parse(r.ts));
   const from=new Date(Math.min(...times)-10*60000).toISOString(), to=new Date(Math.max(...times)+10*60000).toISOString();
   const {results:sent}=await env.DB.prepare(`SELECT reply FROM bot_reply_log WHERE client_id=? AND ok=1 AND created_at>=? AND created_at<=? LIMIT 5000`)
     .bind(Number(clientId)||0, from, to).all().catch(()=>({results:[]}));
-  const botSent=new Set((sent||[]).map(x=>cwPartNorm(x.reply)).filter(Boolean));
+  const botSent=engineBotSentMatcher((sent||[]).map(x=>x.reply));
   let dropped=0;
   for(const r of cands){
-    if(!botSent.has(cwPartNorm(r.content))) continue;
+    if(!botSent(r.content)) continue;
     await env.DB.prepare('DELETE FROM lead_messages WHERE id=?').bind(Number(r.id)).run().catch(()=>{});
     dropped++;
   }
@@ -6203,8 +6208,17 @@ async function engineRecentBotSends(env, clientId, convId){
 // both sides: an echo of "*Leadvyne AI Pro* gives…" is still the bot's "**Leadvyne AI Pro** gives…".
 const engineEchoNorm=t=>engineNormText(String(t||'').replace(/[*_~`]/g, ''));
 export function engineIsBotEcho(text, botSends){
-  const n=engineEchoNorm(text);
-  return !!n && (botSends||[]).some(t=>engineEchoNorm(t)===n);
+  return engineBotSentMatcher(botSends)(text);
+}
+// text → did the bot send exactly this? A log row cut at the old 2000 characters matches by its start.
+function engineBotSentMatcher(botSends){
+  const whole=new Set(), starts=[];
+  for(const t of botSends||[]){
+    const x=engineEchoNorm(t);
+    if(x) whole.add(x);
+    if(String(t||'').length===BOT_LOG_OLD_MAX) starts.push(engineEchoNorm(String(t).slice(0, BOT_LOG_OLD_MAX-10)));
+  }
+  return text=>{ const n=engineEchoNorm(text); return !!n && (whole.has(n) || starts.some(x=>n.startsWith(x))); };
 }
 // The turn's full reply is about to be written to the Chats thread: the bot rows the webhook added
 // for its parts while the turn was running (engineRecordStaffReply / engineV2HandleStaffMessage)
@@ -6219,8 +6233,8 @@ export async function engineDropBotPartRows(env, leadId, reply, sinceIso, {clien
   const {results}=await env.DB.prepare(`SELECT id, content, sender_type FROM lead_messages WHERE lead_id=? AND role='assistant' AND sender_type IN ('bot','agent') AND ts>=?`)
     .bind(Number(leadId), String(sinceIso)).all().catch(()=>({results:[]}));
   const hasAgent=(results||[]).some(r=>r.sender_type==='agent');
-  const botSent=hasAgent&&clientId&&convId?new Set((await engineRecentBotSends(env, clientId, convId).catch(()=>[])).map(norm)):new Set();
-  const ids=(results||[]).filter(r=>{ const x=norm(r.content); return x && full.includes(x) && (r.sender_type==='bot'||botSent.has(x)); }).map(r=>Number(r.id));
+  const botSent=engineBotSentMatcher(hasAgent&&clientId&&convId?await engineRecentBotSends(env, clientId, convId).catch(()=>[]):[]);
+  const ids=(results||[]).filter(r=>{ const x=norm(r.content); return x && full.includes(x) && (r.sender_type==='bot'||botSent(r.content)); }).map(r=>Number(r.id));
   for(const id of ids) await env.DB.prepare('DELETE FROM lead_messages WHERE id=?').bind(id).run().catch(()=>{});
   return ids.length;
 }
@@ -32492,6 +32506,13 @@ export async function mtnPackagesFast(env,c,clientId,{read=mtnReadLive}={}){
   return quick||hit.list;
 }
 export function mtnClearPackageCache(){MTN_PKG_CACHE.clear();}
+// Our side of the chat in the last 30 minutes, straight from the thread. An itinerary PDF counts as one.
+async function mtnThreadNow(env,leadId){
+  if(!env?.DB||!Number(leadId))return [];
+  const {results}=await env.DB.prepare(`SELECT content,attachment FROM lead_messages WHERE lead_id=? AND role='assistant' AND ts>=? ORDER BY ts DESC LIMIT 20`)
+    .bind(Number(leadId),new Date(Date.now()-30*60000).toISOString()).all().catch(()=>({results:[]}));
+  return (results||[]).map(r=>({role:'assistant',content:/itinerary[^"]*\.pdf/i.test(String(r.attachment||''))?'[itinerary sent]':String(r.content||'')}));
+}
 export async function engineHandleMountaineers(env,c,clientId,state,phone,userText,mediaType,timing={}){
   timing.t0=Date.now();
   if(!mtnIsStyle(c)||mediaType!=='text')return null;
@@ -32638,11 +32659,14 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   if(!mtnMissing(st,{knownName}).length){
     await mtnClear(env,clientId,phone);
     const hist=state.activeHistory||state.history||[];
-    const already=itinSentBefore||mtnItinAlreadySent({sent:!!st.itinSent&&!askedItin,history:hist,
+    const before=askedItin?[]:lead;
+    // Looked up at the last moment: what goes out just before it in this turn, and what the team (or a
+    // turn that ran at the same time) put in the chat since this one started.
+    const thread=askedItin?[]:await mtnThreadNow(env,state.lead?.Id||state.leadId);
+    const already=itinSentBefore||mtnItinAlreadySent({sent:!!st.itinSent&&!askedItin,history:[...hist,...thread,...before.map(content=>({role:'assistant',content}))],
       itinerary:pkg?mtnItineraryFor(pkg,itineraries):''});
     const itinerary=askedItin||(pkg&&!already?await mtnItineraryMalayalam(env,c,clientId,pkg,itineraries):'');
     const parts=mtnHandoverParts(st,{pkg,agency,itinerary,text:kmc.handover,upgrades:kmc.upgrades});
-    const before=askedItin?[]:lead;
     const done=[...before,...parts].join('\n\n');
     return {turn:{...base,route:'human',next:'human_handover',preserveCrmStage:false,intent:'BOOKING',text:done,
       tripRequest:{complete:true,notes:mtnSummaryNotes({...st,name:st.name||knownName},{upgrades:kmc.upgrades})},
@@ -37939,13 +37963,16 @@ async function runChatwootOutboxDrain(env){
   return cwoDrain(env, {send:cwSendText, getClient:id=>getClientById(env, id), limit:50,
     onDropped:row=>reportOpsError(env, 'Chatwoot reply dropped — still undeliverable after 2 hours', new Error(row.last_error||'Chatwoot unavailable'), {clientId:row.client_id, convId:row.conv_id})});
 }
+// A message this long (an itinerary, a package, a summary) is never sent twice to a chat within
+// 2 minutes, on any account.
+const LONG_REPLY_CHARS=300;
 async function engineSendChatwootReplyPart(env, c, clientId, convId, trimmed, inReplyTo=''){
+  const guardForce=trimmed.length>=LONG_REPLY_CHARS||bpConfig(c).previous_answers;
   try{
     // Health Check → "Block repeated bot replies" (off unless switched on): the same text already
     // went to this chat < 2 min ago — usually a second webhook answering the same message.
     // 🧠 Understand previous answers turns the same guard on for this account: the customer sending
     // the same question twice must not get the same answer (or the same split part) twice.
-    const guardForce=bpConfig(c).previous_answers;
     if(!await hfReplyClaim(env, clientId||c.Id, convId, trimmed, {force:guardForce})){ botTrace(c,'duplicate_reply_blocked',{}); return true; }
     const sent=await cwSendText(c, convId, trimmed, inReplyTo);
     if(sent.quoted) botTrace(c,'human_like_quote',{in_reply_to:String(inReplyTo)});
@@ -37971,7 +37998,7 @@ async function engineSendChatwootReplyPart(env, c, clientId, convId, trimmed, in
     engineBpRememberSent(convId, trimmed); // readers gate on their own switches; engineStaffAnsweredLatest reads it always
     return true;
   }catch(e){
-    await hfReplyRelease(env, clientId||c.Id, convId, trimmed, {force:bpConfig(c).previous_answers});
+    await hfReplyRelease(env, clientId||c.Id, convId, trimmed, {force:guardForce});
     botTrace(c,'send_failed',{via:'chatwoot',error:e?.message||String(e)});
     await botLogReply(env, c, clientId, convId, trimmed, {kind:'text', ok:false});
     await reportOpsError(env, 'engineSendChatwootReply — send threw', e, {clientId, convId});
