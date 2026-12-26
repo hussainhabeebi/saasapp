@@ -1157,7 +1157,10 @@ async function ncGet(url){
     try{ r=await fetch(url,{headers:ncAuthHeaders()}); }
     catch(e){ last=Object.assign(new Error('Could not reach the server — check your connection and try again.'),{status:0}); continue; }
     if(r.ok){
-      ncNoteRead(url, !!r.headers.get('x-nc-copy'));
+      // Only data reads count towards the "database isn't answering" notice. A table layout (meta)
+      // read answered from the Worker's saved copy is fine — layouts rarely change, and every list
+      // is served from the main database (D1) whether NocoDB, which holds the layouts, is up or not.
+      if(!/\/api\/v2\/meta\//.test(url)) ncNoteRead(url, !!r.headers.get('x-nc-copy'));
       return r.json();
     }
     last=Object.assign(new Error(await ncErrorText(r)),{status:r.status});

@@ -196,3 +196,12 @@ test('leads already in D1 get lead_date filled once (then the flag is set)', asy
   assert.equal(db.prepare(`SELECT lead_date FROM leads_d1 WHERE id=1`).get().lead_date, '2026-05-05');
   assert.equal(db.prepare(`SELECT v FROM leads_d1_seq WHERE k='lead_date_v1'`).get().v, 1);
 });
+
+test('a field list naming columns the leads table lacks is answered by D1 without them — never handed to NocoDB', async()=>{
+  const r=await send('GET', `?where=(ClientId,eq,7)&limit=10&fields=Id,Name,ConversationId,Destination`);
+  assert.ok(r, 'answered by D1');
+  const d=await body(r);
+  assert.equal(d.list.length, 3);
+  assert.deepEqual(Object.keys(d.list[0]).sort(), ['Id', 'Name']);
+  assert.equal(nc.calls.filter(c=>c.path.includes('/records')).length, 0);
+});
