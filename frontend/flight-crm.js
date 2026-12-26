@@ -500,7 +500,8 @@ function wire(){
   $('btnNewLead').onclick=()=>openNewLead();
   $('btnBell').onclick=toggleRemPanel;
   $('btnNotify').onclick=askNotify;
-  $('btnSaveSettings').onclick=saveSettings;
+  $('btnSaveSettings').onclick=$('btnSaveNumbers').onclick=saveSettings;
+  ['input','change'].forEach(t=>$('page-settings').addEventListener(t,()=>markSettings(true)));
   $('btnSearchMob').onclick=()=>{ $('searchBox').classList.toggle('open'); $('q').focus(); };
   if(matchMedia('(max-width:900px)').matches) $('btnSearchMob').style.display='';
   // drawer
@@ -770,8 +771,12 @@ function exportFollowups(){
 }
 
 /* ═════════ Settings ═════════ */
+// Typed but not saved yet: a background refresh must not put the saved values back over it.
+let _setDirty=false;
+function markSettings(on){ _setDirty=on; document.querySelectorAll('.set-unsaved').forEach(e=>e.classList.toggle('hidden',!on)); }
 function renderSettings(){
   if(!seesAll()){ go('dashboard'); return; }
+  if(_setDirty) return;
   loadFastStatus();
   const c=cfg();
   $('sPrefix').value=c.prefix||prefix(); $('sTitle').value=c.title||''; $('sCurrency').value=c.currency||'INR';
@@ -781,7 +786,7 @@ function renderSettings(){
     return `<tr><td>${numberBadge(i.id)}<div class="muted small">${esc(n.phone||n.name||'Inbox '+i.id)}</div></td><td><input class="pill" data-numlabel="${esc(i.id)}" value="${esc(c.numbers?.[i.id]?.label||'')}" placeholder="Number ${i.idx+1}"></td><td>${i.staff?esc(staffName(i.staff)):'<span class="tag amber">Not assigned</span>'}</td></tr>`; }).join('')}</tbody></table></div>`:'<div class="empty">No WhatsApp numbers connected yet.</div>';
 }
 async function saveSettings(){
-  const btn=$('btnSaveSettings'); btn.disabled=true;
+  const btns=[$('btnSaveSettings'),$('btnSaveNumbers')]; btns.forEach(b=>b.disabled=true);
   try{
     const nums={}; document.querySelectorAll('[data-numlabel]').forEach(i=>{ const v=i.value.trim(); if(v) nums[i.dataset.numlabel]={label:v.slice(0,30)}; });
     const next={...cfg(), prefix:$('sPrefix').value.trim().toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,5), title:$('sTitle').value.trim().slice(0,40), currency:$('sCurrency').value,
@@ -790,9 +795,11 @@ async function saveSettings(){
     const val=JSON.stringify(next);
     await ncPatch(`${NC}/api/v2/tables/${CLIENTS_TABLE}/records`,{Id:Number(clientId),flight_crm_config:val});
     clientRecord.flight_crm_config=val;
-    applyBrand(); toast('Settings saved','ok'); render();
+    markSettings(false);
+    postFrame('chats',{source:'lv-dashboard',numConfig:val}); // the Inbox shows the new number labels at once
+    applyBrand(); toast('Settings saved','ok'); render(); saveSnapSoon();
   }catch(e){ toast('Could not save settings: '+e.message,'err'); }
-  finally{ btn.disabled=false; }
+  finally{ btns.forEach(b=>b.disabled=false); }
 }
 
 /* ═════════ Lead drawer ═════════ */

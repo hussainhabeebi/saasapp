@@ -449,7 +449,9 @@ function wnColor(id){
  let i=ids.indexOf(String(id));if(i<0){i=0;for(const ch of String(id))i=(i*31+ch.charCodeAt(0))>>>0}
  return WN_COLORS[i%WN_COLORS.length];
 }
-const wnLabel=n=>n.name&&n.phone?`${n.name} · ${n.phone}`:(n.name||n.phone||'WhatsApp #'+n.inbox_id);
+// The account's own label for a number ("Office 1"): Flight CRM → CRM Settings → WhatsApp numbers.
+function numLabel(id){try{return String(JSON.parse(clientRecord?.flight_crm_config||'{}')?.numbers?.[String(id)]?.label||'').trim()}catch(e){return ''}}
+const wnLabel=n=>numLabel(n.inbox_id)?[numLabel(n.inbox_id),n.phone].filter(Boolean).join(' · '):n.name&&n.phone?`${n.name} · ${n.phone}`:(n.name||n.phone||'WhatsApp #'+n.inbox_id);
 // Short, friendly chip text for a number in the chat list: the words that tell the numbers apart.
 // "WhatsApp"/"inbox"/"number"… and the brand every number shares are dropped ("yathra booking tours
 // WhatsApp" + "Yathrabooking WhatsApp" → "Tours" + "Main"); at most 2 words, 14 characters. The full
@@ -463,6 +465,7 @@ function wnBrand(){
  return p.length>=4?p:'';
 }
 function wnShort(n){
+ const own=numLabel(n.inbox_id);if(own)return own.length>14?own.slice(0,13)+'…':own;
  const ws=wnWords(n.name).filter(w=>!/^\d{1,4}$/.test(w)||wnWords(n.name).length>1&&!/^inbox\b/i.test(String(n.name).trim()));const cap=w=>w.length>2&&w===w.toLowerCase()?w[0].toUpperCase()+w.slice(1):w;
  if(!ws.length)return n.phone?'…'+String(n.phone).replace(/\D/g,'').slice(-4):'#'+n.inbox_id;
  const brand=wnBrand();let rest=ws;
@@ -903,6 +906,7 @@ function fltInboxes(){
 // The number filter shows the WhatsApp number itself; the inbox name is only added when it says
 // something more than the number (never the bare "Inbox 76" id).
 function fltInboxLabel(ib){
+ const own=numLabel(ib.id);if(own)return ib.phone?`${own} · ${ib.phone}`:own;
  const name=String(ib.name||'').trim(),generic=!name||/^inbox\s*\d+$/i.test(name)||name.replace(/\D/g,'')===String(ib.phone||'').replace(/\D/g,'');
  if(ib.phone)return generic?ib.phone:`${ib.phone} · ${name}`;
  return generic?'Old number (removed)':name;
@@ -1571,7 +1575,7 @@ function multiNum(lead){return (leadNums[String(lead?.Id)]?.numbers||[]).length>
 function fromInbox(lead){const k=String(lead.Id),d=leadNums[k];if(!d)return'';return fromPick[k]||d.reply||d.current||d.numbers?.[0]?.inbox_id||''}
 function numPhone(lead,inbox){const n=(leadNums[String(lead?.Id)]?.numbers||[]).find(x=>x.inbox_id===String(inbox));return n?(n.phone||n.name||''):''}
 function paintFromNum(){const el=$('fromNum');if(!el)return;if(!current||!multiNum(current)||composeMode==='note'){el.classList.add('hidden');return}const d=leadNums[String(current.Id)],sel=fromInbox(current);
- el.innerHTML=`<span title="Replying from — this customer wrote to more than one of your numbers">📱</span><select onchange="fromPick[String(current.Id)]=this.value" title="Replying from">${d.numbers.map(n=>`<option value="${esc(n.inbox_id)}"${n.inbox_id===sel?' selected':''}>${esc(n.phone||n.name||'Inbox '+n.inbox_id)}${n.reply?' · customer wrote here last':''}</option>`).join('')}</select>`;el.classList.remove('hidden')}
+ el.innerHTML=`<span title="Replying from — this customer wrote to more than one of your numbers">📱</span><select onchange="fromPick[String(current.Id)]=this.value" title="Replying from">${d.numbers.map(n=>`<option value="${esc(n.inbox_id)}"${n.inbox_id===sel?' selected':''}>${esc(numLabel(n.inbox_id)?wnLabel(n):n.phone||n.name||'Inbox '+n.inbox_id)}${n.reply?' · customer wrote here last':''}</option>`).join('')}</select>`;el.classList.remove('hidden')}
 function pushLocal(lead,msg){msg.ts=new Date().toISOString();msg._status='pending';if(!msg.sender_type){msg.sender_type='agent';msg.sender_email=meEmail}hist(lead).push(msg);const L=leads.find(x=>String(x.Id)===String(lead.Id));if(L){L.LastMsgAt=msg.ts;if(L._v2)Object.assign(L._v2,{last_message_at:msg.ts,last_message_preview:snippetOf(msg),last_message_dir:'out',last_sender:'agent',waiting_since:null,unread_count:0})}markRead(lead.Id);if(current&&String(current.Id)===String(lead.Id))drawMessages(true);renderContacts();return msg}
 // Plain-language reasons for the errors WhatsApp/Chatwoot return most often.
 function failReason(e){const t=String(e||'');if(/24.?hour|131047|re-?engagement|window/i.test(t))return'24-hour window closed — send a template';if(/131026|not.*whatsapp|undeliverable/i.test(t))return'number not on WhatsApp';if(/131056|rate|too many|429/i.test(t))return'too many messages — wait a moment';if(/Failed to fetch|network|NetworkError/i.test(t))return'no connection';return t.slice(0,80)}
@@ -3038,6 +3042,8 @@ window.addEventListener('message',async e=>{
  const {channel:ch,leadId}=e.data;
  // m.html: the phone's Back button closes the open chat; Home's tiles open a filtered list.
  if(e.data.close){if($('ddMenu')||($('chatMenu')&&!$('chatMenu').classList.contains('hidden'))){closeDd();toggleMenu(false)}else if(current)closeConversation();return}
+ // Number labels were just saved in the CRM's settings: show them without reopening Chats.
+ if(typeof e.data.numConfig==='string'){clientRecord={...clientRecord,flight_crm_config:e.data.numConfig};renderFilterPanel();paintList();wnPaintHeader();paintFromNum()}
  if(e.data.sync)queueSync([e.data.sync]); // a call was saved in the phone app: this chat's stage may have moved
  if(ch&&ch!==channel)setChannel(ch);
  if(e.data.filter&&e.data.filter!==filter)setFilter(e.data.filter);
