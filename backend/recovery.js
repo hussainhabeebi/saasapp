@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import fetch from 'node-fetch';
 import crypto from 'node:crypto';
+import { followupGuardOn, withinSendWindow, chatLanguage, guardPromptRules } from './followup-guard.js';
 
 // ── WHAT THIS IS ─────────────────────────────────────────────────────────────
 // Standalone recovery/win-back engine. Runs entirely separately from the n8n
@@ -32,7 +33,7 @@ const AI_TIMEOUT_MS   = 10000;
 // since this is a separate Node process with no access to that Worker's own secrets/helpers. One
 // shared key for all clients, same pattern as NOCODB_TOKEN above — not per-client.
 const SARVAM_API_KEY  = process.env.SARVAM_API_KEY  || '';
-// STANDBY for the same feature — self-hosted AI4Bharat TTS running on the Marketing Studio render
+// STANDBY for the same feature — self-hosted AI4Bharat TTS running on the Coolify voice
 // pipeline (see cloudflare-worker/worker.js's engineAi4BharatTts / engineTtsWithFallback for the
 // same fallback wired into the live-reply and manual-send paths). Sarvam stays PRIMARY here too;
 // this is only reached when sarvamTts() above already returned null. Both vars must be set (same
@@ -41,6 +42,9 @@ const RENDER_WEBHOOK_URL    = process.env.MARKETING_RENDER_WEBHOOK_URL    || '';
 const RENDER_WEBHOOK_SECRET = process.env.MARKETING_RENDER_WEBHOOK_SECRET || '';
 
 const TERMINAL_STAGES = new Set(['Converted', 'Lost', 'Closed', 'Opt Out']);
+// A lead at "Proposal Sent" (Chats → AI Proposal) gets only Follow-up V3's proposal templates —
+// no recovery messages.
+const PROPOSAL_STAGE = 'proposal_sent';
 
 // Escalation ladder defaults — each entry is hours since the *previous* step
 // (or since real last activity, for step 0). Clients can override via the
@@ -116,7 +120,7 @@ async function fetchLeads(tableId, token) {
     const rows = data.list || [];
     if (!rows.length) break;
     for (const r of rows) {
-      if (TERMINAL_STAGES.has(r.Stage)) continue;
+      if (TERMINAL_STAGES.has(r.Stage) || r.Stage === PROPOSAL_STAGE) continue;
       if (r.Date && r.Date < since) continue;
       all.push(r);
     }
@@ -167,7 +171,10 @@ function regularFollowupsPending(lead, client) {
 
 // ── DECIDE: does this lead need a recovery message right now, and which stage? ─
 function decide(lead, client) {
-  if (TERMINAL_STAGES.has(lead.Stage)) return null;
+  if (TERMINAL_STAGES.has(lead.Stage) || lead.Stage === PROPOSAL_STAGE) return null;
+  // Closing Mode (cloudflare-worker/closing-mode.js) runs its own follow-up ladder for a lead with a
+  // quote in front of it; the Worker mirrors that onto the lead as ClosingMode = full / soft.
+  if (['full', 'soft'].includes(String(lead.ClosingMode || '').toLowerCase())) return null;
   if (truthy(lead.OptOut)) return null;
   if (truthy(lead.Handover)) return null; // human is already on this conversation
   if (client.recovery_enabled === 'No' || client.recovery_enabled === false) return null;
@@ -205,11 +212,12 @@ function decide(lead, client) {
 }
 
 // ── AI PERSONALIZATION (best-effort, falls back to raw template on any failure) ─
-async function personalize(baseMsg, lead, client) {
+async function personalize(baseMsg, lead, client, guardLang) {
   if (!client.openrouter_key || !lead.ConvHistory) return baseMsg;
   try {
     let history = [];
     try { history = JSON.parse(lead.ConvHistory); } catch { /* ignore malformed history */ }
+    const guardRules = guardLang === undefined ? '' : guardPromptRules(guardLang);
     const lastMsgs = history.slice(-6).map((m) => `${m.role}: ${m.content}`).join('\n');
 
     const controller = new AbortController();
@@ -224,7 +232,7 @@ async function personalize(baseMsg, lead, client) {
         messages: [
           {
             role: 'system',
-            content: 'You are a helpful sales assistant. Rewrite the given template into a SHORT, warm WhatsApp re-engagement message (1-2 sentences), personalised to the conversation context. Keep the same intent/urgency level as the template. Return ONLY the message text, no quotes.',
+            content: 'You are a helpful sales assistant. Rewrite the given template into a SHORT, warm WhatsApp re-engagement message (1-2 sentences), personalised to the conversation context. Keep the same intent/urgency level as the template.' + guardRules + ' Return ONLY the message text, no quotes.',
           },
           { role: 'user', content: `Template: ${baseMsg}\nRecent conversation:\n${lastMsgs || '(no history)'}` },
         ],
@@ -283,7 +291,18 @@ async function sendTemplateMessage(client, convId, templateName, leadName) {
 // template content type, so a lead outside the 24h session window always gets its approved text
 // template regardless of this toggle.
 const TTS_LANG_MAP = { en: 'en-IN', ml: 'ml-IN', hi: 'hi-IN', ta: 'ta-IN', te: 'te-IN', kn: 'kn-IN', bn: 'bn-IN', gu: 'gu-IN', mr: 'mr-IN', pa: 'pa-IN', or: 'od-IN' };
-const TTS_SPEAKER = 'anushka'; // bulbul:v2's default female voice — see worker.js's ENGINE_TTS_SPEAKER comment
+const TTS_SPEAKER = 'anushka'; // see worker.js's ENGINE_TTS_SPEAKER comment
+// Sarvam retired bulbul:v2 (Dec 2026) — same model and retry ladder as worker.js's
+// ENGINE_TTS_MODEL / engineSarvamTtsRetryBody.
+const TTS_MODEL = process.env.SARVAM_TTS_MODEL || 'bulbul:v3';
+function sarvamTtsRetryBody(body, status, errText = '') {
+  if (status !== 400 && status !== 422) return null;
+  const named = String(errText || '').match(/use\s+'([^']+)'\s+instead/i)?.[1];
+  if (named && named !== body.model) return { ...body, model: named };
+  if ('speaker' in body) { const { speaker, ...rest } = body; return rest; }
+  if ('speech_sample_rate' in body) { const { speech_sample_rate, ...rest } = body; return rest; }
+  return null;
+}
 
 function extractLinkPriceCaption(text) {
   const links = [...new Set(text.match(/https?:\/\/\S+/g) || [])];
@@ -294,15 +313,24 @@ function extractLinkPriceCaption(text) {
   return parts.join('  ');
 }
 
-async function sarvamTts(text, targetLangCode) {
-  if (!SARVAM_API_KEY || !text || !targetLangCode) return null;
+// apiKey: the client's own Settings → Voice key when set, else this container's SARVAM_API_KEY.
+async function sarvamTts(text, targetLangCode, apiKey = SARVAM_API_KEY) {
+  if (!apiKey || !text || !targetLangCode) return null;
   try {
-    const r = await fetch('https://api.sarvam.ai/text-to-speech', {
-      method: 'POST',
-      headers: { 'api-subscription-key': SARVAM_API_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: text.slice(0, 500), target_language_code: targetLangCode, speaker: TTS_SPEAKER, model: 'bulbul:v2', speech_sample_rate: 16000, output_audio_codec: 'opus' }),
-    });
-    if (!r.ok) { console.warn(`  [sarvamTts] HTTP ${r.status}`); return null; }
+    let reqBody = { text: text.slice(0, 500), target_language_code: targetLangCode, speaker: TTS_SPEAKER, model: TTS_MODEL, speech_sample_rate: 16000, output_audio_codec: 'opus' };
+    let r;
+    for (let tries = 0; ; tries++) {
+      r = await fetch('https://api.sarvam.ai/text-to-speech', {
+        method: 'POST',
+        headers: { 'api-subscription-key': apiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify(reqBody),
+      });
+      if (r.ok) break;
+      const errText = await r.text().catch(() => '');
+      const next = tries < 3 ? sarvamTtsRetryBody(reqBody, r.status, errText) : null;
+      if (!next) { console.warn(`  [sarvamTts] HTTP ${r.status}: ${errText.slice(0, 200)}`); return null; }
+      reqBody = next;
+    }
     const data = await r.json().catch(() => ({}));
     const b64 = data?.audios?.[0];
     if (!b64) return null;
@@ -323,7 +351,7 @@ function hmacSignBase64(secret, body) {
   return crypto.createHmac('sha256', secret).update(body).digest('base64');
 }
 
-// STANDBY text-to-speech — self-hosted AI4Bharat Indic Parler-TTS on the Marketing Studio render
+// STANDBY text-to-speech — self-hosted AI4Bharat Indic Parler-TTS on the Coolify voice
 // pipeline server, reached over the same signed-HTTP contract worker.js's engineAi4BharatTts uses.
 // Sarvam (sarvamTts above) stays PRIMARY; this only runs when that call already returned null. See
 // render-pipeline/lib/ai4bharatTts.js / tts/synthesize_ai4bharat.py for what is and isn't verified
@@ -352,12 +380,12 @@ async function ai4BharatTts(text, isoLangCode) {
 // `provider` is client.voice_tts_provider (Settings → Voice → TTS Provider (testing)) — blank
 // means this normal auto behavior; 'ai4bharat' forces the standby directly (for testing it against
 // real traffic without touching the shared SARVAM_API_KEY); 'sarvam' skips the standby.
-async function ttsWithFallback(text, isoLangCode, provider) {
+async function ttsWithFallback(text, isoLangCode, provider, sarvamApiKey = '') {
   const bcp47 = TTS_LANG_MAP[isoLangCode];
   const mode = (provider || '').toLowerCase();
   if (mode === 'ai4bharat') return ai4BharatTts(text, isoLangCode);
   if (bcp47) {
-    const sarvamBuf = await sarvamTts(text, bcp47);
+    const sarvamBuf = await sarvamTts(text, bcp47, String(sarvamApiKey || '').trim() || SARVAM_API_KEY);
     if (sarvamBuf) return sarvamBuf;
   }
   if (mode === 'sarvam') return null;
@@ -372,7 +400,7 @@ async function ttsWithFallback(text, isoLangCode, provider) {
 async function sendVoiceMessage(client, convId, text, leadLanguage) {
   const isoLangCode = (leadLanguage || client.language || 'en').toLowerCase();
   if (!TTS_LANG_MAP[isoLangCode] && !AI4BHARAT_TTS_LANGS.has(isoLangCode)) return false; // unsupported by either provider, same scope limit as the live-reply pipeline
-  const audioBuf = await ttsWithFallback(text, isoLangCode, client.voice_tts_provider);
+  const audioBuf = await ttsWithFallback(text, isoLangCode, client.voice_tts_provider, client.sarvam_api_key);
   if (!audioBuf) return false;
   try {
     const fd = new FormData();
@@ -403,6 +431,11 @@ async function processClient(client) {
   const leads = await fetchLeads(tableId, NOCODB_TOKEN);
   console.log(`  ${leads.length} candidate leads`);
 
+  // Follow-up guard (Leadvyne v2): nothing goes out outside the send window — due leads simply
+  // wait for a later run, since nothing is marked sent.
+  const guard = followupGuardOn(client);
+  if (guard && !withinSendWindow(client)) { console.log(`  [skip] outside follow-up send window`); return; }
+
   let sent = 0;
   for (const lead of leads) {
     let plan;
@@ -424,8 +457,11 @@ async function processClient(client) {
         await sendTemplateMessage(client, convId, plan.templateName, lead.Name);
         sentText = `[template:${plan.templateName}]`;
       } else {
-        sentText = await personalize(plan.message, lead, client);
-        const sentViaVoice = truthy(client.voice_followup_enabled) && (await sendVoiceMessage(client, convId, sentText, lead.Language));
+        let history = [];
+        if (guard) { try { history = JSON.parse(lead.ConvHistory || '[]'); } catch { /* ignore malformed history */ } }
+        const lang = guard ? chatLanguage(history, lead.Language) : lead.Language;
+        sentText = await personalize(plan.message, lead, client, guard ? lang : undefined);
+        const sentViaVoice = truthy(client.voice_followup_enabled) && (await sendVoiceMessage(client, convId, sentText, lang));
         if (!sentViaVoice) await sendPlainMessage(client, convId, sentText);
       }
 

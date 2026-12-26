@@ -1,0 +1,46 @@
+/* Shared by the landing page (index.html) and the plan pages: sign-up form, sign-up dialog,
+   the mascot guide and the scroll progress bar. Colours come from each page's :root. */
+.scroll-bar{position:fixed;top:0;left:0;right:0;height:3px;z-index:120;transform:scaleX(0);transform-origin:0 50%;background:linear-gradient(90deg,var(--teal-2),var(--sun));pointer-events:none}
+
+/* Mascot guide: the character explains the section; words light up as you scroll past. */
+.guide{display:flex;align-items:flex-end;gap:18px;max-width:760px;margin-top:22px;text-align:left}
+.center>.guide,.guide.mid{margin-left:auto;margin-right:auto}
+.guide img{width:84px;height:auto;flex-shrink:0;transform-origin:50% 100%}
+.guide p{position:relative;background:var(--card);border:1px solid var(--line);border-radius:18px 18px 18px 4px;padding:18px 22px;font-size:clamp(16px,1.7vw,19px);line-height:1.5;color:var(--ink)}
+.on-dark .guide p,.guide.on-dark p{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.12);color:#fff}
+.guide .w{opacity:.32;transition:opacity .25s}
+.guide .w.lit{opacity:1}
+.guide.said img{animation:hello 1s ease 1}
+@keyframes hello{0%,100%{transform:rotate(0)}20%{transform:rotate(-7deg)}45%{transform:rotate(6deg)}70%{transform:rotate(-3deg)}}
+@media(max-width:520px){.guide{gap:10px}.guide img{width:60px}.guide p{padding:14px 16px}}
+
+/* Sign-up: result shown in place of the form */
+.signup-msg.err{color:#FFB4A8}
+.signup-msg button{font:inherit;color:inherit;background:none;border:0;padding:0;text-decoration:underline;cursor:pointer}
+.signup-done{display:flex;gap:16px;align-items:center;max-width:520px;margin-top:34px;padding:18px 20px;border-radius:16px;background:rgba(45,212,191,.1);border:1px solid rgba(45,212,191,.4);text-align:left;color:#fff}
+.final .signup-done{margin-left:auto;margin-right:auto}
+.signup-done img{width:64px;height:auto;flex-shrink:0}
+.signup-done b{display:block;font:600 18px var(--disp);outline:0}
+.signup-done span{display:block;font-size:14px;line-height:1.5;color:#C9DADD;margin-top:4px;overflow-wrap:anywhere}
+.signup-done a{display:inline-block;margin-top:10px;font:600 14px var(--disp);color:var(--teal-2)}
+
+.su-dialog{border:0;padding:0;margin:auto;width:min(440px,calc(100vw - 32px));border-radius:24px;background:var(--night-2);color:#fff;box-shadow:0 40px 100px rgba(0,0,0,.5);overflow:visible}
+.su-dialog::backdrop{background:rgba(6,20,25,.7);backdrop-filter:blur(4px)}
+.su-dialog[open]{animation:su-in .22s ease}
+@keyframes su-in{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.su-in{padding:32px 30px 28px}
+.su-dialog .su-face{width:104px;height:auto;display:block;margin:-84px 0 10px}
+.su-dialog h2{font:600 26px/1.15 var(--disp);letter-spacing:-.03em}
+.su-dialog p{font-size:15px;color:var(--muted-d);margin-top:8px}
+.su-dialog .signup-form{margin-top:20px;flex-direction:column;background:none;border:0;padding:0;backdrop-filter:none}
+.su-dialog .signup-input{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.22);border-radius:12px;padding:14px 16px;font-size:16px}
+.su-dialog .signup-input:focus{border-color:var(--teal-2)}
+.su-dialog .signup-form .btn-primary{width:100%;padding:15px}
+.su-dialog .signup-done{margin-top:20px}
+.su-foot{font-size:14px}
+.su-foot a{color:var(--teal-2);font-weight:600}
+.su-x{position:absolute;top:12px;right:12px;width:40px;height:40px;border:0;border-radius:10px;background:none;color:#fff;font-size:24px;line-height:1;cursor:pointer}
+.su-x:hover{background:rgba(255,255,255,.08)}
+:where(a,button,input,summary):focus-visible{outline:3px solid var(--teal-2);outline-offset:2px}
+.signup-form:focus-within{border-color:var(--teal-2)}
+.signup-form .signup-input:focus-visible{outline:0}

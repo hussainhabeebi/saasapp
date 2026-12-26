@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<!-- Android app (TWA) pop-up handling — inert in a normal browser, see twa.js -->
+<script src="twa.js?v=2"></script>
+<!-- Flight Lead CRM — a white-label WhatsApp enquiry CRM for a travel agency (first built for ZAMRA
+     TRAVELS). Chosen per client from Leadvyne Admin → Edit client → "Custom dashboard"
+     (CLIENTS.custom_dashboard = 'flight-crm'); dashboard.html then opens this page instead.
+     Nothing on screen says Leadvyne: the name, logo and colour come from the client's own record.
+     Logic: flight-crm.js. Bump its ?v= when changing it. -->
+<title>CRM</title>
+<meta name="theme-color" content="#0369A1">
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+<script src="lv-impersonate.js?v=1"></script>
+<style>
+:root{
+  --accent:#0369A1;--accent-ink:#075985;--accent-soft:#E0F2FE;
+  --bg:#F3F8FC;--card:#FFFFFF;--ink:#0B2540;--muted:#5B7C93;--line:#E2ECF5;--line2:#CFE0EE;
+  --green:#059669;--green-soft:#D1FAE5;--amber:#B45309;--amber-soft:#FEF3C7;--red:#DC2626;--red-soft:#FEE2E2;
+  --blue:#2563EB;--blue-soft:#DBEAFE;--violet:#7C3AED;--violet-soft:#EDE9FE;--gray-soft:#EEF2F6;
+  --shadow:0 1px 2px rgba(11,37,64,.04),0 4px 14px rgba(11,37,64,.06);
+  --shadow-lg:0 20px 50px rgba(11,37,64,.18);
+  --r:16px;--r-sm:10px;
+  --disp:"Space Grotesk",system-ui,sans-serif;--body:"Inter",system-ui,sans-serif;
+  --side:232px;
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:14px;-webkit-font-smoothing:antialiased;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:var(--accent-ink)}
+.hidden{display:none!important}
+
+/* ── Splash / gate ── */
+#splash{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);z-index:100}
+#splash .box{text-align:center;color:var(--muted)}
+#splash .spin{width:34px;height:34px;border:3px solid var(--line2);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite;margin:0 auto 14px}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ── Layout ── */
+#app{display:flex;height:100%}
+aside{width:var(--side);flex-shrink:0;background:#0B2540;color:#C9D9E8;display:flex;flex-direction:column;padding:18px 12px}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 8px 18px}
+.brand img{width:38px;height:38px;border-radius:10px;object-fit:cover;background:#fff}
+.brand .mark{width:38px;height:38px;border-radius:10px;background:var(--accent);color:#fff;display:grid;place-items:center;font:700 16px var(--disp)}
+.brand .nm{font:700 15px/1.15 var(--disp);color:#fff;letter-spacing:.01em}
+.brand .sub{font-size:11px;color:#8FB0CC}
+nav.side{display:flex;flex-direction:column;gap:2px}
+nav.side button{display:flex;align-items:center;gap:10px;background:none;border:none;color:#C9D9E8;padding:10px 12px;border-radius:10px;font-weight:500;text-align:left}
+nav.side button:hover{background:rgba(255,255,255,.06);color:#fff}
+nav.side button.active{background:var(--accent);color:#fff}
+nav.side .ic{width:20px;text-align:center}
+nav.side .cnt{margin-left:auto;background:rgba(255,255,255,.14);border-radius:20px;padding:1px 8px;font-size:11px}
+nav.side button.active .cnt{background:rgba(255,255,255,.25)}
+.side-foot{margin-top:auto;font-size:12px;color:#8FB0CC;padding:10px 8px;border-top:1px solid rgba(255,255,255,.08)}
+.side-foot b{color:#fff;display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side-foot a,.side-foot button{color:#8FB0CC;background:none;border:none;font-size:12px;text-decoration:underline;padding:0;margin-top:6px;margin-right:10px}
+
+.main{flex:1;display:flex;flex-direction:column;min-width:0}
+header.top{height:62px;flex-shrink:0;background:var(--card);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:0 22px}
+header.top h1{font:700 19px var(--disp)}
+.search{flex:1;max-width:380px;margin-left:12px;position:relative}
+.search input{width:100%;border:1px solid var(--line2);background:var(--bg);border-radius:10px;padding:9px 12px 9px 34px;outline:none}
+.search input:focus{border-color:var(--accent);background:#fff}
+.search::before{content:"🔍";position:absolute;left:11px;top:50%;transform:translateY(-50%);font-size:13px;opacity:.6}
+.top-actions{margin-left:auto;display:flex;align-items:center;gap:8px}
+.icon-btn{position:relative;width:38px;height:38px;border-radius:10px;border:1px solid var(--line2);background:#fff;display:grid;place-items:center;font-size:16px}
+.icon-btn .dot{position:absolute;top:-5px;right:-5px;background:var(--red);color:#fff;border-radius:10px;font-size:10px;font-weight:700;padding:1px 5px;min-width:18px}
+.content{flex:1;overflow:auto;padding:22px}
+.page{display:none;flex-direction:column;gap:18px;max-width:1400px;margin:0 auto}
+.page.active{display:flex}
+
+/* ── Buttons / inputs ── */
+.btn{border:1px solid var(--line2);background:#fff;border-radius:10px;padding:8px 14px;font-weight:600;font-size:13px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn:hover{border-color:var(--accent);color:var(--accent-ink)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{filter:brightness(1.08);color:#fff}
+.btn.danger{color:var(--red);border-color:#FBCACA}
+.btn.sm{padding:5px 10px;font-size:12px;border-radius:8px}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.field{display:flex;flex-direction:column;gap:5px}
+.field label{font-size:12px;font-weight:600;color:var(--muted)}
+.field input,.field select,.field textarea{border:1px solid var(--line2);border-radius:10px;padding:9px 11px;background:#fff;outline:none;width:100%}
+.field input:focus,.field select:focus,.field textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.field textarea{min-height:76px;resize:vertical}
+.field input[readonly]{background:var(--bg);color:var(--muted)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+select.pill{border:1px solid var(--line2);border-radius:10px;padding:7px 10px;background:#fff;font-size:13px}
+
+/* ── Cards ── */
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:18px}
+.card-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+.card-h h3{font:700 15px var(--disp)}
+.card-h .sub{font-size:12px;color:var(--muted)}
+.row{display:flex;gap:18px;flex-wrap:wrap}
+.row>.card{flex:1;min-width:300px}
+
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;box-shadow:var(--shadow);position:relative;overflow:hidden;cursor:pointer;text-align:left}
+.kpi:hover{border-color:var(--line2)}
+.kpi .ic{position:absolute;right:14px;top:14px;width:36px;height:36px;border-radius:10px;display:grid;place-items:center;font-size:17px}
+.kpi .v{font:700 30px var(--disp);margin-top:4px}
+.kpi .l{font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em;padding-right:44px;line-height:1.3}
+.kpi .s{font-size:12px;color:var(--muted);margin-top:2px}
+.kpi.hero{background:linear-gradient(135deg,var(--accent),#0EA5E9);border:none;color:#fff}
+.kpi.hero .l,.kpi.hero .s{color:rgba(255,255,255,.85)}
+.kpi.hero .ic{background:rgba(255,255,255,.18)}
+
+/* period segmented control */
+.seg{display:inline-flex;background:#fff;border:1px solid var(--line2);border-radius:10px;padding:3px;gap:2px;flex-wrap:wrap}
+.seg button{border:none;background:none;padding:6px 12px;border-radius:7px;font-weight:600;font-size:12.5px;color:var(--muted)}
+.seg button.active{background:var(--accent);color:#fff}
+.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.toolbar .grow{flex:1}
+
+/* sector chips */
+.sectors{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.sector{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:flex;align-items:center;gap:10px;cursor:pointer;text-align:left;transition:.15s}
+.sector:hover{border-color:var(--accent);transform:translateY(-1px)}
+.sector.active{border-color:var(--accent);background:var(--accent-soft);box-shadow:0 0 0 2px var(--accent-soft)}
+.sector .fl{font-size:26px;line-height:1}
+.sector .n{font:700 20px var(--disp)}
+.sector .t{font-size:12px;color:var(--muted);font-weight:600}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{border:1px solid var(--line2);background:#fff;border-radius:20px;padding:6px 12px;font-size:12.5px;font-weight:600;display:inline-flex;align-items:center;gap:6px}
+.chip.active{background:var(--accent);border-color:var(--accent);color:#fff}
+.chip .c{background:var(--gray-soft);color:var(--muted);border-radius:10px;padding:0 7px;font-size:11px}
+.chip.active .c{background:rgba(255,255,255,.25);color:#fff}
+
+/* bars */
+.bars{display:flex;flex-direction:column;gap:10px}
+.bar{display:grid;grid-template-columns:150px 1fr 48px;gap:10px;align-items:center;font-size:13px;cursor:pointer}
+.bar .track{height:10px;background:var(--gray-soft);border-radius:6px;overflow:hidden}
+.bar .fill{height:100%;background:var(--accent);border-radius:6px}
+.bar .num{text-align:right;font-weight:700}
+
+/* tables */
+.tbl-wrap{overflow:auto;border:1px solid var(--line);border-radius:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{background:#F7FAFD;text-align:left;font-weight:600;color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.03em;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap;position:sticky;top:0}
+td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
+tr:last-child td{border-bottom:none}
+tbody tr.click{cursor:pointer}
+tbody tr.click:hover{background:#F7FBFF}
+td.num,th.num{text-align:right}
+.muted{color:var(--muted)}
+.small{font-size:12px}
+.mono{font-variant-numeric:tabular-nums}
+.nowrap{white-space:nowrap}
+.cust{display:flex;align-items:center;gap:10px}
+.av{width:34px;height:34px;border-radius:50%;background:var(--accent-soft);color:var(--accent-ink);display:grid;place-items:center;font-weight:700;font-size:13px;flex-shrink:0}
+.cust b{display:block;font-weight:600}
+.tag{display:inline-flex;align-items:center;gap:4px;border-radius:20px;padding:2px 9px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.tag.gray{background:var(--gray-soft);color:#475569}
+.tag.blue{background:var(--blue-soft);color:var(--blue)}
+.tag.violet{background:var(--violet-soft);color:var(--violet)}
+.tag.amber{background:var(--amber-soft);color:var(--amber)}
+.tag.green{background:var(--green-soft);color:var(--green)}
+.tag.red{background:var(--red-soft);color:var(--red)}
+.tag.sky{background:var(--accent-soft);color:var(--accent-ink)}
+.num-badge{white-space:nowrap;display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;border-radius:6px;padding:2px 7px;color:#fff}
+.empty{text-align:center;color:var(--muted);padding:36px 12px}
+.empty .e{font-size:34px;margin-bottom:8px}
+
+/* lead cards (mobile list) */
+.lcards{display:none;flex-direction:column;gap:10px}
+.lcard{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;cursor:pointer}
+.lcard .top{display:flex;align-items:center;gap:10px}
+.lcard .route{font-weight:600}
+.lcard .meta{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+
+/* kanban */
+.board{display:flex;gap:12px;overflow-x:auto;padding-bottom:10px;min-height:60vh}
+.col{flex:0 0 268px;background:#EDF3F9;border-radius:14px;display:flex;flex-direction:column;max-height:calc(100vh - 210px)}
+.col-h{padding:12px 12px 8px;display:flex;align-items:center;gap:8px;font-weight:700;font-size:13px}
+.col-h .c{margin-left:auto;background:#fff;border-radius:10px;padding:1px 8px;font-size:11.5px;color:var(--muted)}
+.col-h .sum{font-size:11px;color:var(--muted);font-weight:600}
+.col-b{padding:4px 10px 10px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;flex:1;min-height:60px}
+.col.drop .col-b{background:rgba(3,105,161,.06);outline:2px dashed var(--accent);outline-offset:-4px;border-radius:12px}
+.kc{background:#fff;border-radius:12px;padding:10px 12px;border:1px solid var(--line);box-shadow:0 1px 2px rgba(0,0,0,.04);cursor:grab;display:flex;flex-direction:column;gap:6px}
+.kc:active{cursor:grabbing}
+.kc .nm{font-weight:600;display:flex;justify-content:space-between;gap:8px}
+.kc .rt{font-size:12.5px}
+.kc .ft{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--muted)}
+.kc.overdue{border-left:3px solid var(--red)}
+
+/* follow-up cards */
+.fu-group h4{font:700 13px var(--disp);text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:4px 0 10px;display:flex;gap:8px;align-items:center}
+.fu-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+.fu{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.fu.over{border-left:4px solid var(--red)}
+.fu.today{border-left:4px solid var(--amber)}
+.fu .h{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.fu .kv{display:grid;grid-template-columns:110px 1fr;gap:3px 8px;font-size:12.5px}
+.fu .kv span:nth-child(odd){color:var(--muted)}
+.fu .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+
+/* ── Drawer ── */
+#drawerBg{position:fixed;inset:0;background:rgba(11,37,64,.35);z-index:40;opacity:0;pointer-events:none;transition:.2s}
+#drawerBg.show{opacity:1;pointer-events:auto}
+#drawer{position:fixed;top:0;right:0;bottom:0;width:min(760px,100%);background:var(--bg);z-index:41;transform:translateX(100%);transition:transform .25s ease;display:flex;flex-direction:column;box-shadow:var(--shadow-lg)}
+#drawer.show{transform:none}
+.dr-h{background:#fff;border-bottom:1px solid var(--line);padding:16px 20px 0}
+.dr-top{display:flex;align-items:flex-start;gap:12px}
+.dr-top .av{width:46px;height:46px;font-size:16px}
+.dr-top h2{font:700 19px var(--disp)}
+.dr-top .meta{display:flex;gap:6px;flex-wrap:wrap;margin-top:5px;align-items:center}
+.dr-close{margin-left:auto;border:none;background:var(--gray-soft);width:34px;height:34px;border-radius:10px;font-size:16px}
+.enq-bar{display:flex;gap:6px;overflow-x:auto;margin-top:12px;padding-bottom:2px}
+.enq-bar button{border:1px solid var(--line2);background:#fff;border-radius:10px;padding:6px 10px;font-size:12px;font-weight:600;white-space:nowrap}
+.enq-bar button.active{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-ink)}
+.dr-tabs{display:flex;gap:4px;margin-top:10px}
+.dr-tabs button{border:none;background:none;padding:10px 14px;font-weight:600;color:var(--muted);border-bottom:2.5px solid transparent}
+.dr-tabs button.active{color:var(--accent-ink);border-bottom-color:var(--accent)}
+.dr-b{flex:1;overflow:auto;padding:18px 20px}
+.dr-pane{display:none;flex-direction:column;gap:14px}
+.dr-pane.active{display:flex}
+.dr-f{background:#fff;border-top:1px solid var(--line);padding:12px 20px;display:flex;gap:8px;align-items:center}
+.dr-f .msg{font-size:12px;color:var(--muted);margin-right:auto}
+
+/* status stepper */
+.stepper{display:flex;gap:4px;overflow-x:auto;padding-bottom:4px}
+.step{flex:1;min-width:84px;border:none;background:var(--gray-soft);border-radius:8px;padding:8px 6px;font-size:11px;font-weight:600;color:#64748B;text-align:center;line-height:1.25}
+.step .i{display:block;font-size:15px;margin-bottom:2px}
+.step.done{background:var(--accent-soft);color:var(--accent-ink)}
+.step.cur{background:var(--accent);color:#fff;box-shadow:0 2px 8px rgba(3,105,161,.3)}
+.step.cur.lost{background:var(--red)}
+.step.cur.won{background:var(--green)}
+.sector-pick{display:flex;gap:6px;flex-wrap:wrap}
+.sector-pick button{border:1px solid var(--line2);background:#fff;border-radius:10px;padding:6px 10px;font-size:12.5px;font-weight:600}
+.sector-pick button.active{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-ink)}
+.profile{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.profile div{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.profile b{display:block;font:700 15px var(--disp);margin-top:2px}
+.profile span{font-size:11.5px;color:var(--muted);font-weight:600}
+
+/* chat */
+.thread{background:#EFEAE2;border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:6px;min-height:320px;max-height:55vh;overflow-y:auto}
+.bub{max-width:78%;padding:7px 10px 5px;border-radius:10px;font-size:13.5px;line-height:1.4;white-space:pre-wrap;word-wrap:break-word;box-shadow:0 1px 1px rgba(0,0,0,.08)}
+.bub.in{background:#fff;align-self:flex-start;border-top-left-radius:2px}
+.bub.out{background:#D9FDD3;align-self:flex-end;border-top-right-radius:2px}
+.bub .t{display:block;text-align:right;font-size:10.5px;color:#667781;margin-top:2px}
+.bub .who{display:block;font-size:11px;font-weight:700;color:var(--accent-ink);margin-bottom:2px}
+.bub.fare{border:1px solid #9AD6A8}
+.day{align-self:center;background:#fff;border-radius:8px;padding:3px 10px;font-size:11px;color:#54656F;margin:6px 0;box-shadow:0 1px 1px rgba(0,0,0,.06)}
+.compose{display:flex;gap:8px;align-items:flex-end}
+.compose textarea{flex:1;border:1px solid var(--line2);border-radius:12px;padding:10px 12px;min-height:44px;max-height:160px;resize:none;outline:none;background:#fff}
+.quick{display:flex;gap:6px;flex-wrap:wrap}
+.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px}
+.summary div{background:#fff;border:1px solid var(--line);border-radius:12px;padding:9px 12px;font-size:12.5px}
+.summary span{display:block;color:var(--muted);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;margin-bottom:2px}
+
+/* timeline */
+.tl{display:flex;flex-direction:column;gap:0;position:relative;padding-left:20px}
+.tl::before{content:"";position:absolute;left:6px;top:6px;bottom:6px;width:2px;background:var(--line2)}
+.tl-i{position:relative;padding:0 0 14px}
+.tl-i::before{content:"";position:absolute;left:-18px;top:4px;width:10px;height:10px;border-radius:50%;background:var(--accent);border:2px solid #fff;box-shadow:0 0 0 1px var(--line2)}
+.tl-i.assign::before{background:var(--violet)}
+.tl-i.fare::before{background:var(--green)}
+.tl-i .w{font-size:11.5px;color:var(--muted)}
+.tl-i .d{font-size:13px}
+
+/* modal */
+.modal-bg{position:fixed;inset:0;background:rgba(11,37,64,.45);z-index:60;display:grid;place-items:center;padding:16px}
+.modal{background:#fff;border-radius:18px;width:min(520px,100%);max-height:92vh;overflow:auto;box-shadow:var(--shadow-lg)}
+.modal-h{padding:18px 20px 6px;display:flex;align-items:center;justify-content:space-between}
+.modal-h h3{font:700 17px var(--disp)}
+.modal-b{padding:10px 20px;display:flex;flex-direction:column;gap:12px}
+.modal-f{padding:14px 20px 18px;display:flex;justify-content:flex-end;gap:8px}
+
+/* toast */
+#toasts{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:90;display:flex;flex-direction:column;gap:8px;align-items:center}
+.toast{background:#0B2540;color:#fff;padding:10px 16px;border-radius:12px;font-size:13px;box-shadow:var(--shadow-lg);max-width:90vw}
+.toast.err{background:var(--red)}
+.toast.ok{background:var(--green)}
+.banner{background:var(--amber-soft);color:var(--amber);border:1px solid #FCD9A5;border-radius:12px;padding:10px 14px;font-size:13px;display:flex;gap:10px;align-items:center}
+
+/* reminder panel */
+#remPanel{position:absolute;top:56px;right:18px;width:min(380px,92vw);background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow-lg);z-index:30;max-height:70vh;overflow:auto}
+#remPanel .ph{padding:12px 14px;border-bottom:1px solid var(--line);font-weight:700;display:flex;justify-content:space-between}
+.rem{padding:10px 14px;border-bottom:1px solid var(--line);cursor:pointer;font-size:12.5px}
+.rem:hover{background:#F7FBFF}
+.rem b{font-size:13px}
+
+/* sidebar groups */
+nav.side{overflow-y:auto;flex:1;min-height:0;margin-right:-6px;padding-right:6px}
+nav.side .grp{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#6F93B3;padding:14px 12px 4px;display:flex;align-items:center;justify-content:space-between;cursor:pointer;user-select:none}
+nav.side .grp::after{content:"▾";font-size:10px;transition:.15s}
+nav.side .grp.shut::after{transform:rotate(-90deg)}
+nav.side .grp-b{display:flex;flex-direction:column;gap:2px}
+nav.side .grp.shut+.grp-b{display:none}
+nav.side button{padding:8px 12px}
+.side-foot{margin-top:8px}
+/* embedded modules */
+.content.framed{padding:0;overflow:hidden}
+#page-frame{max-width:none;height:100%;margin:0}
+#frames{position:relative;height:100%}
+#frames iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:none;background:var(--bg)}
+#frames iframe.on{display:block}
+#frames .fload{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);pointer-events:none}
+/* lead quick actions (drawer) */
+.dr-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.dr-acts .btn{padding:6px 10px;font-size:12px}
+/* skeleton while the first copy loads */
+.skel{background:linear-gradient(90deg,#EAF1F7 25%,#F5F9FC 50%,#EAF1F7 75%);background-size:200% 100%;animation:sk 1.2s infinite;border-radius:12px}
+@keyframes sk{to{background-position:-200% 0}}
+/* More sheet (phones) */
+#sideFoot .saved-at{font-size:10.5px;opacity:.65}
+/* ── Left menu folds to an icon rail on working pages (Leads, Inbox, modules…); hovering opens it over the page ── */
+.menu-btn{display:none;width:38px;height:38px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-size:17px;place-items:center;flex-shrink:0;cursor:pointer}
+.menu-btn:hover{background:var(--bg)}
+@media(min-width:901px){
+  .menu-btn{display:grid}
+  aside{transition:width .18s ease,box-shadow .18s ease}
+  #app.mini{padding-left:64px}
+  #app.mini aside{position:fixed;left:0;top:0;bottom:0;z-index:45;width:64px;overflow:hidden}
+  #app.mini aside.peek{width:var(--side);box-shadow:8px 0 30px rgba(11,37,64,.28)}
+  #app.mini aside:not(.peek){padding:18px 8px}
+  #app.mini aside:not(.peek) .brand{padding:4px 5px 18px}
+  #app.mini aside:not(.peek) .brand>div:not(.mark){display:none}
+  #app.mini aside:not(.peek) nav.side .grp{height:1px;padding:0;margin:8px 10px;background:rgba(255,255,255,.1);font-size:0}
+  #app.mini aside:not(.peek) nav.side .grp::after{display:none}
+  #app.mini aside:not(.peek) nav.side .grp.shut+.grp-b{display:flex}
+  #app.mini aside:not(.peek) nav.side button{font-size:0;justify-content:center;padding:9px 0;position:relative;gap:0}
+  #app.mini aside:not(.peek) nav.side .ic{font-size:17px;width:auto}
+  #app.mini aside:not(.peek) nav.side .cnt{position:absolute;top:2px;right:4px;font-size:9px;padding:0 5px;background:var(--accent);color:#fff}
+  #app.mini aside:not(.peek) #cntLeads,#app.mini aside:not(.peek) nav.side .cnt:empty,#app.mini aside:not(.peek) nav.side .cnt[data-z]{display:none}
+  #app.mini aside:not(.peek) .side-foot{display:none}
+  #app.mini aside.peek nav.side button,#app.mini aside.peek .brand>div{white-space:nowrap}
+}
+#moreSheet{position:fixed;inset:0;background:rgba(11,37,64,.4);z-index:50;display:flex;align-items:flex-end}
+#moreSheet .sheet{background:#fff;width:100%;max-height:80vh;overflow:auto;border-radius:18px 18px 0 0;padding:14px 14px calc(14px + env(safe-area-inset-bottom))}
+#moreSheet .sheet-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+#moreSheet h5{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:12px 0 6px}
+#moreSheet .mgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+#moreSheet .mgrid button{border:1px solid var(--line);background:var(--bg);border-radius:12px;padding:10px 4px;font-size:11.5px;font-weight:600;display:flex;flex-direction:column;align-items:center;gap:4px}
+#moreSheet .mgrid button .ic{font-size:20px}
+@media(max-width:900px){.content.framed{padding:0 0 64px}}
+
+/* bottom nav (phones) */
+nav.bottom{display:none}
+@media(max-width:900px){
+  aside{display:none}
+  header.top{padding:0 14px;height:56px}
+  header.top h1{font-size:17px}
+  .search{display:none}
+  .search.open{display:block;position:absolute;left:10px;right:10px;top:62px;max-width:none;margin:0;z-index:20}
+  .content{padding:14px 12px 86px}
+  nav.bottom{display:flex;position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);z-index:35;padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+  nav.bottom button{flex:1;border:none;background:none;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10.5px;font-weight:600;color:var(--muted);padding:4px 0}
+  nav.bottom button .ic{font-size:19px}
+  nav.bottom button.active{color:var(--accent-ink)}
+  .tbl-wrap.leads{display:none}
+  .lcards{display:flex}
+  .grid2,.grid3{grid-template-columns:1fr}
+  .bar{grid-template-columns:110px 1fr 40px}
+  .kpi .v{font-size:24px}
+  .mob-brand{display:flex!important}
+}
+.mob-brand{display:none;align-items:center;gap:8px}
+.mob-brand img,.mob-brand .mark{width:30px;height:30px;border-radius:8px;object-fit:cover}
+.mob-brand .mark{background:var(--accent);color:#fff;display:grid;place-items:center;font:700 13px var(--disp)}
+@media print{aside,header.top,nav.bottom,.toolbar,.btn{display:none!important}.content{overflow:visible}body{overflow:visible}}
+</style>
+</head>
+<body>
+<div id="splash"><div class="box"><div class="spin"></div><div id="splashText">Loading your CRM…</div></div></div>
+
+<div id="app" class="hidden">
+  <aside>
+    <div class="brand" id="brand"></div>
+    <nav class="side" id="sideNav"></nav>
+    <div class="side-foot" id="sideFoot"></div>
+  </aside>
+
+  <div class="main">
+    <header class="top" style="position:relative">
+      <button class="menu-btn" id="btnMenu" title="Show / hide menu" aria-label="Show or hide menu">☰</button>
+      <div class="mob-brand" id="mobBrand"></div>
+      <h1 id="pageTitle">Dashboard</h1>
+      <div class="search" id="searchBox"><input id="q" type="search" placeholder="Search name, phone, Lead ID, route…" autocomplete="off"></div>
+      <div class="top-actions">
+        <button class="icon-btn" id="btnSearchMob" title="Search" style="display:none">🔍</button>
+        <button class="icon-btn" id="btnBell" title="Follow-up reminders">🔔<span class="dot hidden" id="bellDot">0</span></button>
+        <button class="btn primary" id="btnNewLead">＋ <span class="lbl">New Lead</span></button>
+      </div>
+      <div id="remPanel" class="hidden"></div>
+    </header>
+
+    <div class="content" id="content">
+      <div id="loadBanner" class="banner hidden" style="margin-bottom:14px"></div>
+
+      <!-- ═════ DASHBOARD ═════ -->
+      <section class="page active" id="page-dashboard">
+        <div class="toolbar">
+          <div><div style="font:700 20px var(--disp)" id="hello">Good morning</div><div class="muted small" id="helloSub"></div></div>
+          <div class="grow"></div>
+          <div class="seg" data-period-for="dashboard"></div>
+        </div>
+        <div class="kpis" id="kpis"></div>
+        <div class="row">
+          <div class="card">
+            <div class="card-h"><h3>👥 Leads — Staff wise</h3><span class="sub" id="staffSub"></span></div>
+            <div id="dashStaff"></div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h3>🌍 Sector wise enquiries</h3><button class="btn sm" data-go="leads">View leads →</button></div>
+            <div class="bars" id="dashSectors"></div>
+          </div>
+        </div>
+        <div class="row">
+          <div class="card">
+            <div class="card-h"><h3>🗂️ Lead pipeline</h3><button class="btn sm" data-go="pipeline">Open board →</button></div>
+            <div class="bars" id="dashFunnel"></div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h3>📲 WhatsApp number wise</h3></div>
+            <div id="dashNumbers"></div>
+          </div>
+        </div>
+        <div class="row">
+          <div class="card">
+            <div class="card-h"><h3>⏰ Follow-ups due</h3><button class="btn sm" data-go="followups">All follow-ups →</button></div>
+            <div id="dashFu"></div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h3>🆕 Latest enquiries</h3><button class="btn sm" data-go="leads">All leads →</button></div>
+            <div id="dashRecent"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ═════ LEADS ═════ -->
+      <section class="page" id="page-leads">
+        <div class="sectors" id="leadSectors"></div>
+        <div class="toolbar">
+          <div class="seg" data-period-for="leads"></div>
+          <select class="pill" id="fStatus"></select>
+          <select class="pill" id="fStaff"></select>
+          <select class="pill" id="fNumber"></select>
+          <div class="grow"></div>
+          <span class="muted small" id="leadsCount"></span>
+          <button class="btn sm" id="btnExportLeads">⬇️ Export</button>
+        </div>
+        <div class="tbl-wrap leads card" style="padding:0">
+          <table>
+            <thead><tr><th>Lead ID</th><th>Customer</th><th>Source</th><th>Sector / Route</th><th>Travel</th><th class="num">Pax</th><th class="num">Quoted</th><th>Status</th><th>Follow-up</th><th>Staff</th><th>Last msg</th></tr></thead>
+            <tbody id="leadsBody"></tbody>
+          </table>
+        </div>
+        <div class="lcards" id="leadsCards"></div>
+        <div style="text-align:center"><button class="btn hidden" id="btnMoreLeads">Show more</button></div>
+      </section>
+
+      <!-- ═════ PIPELINE ═════ -->
+      <section class="page" id="page-pipeline">
+        <div class="toolbar">
+          <select class="pill" id="pSector"></select>
+          <select class="pill" id="pStaff"></select>
+          <label class="small muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pShowClosed"> Show booked &amp; lost older than 30 days</label>
+          <div class="grow"></div>
+          <span class="muted small">Drag a card to change its status</span>
+        </div>
+        <div class="board" id="board"></div>
+      </section>
+
+      <!-- ═════ FOLLOW-UPS ═════ -->
+      <section class="page" id="page-followups">
+        <div class="toolbar">
+          <select class="pill" id="fuStaff"></select>
+          <div class="grow"></div>
+          <button class="btn sm" id="btnNotify">🔔 Turn on desktop reminders</button>
+          <button class="btn sm" id="btnExportFu">⬇️ Export</button>
+        </div>
+        <div id="fuWrap" style="display:flex;flex-direction:column;gap:20px"></div>
+      </section>
+
+      <!-- ═════ REPORTS ═════ -->
+      <section class="page" id="page-reports">
+        <div class="toolbar">
+          <div class="seg" data-period-for="reports"></div>
+          <span id="customRange" class="hidden" style="display:inline-flex;gap:6px;align-items:center">
+            <input type="date" id="rFrom" class="pill"> → <input type="date" id="rTo" class="pill">
+          </span>
+          <div class="grow"></div>
+          <button class="btn sm" onclick="window.print()">🖨️ Print</button>
+        </div>
+        <div class="chips" id="reportTabs"></div>
+        <div class="card" id="reportCard"></div>
+      </section>
+
+      <!-- ═════ EMBEDDED MODULES (Inbox, Trips, Quotes, Live Flights, Finance…) ═════ -->
+      <section class="page" id="page-frame"><div id="frames"></div></section>
+
+      <!-- ═════ SETTINGS ═════ -->
+      <section class="page" id="page-settings">
+        <div class="card">
+          <div class="card-h"><h3>⚙️ General settings</h3><button class="btn sm" data-gset="settings">Open all →</button></div>
+          <p class="muted small">Business profile, team, WhatsApp channels, AI assistant, integrations and billing. This page holds the settings of the CRM itself.</p>
+          <div class="chips" style="margin-top:10px"><button class="chip" data-gset="settings">Business profile</button><button class="chip" data-gset="usermanagement">Team &amp; routing</button><button class="chip" data-gset="channels">Channels</button><button class="chip" data-gset="aipersona">AI assistant</button><button class="chip" data-gset="integrations">Integrations</button><button class="chip" data-gset="billing">Plan &amp; billing</button></div>
+        </div>
+        <div class="card">
+          <div class="card-h"><h3>🪪 Lead ID &amp; branding</h3></div>
+          <div class="grid3">
+            <div class="field"><label>Lead ID prefix</label><input id="sPrefix" maxlength="5" placeholder="ZL"><small class="muted">ZL → ZL10001</small></div>
+            <div class="field"><label>CRM title</label><input id="sTitle" maxlength="40" placeholder="WhatsApp CRM"></div>
+            <div class="field"><label>Currency</label><select id="sCurrency"><option value="INR">₹ INR</option><option value="AED">AED</option><option value="SAR">SAR</option><option value="QAR">QAR</option><option value="USD">USD</option></select></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-h"><h3>📲 WhatsApp numbers &amp; staff</h3><span class="sub">New enquiries on a number go to its staff automatically</span></div>
+          <div id="sNumbers"></div>
+          <div style="display:flex;align-items:center;gap:10px;margin-top:12px"><button class="btn primary sm" id="btnSaveNumbers">Save labels</button><span class="tag amber set-unsaved hidden">Not saved yet</span><span class="muted small">Labels show on leads and in the WhatsApp Inbox.</span></div>
+          <p class="muted small" style="margin-top:10px">To change which staff handles a number, open <a href="#" data-gset="channels" onclick="event.preventDefault()"><b>General Settings → Channels → Assign</b></a>. That keeps each staff member's chats private and auto-assigns new leads.</p>
+        </div>
+        <div class="card">
+          <div class="card-h"><h3>❌ Lost reasons</h3></div>
+          <div class="field"><label>One reason per line</label><textarea id="sLost" rows="6"></textarea></div>
+        </div>
+        <div class="card">
+          <div class="card-h"><h3>🔁 Follow-up automation</h3></div>
+          <div class="grid2">
+            <div class="field"><label>Default follow-up after a fare is quoted</label><select id="sFuDays"><option value="1">Next day</option><option value="2">2 days</option><option value="3">3 days</option></select></div>
+            <div class="field"><label>Reminder time</label><input type="time" id="sFuTime" value="10:00"></div>
+          </div>
+          <p class="muted small" style="margin-top:10px">Staff get a phone / desktop notification and an email when a follow-up is due. If the customer still has not been updated, the reminder repeats the next day — until the lead is marked Booked or Lost.</p>
+        </div>
+        <div class="card" id="fastCard">
+          <div class="card-h"><h3>⚡ Fast loading (Fast Leads)</h3><span class="sub" id="fastStatus">Checking…</span></div>
+          <p class="muted small">Keeps a fast copy of your leads so this CRM, the inbox and every lead action open in a fraction of the time. Once switched on it stays on.</p>
+          <div style="margin-top:10px"><button class="btn" id="btnFast" disabled>Switch on Fast Leads</button></div>
+        </div>
+        <div class="card" id="skinCard">
+          <div class="card-h"><h3>🎨 Dashboard skin</h3><span class="sub">Flight Lead CRM</span></div>
+          <p class="muted small">The look your whole team works in, on phone and PC. Switch to the Classic dashboard (all modules and settings) at any time — and back.</p>
+          <div style="margin-top:10px"><button class="btn" id="btnSkin">Change skin</button></div>
+        </div>
+        <div><button class="btn primary" id="btnSaveSettings">Save settings</button> <span class="tag amber set-unsaved hidden">Not saved yet</span></div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<nav class="bottom" id="bottomNav">
+  <button data-page="dashboard" class="active"><span class="ic">📊</span>Home</button>
+  <button data-page="leads"><span class="ic">🧾</span>Leads</button>
+  <button data-page="inbox"><span class="ic">💬</span>Inbox</button>
+  <button data-page="followups"><span class="ic">⏰</span>Follow-ups</button>
+  <button id="btnMore"><span class="ic">☰</span>More</button>
+</nav>
+<div id="moreSheet" class="hidden"><div class="sheet"><div class="sheet-h"><b>All modules</b><button class="dr-close" id="moreClose">✕</button></div><div id="moreBody"></div></div></div>
+
+<!-- ═════ LEAD DRAWER ═════ -->
+<div id="drawerBg"></div>
+<div id="drawer" aria-hidden="true">
+  <div class="dr-h">
+    <div class="dr-top" id="drTop"></div>
+    <div class="enq-bar" id="enqBar"></div>
+    <div class="dr-tabs">
+      <button data-pane="details" class="active">📝 Lead details</button>
+      <button data-pane="chat">💬 WhatsApp chat</button>
+      <button data-pane="history">🕘 History</button>
+    </div>
+  </div>
+  <div class="dr-b">
+    <div class="dr-pane active" id="pane-details"></div>
+    <div class="dr-pane" id="pane-chat"></div>
+    <div class="dr-pane" id="pane-history"></div>
+  </div>
+  <div class="dr-f" id="drFoot">
+    <span class="msg" id="drMsg"></span>
+    <button class="btn" id="btnDrClose">Close</button>
+    <button class="btn primary" id="btnDrSave">💾 Save</button>
+  </div>
+</div>
+
+<div id="modalRoot"></div>
+<div id="toasts"></div>
+
+<datalist id="airports"></datalist>
+<script src="dashboard-skins.js?v=4"></script>
+<script src="flight-crm.js?v=11"></script>
+</body>
+</html>

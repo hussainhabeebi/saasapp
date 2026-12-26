@@ -1,0 +1,569 @@
+/* ── 🏔️ KMC skin → Trip Accounts: trips, departure batches, passengers, instalments, expenses, receipts ──
+   Built for Kerala Mountaineering Club's "CRM Vendor – Implementation Requirements" (frontend/kmc.html).
+   One trip has many departure batches; each passenger belongs to one batch and has an agreed package
+   cost; payments are transactions against an instalment (Advance, 1st, 2nd, 3rd, Final — labels
+   editable); expenses belong to a batch. Nothing is ever deleted: a wrong payment or expense is
+   reversed with a reason, a passenger is cancelled (or, with no money on it, taken off the lists), and every change goes to kmc_audit.
+
+   Money rules (kmcPaxSummary):
+     total paid  = verified, not reversed payments only — a payment recorded but not verified, a payment
+                   link sent or a customer's claim never counts.
+     balance     = max(0, package cost − total paid) — never negative; anything over is "overpaid".
+     status      = Not Paid (0) · Part Paid (0 < paid < cost) · Paid (paid ≥ cost).
+     net         = collected − expenses (per batch and overall); payments and expenses stay separate.
+
+   Roles (kmcRoleFor): admin = account owner, a full-access team role, or kmc settings role 'admin';
+   'accounts' = record / verify payments, receipts, passengers, expenses, reports; everyone else on the
+   team is a coordinator: the batches they coordinate, read-only, payment status without transactions.
+
+   Routes (client id always from the session):
+     GET  /kmc/me                          role, permissions, settings
+     GET  /kmc/data                        trips, batches, passengers (with money), payments, expenses, totals
+     POST /kmc/trips {id?, name, notes}                                      admin
+     POST /kmc/departures {id?, trip_id, code, depart_date, return_date, coordinator, status, capacity, notes}  admin
+     POST /kmc/passengers {id?, departure_id, name, phone, email, plan, package_cost, notes, lead_id}  admin/accounts
+     POST /kmc/passengers/cancel {id, reason}                                admin
+     POST /kmc/passengers/delete {id, reason?}  only without live payments    admin
+     POST /kmc/payments {passenger_id, instalment, amount, paid_on, method, reference, received_by, notes,
+                         verify?, confirm_duplicate?, confirm_overpay?}      admin/accounts
+     POST /kmc/payments/verify {id}                                          admin/accounts
+     POST /kmc/payments/reverse {id, reason}                                 admin
+     POST /kmc/payments/correct {id, instalment, amount, paid_on, method, reference, received_by, notes, reason}
+                           waiting: changed in place (admin/accounts) · verified: reversed + entered again (admin)
+     Verified / reversed payments also post to Trip Accounts (kmc-link.js); the answer's `accounts` says how it went.
+     POST /kmc/expenses {id?, departure_id, spent_on, category, amount, vendor, bill_no, remarks}  admin/accounts
+     POST /kmc/expenses/reverse {id, reason}                                 admin
+     GET  /kmc/receipt?id=                 one verified payment, as printed on the receipt
+     GET  /kmc/audit?entity=&id=&limit=    change history                    admin/accounts
+     GET|POST /kmc/settings                instalment labels, receipt / tax fields, roles, lists   (POST admin)
+     GET  /kmc/export                      everything, for backup                                   admin ── */
+
+import {kmcCrmRoute, kmcCrmSchema, kmcPassengerTraveller, kmcTravellerRename, kmcReceiptPdf} from './kmc-crm.js';
+import {kmcRecipient, kmcSendPdf, kmcQuoteRoute, kmcItinerarySend, kmcPolicyCheck, KMC_POLICY_MAX} from './kmc-docs.js';
+import {kmcTemplatesRoute} from './kmc-templates.js';
+import {kmcAccPost, kmcAccUndo} from './kmc-link.js';
+
+const nowIso=()=>new Date().toISOString();
+const clip=(v,n=200)=>String(v??'').replace(/[\r\n]+/g,' ').trim().slice(0,n);
+const text=(v,n=2000)=>String(v??'').trim().slice(0,n);
+export const m2=n=>Math.round((Number(n)||0)*100)/100;
+const isDay=v=>/^\d{4}-\d{2}-\d{2}$/.test(String(v||''));
+const lc=s=>String(s||'').trim().toLowerCase();
+const err=(status,message,code)=>Object.assign(new Error(message),{status,code});
+const parse=(v,fb)=>{ try{ const x=typeof v==='string'?JSON.parse(v):v; return x??fb; }catch(e){ return fb; } };
+
+export const KMC_DEFAULT_INSTALMENTS=[
+  {key:'advance', label:'Advance'}, {key:'i1', label:'1st Instalment'}, {key:'i2', label:'2nd Instalment'},
+  {key:'i3', label:'3rd Instalment'}, {key:'final', label:'Final Instalment'},
+];
+export const KMC_DEPARTURE_STATUSES=['Planned','Open for booking','Full','Confirmed','Completed','Cancelled'];
+export const KMC_DEFAULTS={
+  org_name:'Kerala Mountaineering Club', org_short:'KMC', address:'', phone:'', email:'', website:'',
+  currency:'INR', booking_prefix:'KMC-B', receipt_prefix:'KMC-R',
+  tax_enabled:false, tax_label:'GST', tax_id:'', tax_rate:0, tax_note:'',
+  signatory:'Authorised Signatory', receipt_footer:'This is a payment receipt for the amount received. Thank you for travelling with KMC.',
+  logo_url:'',
+  terms:'', cancellation_policy:'', // printed on every quotation and itinerary (kmc-docs.js)
+  instalments:KMC_DEFAULT_INSTALMENTS,
+  methods:['UPI','Cash','Bank Transfer','Card','Cheque','Payment Link'],
+  expense_categories:['Transport','Accommodation','Food','Guide / Porter','Permits & Fees','Equipment','Insurance','Marketing','Miscellaneous'],
+  plans:['Standard','Twin sharing','Triple sharing','Single occupancy','Student'],
+  roles:{},
+  cooldown_hours:72, rules_paused:false, // automation (kmc-crm.js)
+};
+
+/* ── Settings ── */
+export function kmcSettings(raw){
+  const s={...KMC_DEFAULTS, ...(parse(raw,{})||{})};
+  let ins=Array.isArray(s.instalments)?s.instalments:KMC_DEFAULT_INSTALMENTS;
+  const seen=new Set();
+  ins=ins.map(x=>({key:clip(x?.key,20).toLowerCase().replace(/[^a-z0-9_]/g,''), label:clip(x?.label,40)})).filter(x=>x.key&&x.label&&!seen.has(x.key)&&seen.add(x.key)).slice(0,10);
+  s.instalments=ins.length?ins:KMC_DEFAULT_INSTALMENTS;
+  const list=(v,d,n=30)=>{ const a=(Array.isArray(v)?v:d).map(x=>clip(x,60)).filter(Boolean); return [...new Set(a)].slice(0,n).length?[...new Set(a)].slice(0,n):d; };
+  s.methods=list(s.methods,KMC_DEFAULTS.methods);
+  s.expense_categories=list(s.expense_categories,KMC_DEFAULTS.expense_categories,40);
+  s.plans=list(s.plans,KMC_DEFAULTS.plans);
+  const roles={}; Object.entries(s.roles&&typeof s.roles==='object'?s.roles:{}).forEach(([e,r])=>{ if(lc(e).includes('@')&&['admin','accounts','coordinator'].includes(r)) roles[lc(e)]=r; });
+  s.roles=roles;
+  const cool=Math.round(Number(s.cooldown_hours)); s.cooldown_hours=Number.isFinite(cool)?Math.min(2160,Math.max(0,cool)):72; s.rules_paused=!!s.rules_paused;
+  s.tax_enabled=!!s.tax_enabled; s.tax_rate=Math.min(100,Math.max(0,m2(s.tax_rate)));
+  for(const k of ['org_name','org_short','address','phone','email','website','currency','booking_prefix','receipt_prefix','tax_label','tax_id','tax_note','signatory','receipt_footer','logo_url'])
+    s[k]=text(s[k], k==='address'||k==='receipt_footer'||k==='tax_note'?500:k==='logo_url'?500:120);
+  for(const k of ['terms','cancellation_policy']) s[k]=text(String(s[k]??'').replace(/\r/g,''),KMC_POLICY_MAX);
+  s.currency=(s.currency||'INR').toUpperCase().slice(0,3);
+  s.booking_prefix=s.booking_prefix.replace(/[^A-Za-z0-9-]/g,'').slice(0,12)||'KMC-B';
+  s.receipt_prefix=s.receipt_prefix.replace(/[^A-Za-z0-9-]/g,'').slice(0,12)||'KMC-R';
+  if(s.logo_url&&!/^https:\/\//.test(s.logo_url)) s.logo_url='';
+  return s;
+}
+
+/* ── Roles ── */
+const FULL_ROLES=['admin','general_manager'];
+export function kmcRoleFor(c, email, settings){
+  const e=lc(email); if(!e) return null;
+  if(e===lc(c?.authentik_email)) return 'admin';
+  const perms=parse(c?.team_permissions,{})||{};
+  const k=Object.keys(perms).find(x=>lc(x)===e);
+  if(k&&FULL_ROLES.includes(perms[k]?.role)) return 'admin';
+  const r=settings?.roles?.[e];
+  if(r==='admin'||r==='accounts') return r;
+  return 'coordinator';
+}
+export function kmcCan(role){
+  const admin=role==='admin', acc=admin||role==='accounts';
+  return {setup:admin, passengers:acc, cancel_passenger:admin, record:acc, verify:acc, reverse:admin, expenses:acc,
+    reports:acc, audit:acc, settings:admin, export:admin, money:acc};
+}
+
+/* ── Money ── */
+export function kmcPaxSummary(p, payments, instalments=KMC_DEFAULT_INSTALMENTS){
+  const mine=payments.filter(x=>Number(x.passenger_id)===Number(p.id));
+  const ok=mine.filter(x=>x.status==='verified');
+  const by={}; instalments.forEach(i=>{ by[i.key]=0; });
+  let paid=0;
+  for(const x of ok){ by[x.instalment]=m2((by[x.instalment]||0)+Number(x.amount)); paid=m2(paid+Number(x.amount)); }
+  const cost=m2(p.package_cost);
+  const pending=m2(mine.filter(x=>x.status==='pending').reduce((s,x)=>s+Number(x.amount),0));
+  return {by_instalment:by, total_paid:paid, balance:m2(Math.max(0,cost-paid)), overpaid:m2(Math.max(0,paid-cost)), pending,
+    payment_status:paid<=0?'Not Paid':paid<cost?'Part Paid':'Paid', payments:mine.length};
+}
+// Per batch and overall. Cancelled passengers and reversed expenses don't count.
+export function kmcSummaries({departures=[], passengers=[], payments=[], expenses=[]}, instalments){
+  const live=passengers.filter(p=>p.status!=='cancelled');
+  const pax=new Map(live.map(p=>[p.id, kmcPaxSummary(p,payments,instalments)]));
+  const row=()=>({passengers:0, revenue:0, received:0, balance:0, overpaid:0, pending:0, expenses:0, net:0, paid:0, part:0, unpaid:0});
+  const per={}; departures.forEach(d=>{ per[d.id]=row(); });
+  const all=row();
+  for(const p of live){
+    const s=pax.get(p.id), d=per[p.departure_id]||(per[p.departure_id]=row());
+    for(const t of [d,all]){
+      t.passengers++; t.revenue=m2(t.revenue+Number(p.package_cost)); t.received=m2(t.received+s.total_paid);
+      t.balance=m2(t.balance+s.balance); t.overpaid=m2(t.overpaid+s.overpaid); t.pending=m2(t.pending+s.pending);
+      t[s.payment_status==='Paid'?'paid':s.payment_status==='Part Paid'?'part':'unpaid']++;
+    }
+  }
+  for(const e of expenses){ if(e.status==='reversed') continue; const d=per[e.departure_id]||(per[e.departure_id]=row());
+    d.expenses=m2(d.expenses+Number(e.amount)); all.expenses=m2(all.expenses+Number(e.amount)); }
+  for(const t of [all,...Object.values(per)]) t.net=m2(t.received-t.expenses);
+  return {overall:all, departures:per, passengers:Object.fromEntries(pax)};
+}
+// What the receipt prints for one verified payment: this payment, everything verified up to and
+// including it (in the order verified), and the balance left after it.
+export function kmcReceiptFigures(payment, passenger, payments){
+  const ok=payments.filter(x=>Number(x.passenger_id)===Number(passenger.id)&&x.status==='verified');
+  const ord=x=>`${x.verified_at||''}|${String(x.id).padStart(12,'0')}`;
+  const upto=ok.filter(x=>ord(x)<=ord(payment));
+  const cumulative=m2(upto.reduce((s,x)=>s+Number(x.amount),0));
+  const cost=m2(passenger.package_cost);
+  return {amount:m2(payment.amount), cumulative, package_cost:cost, balance:m2(Math.max(0,cost-cumulative)), overpaid:m2(Math.max(0,cumulative-cost))};
+}
+export const kmcRef=v=>String(v||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+
+/* ── Schema ── */
+const DDL=[
+  `CREATE TABLE IF NOT EXISTS kmc_settings (client_id INTEGER PRIMARY KEY, json TEXT NOT NULL DEFAULT '{}', updated_at TEXT, updated_by TEXT)`,
+  `CREATE TABLE IF NOT EXISTS kmc_seq (client_id INTEGER NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (client_id, kind))`,
+  `CREATE TABLE IF NOT EXISTS kmc_trips (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, name TEXT NOT NULL, notes TEXT, status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT, created_by TEXT, updated_at TEXT, updated_by TEXT)`,
+  `CREATE TABLE IF NOT EXISTS kmc_departures (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, trip_id INTEGER NOT NULL, code TEXT NOT NULL, depart_date TEXT, return_date TEXT,
+    coordinator TEXT, status TEXT, capacity INTEGER, notes TEXT, created_at TEXT, created_by TEXT, updated_at TEXT, updated_by TEXT)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS kmc_departures_code ON kmc_departures (client_id, code)`,
+  `CREATE TABLE IF NOT EXISTS kmc_passengers (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, booking_no TEXT NOT NULL, departure_id INTEGER NOT NULL, name TEXT NOT NULL,
+    phone TEXT, email TEXT, plan TEXT, package_cost REAL NOT NULL DEFAULT 0, notes TEXT, lead_id INTEGER, status TEXT NOT NULL DEFAULT 'active', cancel_reason TEXT,
+    created_at TEXT, created_by TEXT, updated_at TEXT, updated_by TEXT)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS kmc_passengers_no ON kmc_passengers (client_id, booking_no)`,
+  `CREATE INDEX IF NOT EXISTS kmc_passengers_dep ON kmc_passengers (client_id, departure_id)`,
+  `CREATE TABLE IF NOT EXISTS kmc_payments (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, passenger_id INTEGER NOT NULL, instalment TEXT NOT NULL, amount REAL NOT NULL,
+    paid_on TEXT, method TEXT, reference TEXT, ref_key TEXT, received_by TEXT, notes TEXT, status TEXT NOT NULL DEFAULT 'pending', receipt_no TEXT,
+    verified_by TEXT, verified_at TEXT, reversed_by TEXT, reversed_at TEXT, reverse_reason TEXT, created_at TEXT, created_by TEXT)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS kmc_payments_receipt ON kmc_payments (client_id, receipt_no)`,
+  `CREATE INDEX IF NOT EXISTS kmc_payments_pax ON kmc_payments (client_id, passenger_id)`,
+  `CREATE TABLE IF NOT EXISTS kmc_expenses (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, departure_id INTEGER NOT NULL, spent_on TEXT, category TEXT, amount REAL NOT NULL,
+    vendor TEXT, bill_no TEXT, remarks TEXT, status TEXT NOT NULL DEFAULT 'active', reversed_by TEXT, reversed_at TEXT, reverse_reason TEXT,
+    created_at TEXT, created_by TEXT, updated_at TEXT, updated_by TEXT)`,
+  `CREATE TABLE IF NOT EXISTS kmc_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, entity TEXT, entity_id INTEGER, action TEXT, detail TEXT, by TEXT, at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS kmc_audit_ent ON kmc_audit (client_id, entity, entity_id)`,
+];
+const _ready=new WeakMap();
+export async function kmcEnsureSchema(env){
+  const k=env.DB; if(_ready.get(k)) return _ready.get(k);
+  const p=(async()=>{ for(const s of DDL) await env.DB.prepare(s).run(); })().catch(e=>{ _ready.delete(k); throw e; });
+  _ready.set(k,p); return p;
+}
+async function loadSettings(env,cid){
+  const r=await env.DB.prepare(`SELECT json FROM kmc_settings WHERE client_id=?`).bind(cid).first();
+  return kmcSettings(r?.json||'{}');
+}
+async function nextNo(env,cid,kind,prefix){
+  await env.DB.prepare(`INSERT INTO kmc_seq (client_id, kind, n) VALUES (?,?,1) ON CONFLICT(client_id, kind) DO UPDATE SET n=n+1`).bind(cid,kind).run();
+  const r=await env.DB.prepare(`SELECT n FROM kmc_seq WHERE client_id=? AND kind=?`).bind(cid,kind).first();
+  return `${prefix}-${String(r.n).padStart(5,'0')}`;
+}
+const audit=(env,cid,entity,id,action,detail,by)=>env.DB.prepare(`INSERT INTO kmc_audit (client_id, entity, entity_id, action, detail, by, at) VALUES (?,?,?,?,?,?,?)`)
+  .bind(cid,entity,id==null?null:Number(id),action,(typeof detail==='string'?detail:JSON.stringify(detail||{})).slice(0,2000),String(by||''),nowIso()).run();
+// Field-by-field changes for the audit trail.
+function diff(before,after,keys){ const out={}; for(const k of keys){ const a=before?.[k]??'', b=after[k]??''; if(String(a)!==String(b)) out[k]=[a,b]; } return out; }
+
+async function loadAll(env,cid){
+  const q=async(sql)=>(await env.DB.prepare(sql).bind(cid).all()).results||[];
+  const [trips,departures,passengers,payments,expenses]=await Promise.all([
+    q(`SELECT * FROM kmc_trips WHERE client_id=? ORDER BY id`),
+    q(`SELECT * FROM kmc_departures WHERE client_id=? ORDER BY depart_date, id`),
+    q(`SELECT * FROM kmc_passengers WHERE client_id=? ORDER BY id`),
+    q(`SELECT * FROM kmc_payments WHERE client_id=? ORDER BY id`),
+    q(`SELECT * FROM kmc_expenses WHERE client_id=? ORDER BY spent_on, id`),
+  ]);
+  // A deleted passenger is out of every list and total, with its (reversed) payments.
+  const gone=new Set(passengers.filter(p=>p.status==='deleted').map(p=>p.id));
+  return {trips,departures,passengers:passengers.filter(p=>!gone.has(p.id)),payments:payments.filter(x=>!gone.has(x.passenger_id)),expenses};
+}
+// A coordinator sees the batches they coordinate, their passengers and payment status — no amounts
+// paid per transaction, no expenses, no revenue.
+function forCoordinator(all,email,sum){
+  const mineDeps=all.departures.filter(d=>lc(d.coordinator)===email);
+  const ids=new Set(mineDeps.map(d=>d.id)), trips=new Set(mineDeps.map(d=>d.trip_id));
+  const passengers=all.passengers.filter(p=>ids.has(p.departure_id)).map(p=>{ const s=sum.passengers[p.id]; return {...p, package_cost:undefined,
+    money:s?{payment_status:s.payment_status, balance_due:s.balance>0}:null}; });
+  return {trips:all.trips.filter(t=>trips.has(t.id)), departures:mineDeps, passengers, payments:[], expenses:[],
+    totals:{overall:null, departures:Object.fromEntries(mineDeps.map(d=>[d.id,{passengers:sum.departures[d.id]?.passengers||0, paid:sum.departures[d.id]?.paid||0, part:sum.departures[d.id]?.part||0, unpaid:sum.departures[d.id]?.unpaid||0}]))}};
+}
+
+// Everything a receipt shows: this payment, the ones before it, and what is left.
+async function loadReceipt(env,cid,id,settings){
+  const x=await env.DB.prepare(`SELECT * FROM kmc_payments WHERE client_id=? AND id=?`).bind(cid,id||0).first();
+  if(!x) throw err(404,'Payment not found');
+  if(x.status!=='verified') throw err(400,x.status==='pending'?'Verify the payment first — a receipt is issued only for a verified payment.':'This payment was reversed; its receipt is void.');
+  const p=await env.DB.prepare(`SELECT * FROM kmc_passengers WHERE client_id=? AND id=?`).bind(cid,x.passenger_id).first();
+  const d=await env.DB.prepare(`SELECT * FROM kmc_departures WHERE client_id=? AND id=?`).bind(cid,p.departure_id).first();
+  const t=d?await env.DB.prepare(`SELECT * FROM kmc_trips WHERE client_id=? AND id=?`).bind(cid,d.trip_id).first():null;
+  const pays=(await env.DB.prepare(`SELECT * FROM kmc_payments WHERE client_id=? AND passenger_id=?`).bind(cid,p.id).all()).results||[];
+  const label=k=>settings.instalments.find(i=>i.key===k)?.label||k, ord=y=>`${y.verified_at||''}|${String(y.id).padStart(12,'0')}`;
+  const previous=pays.filter(y=>y.status==='verified'&&ord(y)<ord(x)).sort((a,b)=>ord(a)<ord(b)?-1:1).map(y=>({receipt_no:y.receipt_no,paid_on:y.paid_on,amount:m2(y.amount),label:label(y.instalment)}));
+  const fig=kmcReceiptFigures(x,p,pays);
+  return {receipt:{receipt_no:x.receipt_no, issued_at:x.verified_at, payment:x, instalment_label:label(x.instalment), passenger:p, traveller_no:await kmcPassengerTraveller(env,cid,p), departure:d, trip:t,
+    previous, previous_total:m2(fig.cumulative-fig.amount), ...fig}, settings:{...settings,roles:undefined}};
+}
+
+// One payment as typed, checked. `old` = the payment being corrected: it doesn't count against itself.
+async function checkPayment(env,cid,settings,p,body,old=null){
+  const amount=Number(body.amount), skip=old?.id||0;
+  if(!isFinite(amount)||m2(amount)<=0) throw err(400,'Amount must be a number above 0.');
+  if(!settings.instalments.some(i=>i.key===body.instalment)&&body.instalment!==old?.instalment) throw err(400,'Choose the instalment this payment is for.');
+  if(!isDay(body.paid_on)) throw err(400,'Give the payment date.');
+  if(body.paid_on>new Date(Date.now()+86400e3).toISOString().slice(0,10)) throw err(400,'Payment date is in the future.');
+  const method_=clip(body.method,40); if(!method_) throw err(400,'Choose the payment method.');
+  const reference=clip(body.reference,80), ref_key=kmcRef(reference);
+  if(method_.toLowerCase()!=='cash'&&!ref_key) throw err(400,'Give the transaction / reference number (only cash can be without one).');
+  if(ref_key){
+    const dup=await env.DB.prepare(`SELECT p.id, p.receipt_no, x.name FROM kmc_payments p LEFT JOIN kmc_passengers x ON x.id=p.passenger_id WHERE p.client_id=? AND p.ref_key=? AND p.status<>'reversed' AND p.id<>?`).bind(cid,ref_key,skip).first();
+    if(dup) throw err(409,`Reference ${reference} is already recorded${dup.name?' for '+dup.name:''}${dup.receipt_no?' (receipt '+dup.receipt_no+')':''}. The same transaction can't be entered twice.`,'duplicate_reference');
+  }
+  const same=await env.DB.prepare(`SELECT id FROM kmc_payments WHERE client_id=? AND passenger_id=? AND instalment=? AND amount=? AND paid_on=? AND status<>'reversed' AND id<>?`).bind(cid,p.id,body.instalment,m2(amount),body.paid_on,skip).first();
+  if(same&&!body.confirm_duplicate) throw err(409,'A payment with the same amount, date and instalment is already recorded for this passenger. Save again only if this is a separate payment.','possible_duplicate');
+  const pays=((await env.DB.prepare(`SELECT * FROM kmc_payments WHERE client_id=? AND passenger_id=?`).bind(cid,p.id).all()).results||[]).filter(x=>x.id!==skip);
+  const s=kmcPaxSummary(p,pays,settings.instalments);
+  if(m2(amount)>m2(s.balance-s.pending)+0.004&&!body.confirm_overpay)
+    throw err(409,`This is more than the balance (${m2(Math.max(0,s.balance-s.pending))}${s.pending?' after payments waiting for verification':''}). Save again to record it anyway.`,'overpay');
+  return {amount:m2(amount),method_,reference,ref_key};
+}
+
+/* ── Routes ── */
+export async function handleKmc(request, env, {requireSession, getClient, json, crm=null, nccLatest=null}){
+  try{
+    const payload=await requireSession(request, env);
+    if(!payload) return json({error:'Invalid or expired session'},401);
+    if(!env.DB) return json({error:'Database not configured'},500);
+    const cid=Number(payload.cid), email=lc(payload.email);
+    const c=await getClient(env,cid);
+    if(!c) return json({error:'Account not found'},404);
+    await kmcEnsureSchema(env); await kmcCrmSchema(env);
+    const settings=await loadSettings(env,cid);
+    const role=kmcRoleFor(c,email,settings), can=kmcCan(role);
+    const url=new URL(request.url), path=url.pathname.replace(/^\/kmc/,''), method=request.method;
+    const body=method==='POST'?await request.json().catch(()=>({})):{};
+    const need=k=>{ if(!can[k]) throw err(403,'Your KMC role does not allow this. Ask the account admin.'); };
+    const by=email;
+    // Trip Accounts follows the ledger (kmc-link.js).
+    const post=id=>kmcAccPost(env,c,cid,id,by,{nccLatest,currency:settings.currency}), undo=(id,why)=>kmcAccUndo(env,c,cid,id,by,why);
+    if(crm){ const r=await kmcCrmRoute({env,c,cid,path,method,body,url,email,role,json,deps:crm})||await kmcTemplatesRoute({env,c,cid,path,method,body,need,json,deps:crm}); if(r) return r; }
+
+    if(path==='/me'&&method==='GET') return json({role, can, email, settings:role==='admin'?settings:{...settings, roles:undefined}});
+
+    if(path==='/data'&&method==='GET'){
+      const all=await loadAll(env,cid);
+      const nos=new Map(((await env.DB.prepare(`SELECT passenger_id, traveller_no FROM kmc_passenger_traveller WHERE client_id=?`).bind(cid).all()).results||[]).map(r=>[r.passenger_id,r.traveller_no]));
+      // Passengers booked before Traveller IDs existed get theirs a few at a time.
+      for(const p of all.passengers.filter(p=>!nos.has(p.id)).slice(0,25)) nos.set(p.id,await kmcPassengerTraveller(env,cid,p));
+      for(const p of all.passengers) p.traveller_no=nos.get(p.id)||'';
+      const sum=kmcSummaries(all,settings.instalments);
+      if(!can.money) return json({role, can, settings:{...settings,roles:undefined}, ...forCoordinator(all,email,sum)});
+      const passengers=all.passengers.map(p=>({...p, money:sum.passengers[p.id]||null}));
+      return json({role, can, settings:role==='admin'?settings:{...settings,roles:undefined}, ...all, passengers, totals:{overall:sum.overall, departures:sum.departures}});
+    }
+
+    if(path==='/settings'){
+      if(method==='GET') return json({settings:role==='admin'?settings:{...settings,roles:undefined}});
+      need('settings'); kmcPolicyCheck(body.settings);
+      const next=kmcSettings({...settings, ...(body.settings||{})});
+      // A label can change; a key that has payments against it can't disappear.
+      const used=(await env.DB.prepare(`SELECT DISTINCT instalment FROM kmc_payments WHERE client_id=?`).bind(cid).all()).results?.map(r=>r.instalment)||[];
+      const missing=used.filter(k=>!next.instalments.some(i=>i.key===k));
+      if(missing.length) throw err(400,`An instalment that already has payments can be renamed but not removed (${missing.join(', ')}).`);
+      await env.DB.prepare(`INSERT INTO kmc_settings (client_id, json, updated_at, updated_by) VALUES (?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET json=excluded.json, updated_at=excluded.updated_at, updated_by=excluded.updated_by`)
+        .bind(cid,JSON.stringify(next),nowIso(),by).run();
+      await audit(env,cid,'settings',null,'update',diff(settings,next,['org_name','currency','booking_prefix','receipt_prefix','tax_enabled','tax_label','tax_id','tax_rate','cooldown_hours','rules_paused','terms','cancellation_policy']),by);
+      return json({ok:true, settings:next});
+    }
+
+    if(path==='/trips'&&method==='POST'){
+      need('setup');
+      const name=clip(body.name,120); if(!name) throw err(400,'Give the trip / package a name.');
+      const notes=text(body.notes,2000), status=body.status==='archived'?'archived':'active';
+      if(body.id){
+        const old=await env.DB.prepare(`SELECT * FROM kmc_trips WHERE client_id=? AND id=?`).bind(cid,Number(body.id)).first();
+        if(!old) throw err(404,'Trip not found');
+        await env.DB.prepare(`UPDATE kmc_trips SET name=?, notes=?, status=?, updated_at=?, updated_by=? WHERE client_id=? AND id=?`).bind(name,notes,status,nowIso(),by,cid,old.id).run();
+        await audit(env,cid,'trip',old.id,'update',diff(old,{name,notes,status},['name','notes','status']),by);
+        return json({ok:true, id:old.id});
+      }
+      const r=await env.DB.prepare(`INSERT INTO kmc_trips (client_id, name, notes, status, created_at, created_by, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?)`).bind(cid,name,notes,status,nowIso(),by,nowIso(),by).run();
+      const id=r.meta.last_row_id; await audit(env,cid,'trip',id,'create',{name},by);
+      return json({ok:true, id});
+    }
+
+    if(path==='/departures'&&method==='POST'){
+      need('setup');
+      const trip=await env.DB.prepare(`SELECT id FROM kmc_trips WHERE client_id=? AND id=?`).bind(cid,Number(body.trip_id)).first();
+      if(!trip) throw err(400,'Choose the trip this departure belongs to.');
+      const code=clip(body.code,30).toUpperCase(); if(!code) throw err(400,'Give the batch a code, e.g. HMP-MAY-01.');
+      if(!isDay(body.depart_date)) throw err(400,'Give the departure date.');
+      if(body.return_date&&!isDay(body.return_date)) throw err(400,'Return date is not a valid date.');
+      if(body.return_date&&body.return_date<body.depart_date) throw err(400,'Return date is before the departure date.');
+      const row={trip_id:trip.id, code, depart_date:body.depart_date, return_date:body.return_date||'', coordinator:lc(body.coordinator).slice(0,120),
+        status:KMC_DEPARTURE_STATUSES.includes(body.status)?body.status:'Planned', capacity:Math.max(0,Math.round(Number(body.capacity)||0))||null, notes:text(body.notes)};
+      const dup=await env.DB.prepare(`SELECT id FROM kmc_departures WHERE client_id=? AND code=? AND id<>?`).bind(cid,code,Number(body.id)||0).first();
+      if(dup) throw err(409,`Batch code ${code} is already used.`);
+      if(body.id){
+        const old=await env.DB.prepare(`SELECT * FROM kmc_departures WHERE client_id=? AND id=?`).bind(cid,Number(body.id)).first();
+        if(!old) throw err(404,'Departure not found');
+        await env.DB.prepare(`UPDATE kmc_departures SET trip_id=?, code=?, depart_date=?, return_date=?, coordinator=?, status=?, capacity=?, notes=?, updated_at=?, updated_by=? WHERE client_id=? AND id=?`)
+          .bind(row.trip_id,row.code,row.depart_date,row.return_date,row.coordinator,row.status,row.capacity,row.notes,nowIso(),by,cid,old.id).run();
+        await audit(env,cid,'departure',old.id,'update',diff(old,row,Object.keys(row)),by);
+        return json({ok:true, id:old.id});
+      }
+      const r=await env.DB.prepare(`INSERT INTO kmc_departures (client_id, trip_id, code, depart_date, return_date, coordinator, status, capacity, notes, created_at, created_by, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .bind(cid,row.trip_id,row.code,row.depart_date,row.return_date,row.coordinator,row.status,row.capacity,row.notes,nowIso(),by,nowIso(),by).run();
+      const id=r.meta.last_row_id; await audit(env,cid,'departure',id,'create',{code,depart_date:row.depart_date},by);
+      return json({ok:true, id});
+    }
+
+    if(path==='/passengers'&&method==='POST'){
+      need('passengers');
+      const dep=await env.DB.prepare(`SELECT id FROM kmc_departures WHERE client_id=? AND id=?`).bind(cid,Number(body.departure_id)).first();
+      if(!dep) throw err(400,'Choose the departure batch for this passenger.');
+      const name=clip(body.name,120); if(!name) throw err(400,'Give the passenger name.');
+      const cost=Number(body.package_cost);
+      if(!isFinite(cost)||cost<0||String(body.package_cost??'').trim()==='') throw err(400,'Package cost must be a number, 0 or more.');
+      const row={departure_id:dep.id, name, phone:clip(body.phone,30), email:clip(body.email,120), plan:clip(body.plan,60), package_cost:m2(cost), notes:text(body.notes), lead_id:Number(body.lead_id)||null};
+      if(body.id){
+        const old=await env.DB.prepare(`SELECT * FROM kmc_passengers WHERE client_id=? AND id=?`).bind(cid,Number(body.id)).first();
+        if(!old) throw err(404,'Passenger not found');
+        if(old.status==='deleted') throw err(404,'Passenger not found');
+        if(old.status==='cancelled') throw err(400,'This booking is cancelled.');
+        await env.DB.prepare(`UPDATE kmc_passengers SET departure_id=?, name=?, phone=?, email=?, plan=?, package_cost=?, notes=?, lead_id=?, updated_at=?, updated_by=? WHERE client_id=? AND id=?`)
+          .bind(row.departure_id,row.name,row.phone,row.email,row.plan,row.package_cost,row.notes,row.lead_id,nowIso(),by,cid,old.id).run();
+        await audit(env,cid,'passenger',old.id,'update',diff(old,row,Object.keys(row)),by);
+        await kmcTravellerRename(env,cid,old.id,row.name);
+        return json({ok:true, id:old.id, booking_no:old.booking_no});
+      }
+      const booking_no=await nextNo(env,cid,'booking',settings.booking_prefix);
+      const r=await env.DB.prepare(`INSERT INTO kmc_passengers (client_id, booking_no, departure_id, name, phone, email, plan, package_cost, notes, lead_id, status, created_at, created_by, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,'active',?,?,?,?)`)
+        .bind(cid,booking_no,row.departure_id,row.name,row.phone,row.email,row.plan,row.package_cost,row.notes,row.lead_id,nowIso(),by,nowIso(),by).run();
+      const id=r.meta.last_row_id; await audit(env,cid,'passenger',id,'create',{booking_no,name,package_cost:row.package_cost},by);
+      return json({ok:true, id, booking_no, traveller_no:await kmcPassengerTraveller(env,cid,{...row,id})});
+    }
+    if(path==='/passengers/cancel'&&method==='POST'){
+      need('cancel_passenger');
+      const reason=clip(body.reason,300); if(!reason) throw err(400,'Give a reason for cancelling.');
+      const p=await env.DB.prepare(`SELECT * FROM kmc_passengers WHERE client_id=? AND id=?`).bind(cid,Number(body.id)).first();
+      if(!p||p.status==='deleted') throw err(404,'Passenger not found');
+      if(p.status==='cancelled') return json({ok:true});
+      await env.DB.prepare(`UPDATE kmc_passengers SET status='cancelled', cancel_reason=?, updated_at=?, updated_by=? WHERE client_id=? AND id=?`).bind(reason,nowIso(),by,cid,p.id).run();
+      await audit(env,cid,'passenger',p.id,'cancel',{reason},by);
+      return json({ok:true});
+    }
+
+    // Added by mistake: it leaves every list, total and report. The row stays in the database (with its
+    // change history) so booking and receipt numbers are never used twice. Money must be reversed first.
+    if(path==='/passengers/delete'&&method==='POST'){
+      need('cancel_passenger');
+      const p=await env.DB.prepare(`SELECT * FROM kmc_passengers WHERE client_id=? AND id=?`).bind(cid,Number(body.id)).first();
+      if(!p||p.status==='deleted') throw err(404,'Passenger not found');
+      const now=nowIso();
+      // One statement, so a payment recorded at the same moment can't end up on a deleted passenger.
+      const r=await env.DB.prepare(`UPDATE kmc_passengers SET status='deleted', cancel_reason=?, updated_at=?, updated_by=? WHERE client_id=? AND id=? AND NOT EXISTS (SELECT 1 FROM kmc_payments x WHERE x.client_id=? AND x.passenger_id=? AND x.status<>'reversed')`)
+        .bind(clip(body.reason,300),now,by,cid,p.id,cid,p.id).run();
+      if(!r.meta.changes) throw err(409,'This passenger has payments. Reverse them first, or use Cancel booking, which keeps the payment history.');
+      await audit(env,cid,'passenger',p.id,'delete',{booking_no:p.booking_no,name:p.name,phone:p.phone,package_cost:p.package_cost,reason:clip(body.reason,300)},by);
+      return json({ok:true});
+    }
+    if(path==='/payments'&&method==='POST'){
+      need('record');
+      const p=await env.DB.prepare(`SELECT * FROM kmc_passengers WHERE client_id=? AND id=?`).bind(cid,Number(body.passenger_id)).first();
+      if(!p||p.status==='deleted') throw err(400,'Choose the passenger.');
+      if(p.status==='cancelled') throw err(400,'This booking is cancelled — no payments can be added.');
+      const {amount,method_,reference,ref_key}=await checkPayment(env,cid,settings,p,body);
+      const verify=!!body.verify&&can.verify;
+      const receipt_no=verify?await nextNo(env,cid,'receipt',settings.receipt_prefix):null;
+      const t=nowIso();
+      const r=await env.DB.prepare(`INSERT INTO kmc_payments (client_id, passenger_id, instalment, amount, paid_on, method, reference, ref_key, received_by, notes, status, receipt_no, verified_by, verified_at, created_at, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .bind(cid,p.id,body.instalment,m2(amount),body.paid_on,method_,reference,ref_key||null,clip(body.received_by,80)||by,text(body.notes,500),verify?'verified':'pending',receipt_no,verify?by:null,verify?t:null,t,by).run();
+      const id=r.meta.last_row_id;
+      await audit(env,cid,'payment',id,verify?'record_verify':'record',{passenger:p.booking_no, instalment:body.instalment, amount:m2(amount), method:method_, reference, receipt_no},by);
+      return json({ok:true, id, receipt_no, status:verify?'verified':'pending', ...(verify?{accounts:await post(id)}:{})});
+    }
+    if(path==='/payments/verify'&&method==='POST'){
+      need('verify');
+      const x=await env.DB.prepare(`SELECT * FROM kmc_payments WHERE client_id=? AND id=?`).bind(cid,Number(body.id)).first();
+      if(!x) throw err(404,'Payment not found');
+      if(x.status!=='pending') throw err(400,x.status==='verified'?'Already verified.':'This payment was reversed.');
+      const receipt_no=await nextNo(env,cid,'receipt',settings.receipt_prefix);
+      const r=await env.DB.prepare(`UPDATE kmc_payments SET status='verified', receipt_no=?, verified_by=?, verified_at=? WHERE client_id=? AND id=? AND status='pending'`).bind(receipt_no,by,nowIso(),cid,x.id).run();
+      if(!r.meta.changes) throw err(409,'Someone else changed this payment — refresh.');
+      await audit(env,cid,'payment',x.id,'verify',{receipt_no},by);
+      return json({ok:true, receipt_no, accounts:await post(x.id)});
+    }
+    if(path==='/payments/reverse'&&method==='POST'){
+      need('reverse');
+      const reason=clip(body.reason,300); if(!reason) throw err(400,'Give the reason for the reversal.');
+      const x=await env.DB.prepare(`SELECT * FROM kmc_payments WHERE client_id=? AND id=?`).bind(cid,Number(body.id)).first();
+      if(!x) throw err(404,'Payment not found');
+      if(x.status==='reversed') return json({ok:true});
+      await env.DB.prepare(`UPDATE kmc_payments SET status='reversed', reversed_by=?, reversed_at=?, reverse_reason=? WHERE client_id=? AND id=?`).bind(by,nowIso(),reason,cid,x.id).run();
+      await audit(env,cid,'payment',x.id,'reverse',{was:x.status, amount:x.amount, receipt_no:x.receipt_no, reason},by);
+      return json({ok:true, accounts:await undo(x.id,reason)});
+    }
+    // A payment waiting for verification is changed in place. A verified one has a receipt out, so it is
+    // reversed and entered again under a new receipt number, both or neither.
+    if(path==='/payments/correct'&&method==='POST'){
+      const x=await env.DB.prepare(`SELECT * FROM kmc_payments WHERE client_id=? AND id=?`).bind(cid,Number(body.id)).first();
+      if(!x) throw err(404,'Payment not found');
+      if(x.status==='reversed') throw err(400,'This payment was reversed. Record a new one.');
+      need(x.status==='verified'?'reverse':'record');
+      const p=await env.DB.prepare(`SELECT * FROM kmc_passengers WHERE client_id=? AND id=?`).bind(cid,x.passenger_id).first();
+      const v={amount:x.amount,instalment:x.instalment,paid_on:x.paid_on,method:x.method,reference:x.reference,received_by:x.received_by,notes:x.notes,...body};
+      const {amount,method_,reference,ref_key}=await checkPayment(env,cid,settings,p,v,x);
+      const next={instalment:v.instalment,amount,paid_on:v.paid_on,method:method_,reference,received_by:clip(v.received_by,80)||by,notes:text(v.notes,500)};
+      const ch=diff(x,next,Object.keys(next)); if(!Object.keys(ch).length) throw err(400,'Nothing was changed.');
+      const gone=()=>err(409,'Someone else changed this payment — refresh.'), money=['instalment','amount','paid_on','method','reference'].some(k=>ch[k]);
+      if(x.status==='pending'||!money){
+        const r=await env.DB.prepare(`UPDATE kmc_payments SET instalment=?, amount=?, paid_on=?, method=?, reference=?, ref_key=?, received_by=?, notes=? WHERE client_id=? AND id=? AND status=? AND amount=?`)
+          .bind(next.instalment,amount,next.paid_on,method_,reference,ref_key||null,next.received_by,next.notes,cid,x.id,x.status,x.amount).run();
+        if(!r.meta.changes) throw gone();
+        await audit(env,cid,'payment',x.id,'correct',ch,by);
+        return json({ok:true, id:x.id, status:x.status, receipt_no:x.receipt_no});
+      }
+      const reason=clip(body.reason,300); if(!reason) throw err(400,'Give the reason for the correction.');
+      const receipt_no=await nextNo(env,cid,'receipt',settings.receipt_prefix), t=nowIso(), why=`Corrected, see ${receipt_no}: ${reason}`;
+      const [a,b]=await env.DB.batch([
+        env.DB.prepare(`UPDATE kmc_payments SET status='reversed', reversed_by=?, reversed_at=?, reverse_reason=? WHERE client_id=? AND id=? AND status='verified'`).bind(by,t,why,cid,x.id),
+        env.DB.prepare(`INSERT INTO kmc_payments (client_id, passenger_id, instalment, amount, paid_on, method, reference, ref_key, received_by, notes, status, receipt_no, verified_by, verified_at, created_at, created_by)
+          SELECT ?,?,?,?,?,?,?,?,?,?,'verified',?,?,?,?,? WHERE EXISTS (SELECT 1 FROM kmc_payments WHERE client_id=? AND id=? AND reverse_reason=?)`)
+          .bind(cid,p.id,next.instalment,amount,next.paid_on,method_,reference,ref_key||null,next.received_by,next.notes,receipt_no,by,t,t,by,cid,x.id,why)]);
+      if(!a.meta.changes||!b.meta.changes) throw gone();
+      const id=b.meta.last_row_id;
+      await audit(env,cid,'payment',x.id,'reverse',{was:'verified', amount:x.amount, receipt_no:x.receipt_no, reason:why},by);
+      await audit(env,cid,'payment',id,'correct',{...ch, replaces:x.receipt_no, receipt_no, reason},by);
+      const u=await undo(x.id,why), acc=u.ok||['none','off'].includes(u.reason)?await post(id):u;
+      return json({ok:true, id, status:'verified', receipt_no, replaced:x.receipt_no, accounts:acc});
+    }
+
+    if(path==='/expenses'&&method==='POST'){
+      need('expenses');
+      const dep=await env.DB.prepare(`SELECT id FROM kmc_departures WHERE client_id=? AND id=?`).bind(cid,Number(body.departure_id)).first();
+      if(!dep) throw err(400,'Choose the departure batch for this expense.');
+      const amount=Number(body.amount);
+      if(!isFinite(amount)||amount<=0) throw err(400,'Amount must be a number above 0.');
+      if(!isDay(body.spent_on)) throw err(400,'Give the expense date.');
+      const row={departure_id:dep.id, spent_on:body.spent_on, category:clip(body.category,60)||'Miscellaneous', amount:m2(amount), vendor:clip(body.vendor,120), bill_no:clip(body.bill_no,60), remarks:text(body.remarks,500)};
+      if(body.id){
+        const old=await env.DB.prepare(`SELECT * FROM kmc_expenses WHERE client_id=? AND id=?`).bind(cid,Number(body.id)).first();
+        if(!old) throw err(404,'Expense not found');
+        if(old.status==='reversed') throw err(400,'This expense was reversed.');
+        await env.DB.prepare(`UPDATE kmc_expenses SET departure_id=?, spent_on=?, category=?, amount=?, vendor=?, bill_no=?, remarks=?, updated_at=?, updated_by=? WHERE client_id=? AND id=?`)
+          .bind(row.departure_id,row.spent_on,row.category,row.amount,row.vendor,row.bill_no,row.remarks,nowIso(),by,cid,old.id).run();
+        await audit(env,cid,'expense',old.id,'update',diff(old,row,Object.keys(row)),by);
+        return json({ok:true, id:old.id});
+      }
+      if(row.bill_no){
+        const dup=await env.DB.prepare(`SELECT id FROM kmc_expenses WHERE client_id=? AND departure_id=? AND bill_no=? AND status<>'reversed'`).bind(cid,dep.id,row.bill_no).first();
+        if(dup&&!body.confirm_duplicate) throw err(409,`Bill ${row.bill_no} is already entered for this batch. Save again only if it is a different bill.`,'possible_duplicate');
+      }
+      const r=await env.DB.prepare(`INSERT INTO kmc_expenses (client_id, departure_id, spent_on, category, amount, vendor, bill_no, remarks, status, created_at, created_by, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?,'active',?,?,?,?)`)
+        .bind(cid,row.departure_id,row.spent_on,row.category,row.amount,row.vendor,row.bill_no,row.remarks,nowIso(),by,nowIso(),by).run();
+      const id=r.meta.last_row_id; await audit(env,cid,'expense',id,'create',row,by);
+      return json({ok:true, id});
+    }
+    if(path==='/expenses/reverse'&&method==='POST'){
+      need('reverse');
+      const reason=clip(body.reason,300); if(!reason) throw err(400,'Give the reason for the reversal.');
+      const x=await env.DB.prepare(`SELECT * FROM kmc_expenses WHERE client_id=? AND id=?`).bind(cid,Number(body.id)).first();
+      if(!x) throw err(404,'Expense not found');
+      if(x.status==='reversed') return json({ok:true});
+      await env.DB.prepare(`UPDATE kmc_expenses SET status='reversed', reversed_by=?, reversed_at=?, reverse_reason=? WHERE client_id=? AND id=?`).bind(by,nowIso(),reason,cid,x.id).run();
+      await audit(env,cid,'expense',x.id,'reverse',{amount:x.amount, reason},by);
+      return json({ok:true});
+    }
+
+    if(path==='/receipt'&&method==='GET'){
+      need('record');
+      return json(await loadReceipt(env,cid,Number(url.searchParams.get('id')),settings));
+    }
+    // The receipt as a PDF on WhatsApp, with a personal message. `resend` = the attempt shown to the person.
+    if(path==='/receipt/send'&&method==='POST'){
+      need('record');
+      if(!crm) throw err(500,'Sending is not available here.');
+      const d=await loadReceipt(env,cid,Number(body.id),settings), r=d.receipt, p=r.passenger;
+      const lead=await kmcRecipient(env,cid,crm,{lead_id:p.lead_id,phone:p.phone,name:p.name}), phone=String(lead.Phone||'');
+      const cur=settings.currency==='INR'?'₹':settings.currency+' ', money=n=>cur+Number(n||0).toLocaleString('en-IN');
+      const message=text(body.message,900)||`Hello ${p.name.split(' ')[0]}, thank you! We have received ${money(r.amount)}. Your receipt ${r.receipt_no} is attached.`;
+      const out=await kmcSendPdf(env,c,payload,crm,{lead,kind:'receipt',doc_key:r.receipt_no,title:`Receipt ${r.receipt_no}`,message,name:`Receipt-${r.receipt_no}.pdf`,build:()=>kmcReceiptPdf(d),
+        template:{name:p.name,receipt_no:r.receipt_no,amount:money(r.amount),balance:money(r.balance)},traveller_no:r.traveller_no,by,resend:body.resend,origin:url.origin});
+      if(out.status===200) await audit(env,cid,'payment',Number(body.id),'receipt sent',{receipt_no:r.receipt_no,to:phone,via:out.body.via},by);
+      return json(out.body,out.status);
+    }
+
+    if(crm&&path==='/itinerary/send'&&method==='POST'){
+      const r=await kmcItinerarySend({env,c,cid,payload,body,by,crm,audit,url});
+      return json(r.body,r.status);
+    }
+    if(crm&&path.startsWith('/quote/')){
+      const r=await kmcQuoteRoute({env,c,cid,payload,path,method,body,by,crm,settings,nextNo,audit,url});
+      if(r) return r instanceof Response?r:json(r.body,r.status);
+    }
+
+    if(path==='/audit'&&method==='GET'){
+      need('audit');
+      const ent=clip(url.searchParams.get('entity'),20), id=Number(url.searchParams.get('id'))||0, lim=Math.min(500,Math.max(1,Number(url.searchParams.get('limit'))||200));
+      const where=['client_id=?'], args=[cid];
+      if(ent){ where.push('entity=?'); args.push(ent); }
+      if(id){ where.push('entity_id=?'); args.push(id); }
+      const rows=(await env.DB.prepare(`SELECT * FROM kmc_audit WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ${lim}`).bind(...args).all()).results||[];
+      return json({audit:rows});
+    }
+
+    if(path==='/export'&&method==='GET'){
+      need('export');
+      const all=await loadAll(env,cid);
+      const aud=(await env.DB.prepare(`SELECT * FROM kmc_audit WHERE client_id=? ORDER BY id`).bind(cid).all()).results||[];
+      await audit(env,cid,'export',null,'backup',{trips:all.trips.length, passengers:all.passengers.length, payments:all.payments.length},by);
+      return json({exported_at:nowIso(), client_id:cid, settings, ...all, audit:aud});
+    }
+
+    return json({error:'Not found'},404);
+  }catch(e){
+    if(e.status) return json({error:e.message, code:e.code},e.status);
+    console.error('kmc',e);
+    return json({error:'Something went wrong: '+(e.message||e)},500);
+  }
+}
