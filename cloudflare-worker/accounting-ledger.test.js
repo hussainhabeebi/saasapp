@@ -358,3 +358,18 @@ describe('load speed', ()=>{
     assert.equal(data.receivables, 1180);
   });
 });
+
+describe('Ecom CRM store orders (ecom-crm.js)', ()=>{
+  test('post only when switched on, follow changes, and come out again when switched off', async ()=>{
+    db.exec(readFileSync(new URL('./migrations/0159_ecom_crm.sql', import.meta.url), 'utf8'));
+    db.prepare(`INSERT INTO ecrm_book_orders (client_id, order_row_id, order_no, customer, currency, total, sale_date, paid_at) VALUES (7,11,'A-11','Asha','INR',1050,?,?)`).run(T, T);
+    const cfg=c=>db.prepare(`INSERT INTO ecrm_config (client_id, config_json) VALUES (7,?) ON CONFLICT(client_id) DO UPDATE SET config_json=excluded.config_json`).run(JSON.stringify(c));
+    let tb=await tbMap(); assert.equal(tb['4000']||0, 0);
+    cfg({books_on:true, books_from:T, tax_rate:5});
+    tb=await tbMap(); assert.equal(tb['4000'], -1000); assert.equal(tb['1150'], 1050); assert.equal(tb['1200']||0, 0);
+    db.prepare(`UPDATE ecrm_book_orders SET returned_at=?, refund=1050`).run(T);
+    tb=await tbMap(); assert.equal(tb['1150']||0, 0); assert.equal(tb['1200']||0, 0);
+    cfg({books_on:false, books_from:T});
+    tb=await tbMap(); assert.equal(tb['4000']||0, 0);
+  });
+});
