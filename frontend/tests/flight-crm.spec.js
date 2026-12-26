@@ -64,6 +64,7 @@ async function boot(page, { me = OWNER, clientExtra = {} } = {}) {
   });
   await page.goto(pageUrl);
   await expect(page.locator('#app')).toBeVisible();
+  await page.waitForFunction(() => leads.length > 0);                // openLead() does nothing until they are in
   return { calls, leads };
 }
 
@@ -379,4 +380,24 @@ test('staff see neither settings page', async ({ page }) => {
   await expect(page.locator('#sideNav [data-page="leads"]')).toBeVisible();
   await expect(page.locator('#sideNav [data-page="settings"]')).toHaveCount(0);
   await expect(page.locator('#sideNav [data-page="gensettings"]')).toHaveCount(0);
+});
+
+test('number labels: typing survives a refresh, saving them shows them in the CRM and in the open Inbox', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 800 });
+  const { calls } = await boot(page, { clientExtra: { ta_enabled: 'Yes' } });
+  await page.click('#sideNav [data-page="inbox"]');
+  const chats = () => page.frames().find(f => f.url().includes('chats.html'));
+  await expect.poll(() => chats()?.evaluate(() => typeof numLabel === 'function' && !!clientRecord.Id).catch(() => false)).toBe(true);
+  await page.click('#sideNav [data-page="settings"]');
+  await page.fill('[data-numlabel="11"]', 'Shahal 1');
+  await page.evaluate(() => render());                                // what a background refresh does
+  await expect(page.locator('[data-numlabel="11"]')).toHaveValue('Shahal 1');
+  await expect(page.locator('.set-unsaved').first()).toBeVisible();
+  await page.click('#btnSaveNumbers');
+  await expect(page.locator('#sNumbers .num-badge').first()).toContainText('Shahal 1');
+  await expect(page.locator('.set-unsaved').first()).toBeHidden();
+  const saved = calls.find(c => c.m === 'PATCH' && c.body?.flight_crm_config);
+  expect(JSON.parse(saved.body.flight_crm_config).numbers).toEqual({ 11: { label: 'Shahal 1' } });
+  await expect.poll(() => chats().evaluate(() => fltInboxLabel({ id: '11', name: 'Zamra 1', phone: '+919000000011' }))).toBe('Shahal 1 · +919000000011');
+  expect(await chats().evaluate(() => wnShort({ inbox_id: '11', name: 'Zamra 1', phone: '919000000011' }))).toBe('Shahal 1');
 });

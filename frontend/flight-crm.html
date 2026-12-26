@@ -517,6 +517,7 @@ nav.bottom{display:none}
         <div class="card">
           <div class="card-h"><h3>📲 WhatsApp numbers &amp; staff</h3><span class="sub">New enquiries on a number go to its staff automatically</span></div>
           <div id="sNumbers"></div>
+          <div style="display:flex;align-items:center;gap:10px;margin-top:12px"><button class="btn primary sm" id="btnSaveNumbers">Save labels</button><span class="tag amber set-unsaved hidden">Not saved yet</span><span class="muted small">Labels show on leads and in the WhatsApp Inbox.</span></div>
           <p class="muted small" style="margin-top:10px">To change which staff handles a number, open <a href="#" data-gset="channels" onclick="event.preventDefault()"><b>General Settings → Channels → Assign</b></a>. That keeps each staff member's chats private and auto-assigns new leads.</p>
         </div>
         <div class="card">
@@ -541,7 +542,7 @@ nav.bottom{display:none}
           <p class="muted small">The look your whole team works in, on phone and PC. Switch to the Classic dashboard (all modules and settings) at any time — and back.</p>
           <div style="margin-top:10px"><button class="btn" id="btnSkin">Change skin</button></div>
         </div>
-        <div><button class="btn primary" id="btnSaveSettings">Save settings</button></div>
+        <div><button class="btn primary" id="btnSaveSettings">Save settings</button> <span class="tag amber set-unsaved hidden">Not saved yet</span></div>
       </section>
     </div>
   </div>
@@ -585,6 +586,6 @@ nav.bottom{display:none}
 
 <datalist id="airports"></datalist>
 <script src="dashboard-skins.js?v=3"></script>
-<script src="flight-crm.js?v=10"></script>
+<script src="flight-crm.js?v=11"></script>
 </body>
 </html>
