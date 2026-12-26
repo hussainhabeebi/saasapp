@@ -8,13 +8,15 @@
   const isDay = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
   const inDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
   const day = v => isDay(v) ? new Date(v + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
-  const cash = (n, cur) => { try { return new Intl.NumberFormat('en-IN', { style: 'currency', currency: cur || 'INR', maximumFractionDigits: 0 }).format(n); } catch (_) { return `${cur} ${n}`; } };
+  const cash = (n, cur) => { try { return new Intl.NumberFormat('en-IN', { style: 'currency', currency: cur || 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(n); } catch (_) { return `${cur} ${n}`; } };
   const auth = () => { const h = { ...headers({}) }; delete h['Content-Type']; return h; };
   const F = ['dest', 'dep', 'pax', 'price', 'cur', 'adv', 'valid', 'inc', 'exc'];
 
   function text(name, q) {
+    const extra = q.charges || [], total = KmcDocs.chargeTotal(q.price, extra);
     return [`Hi ${String(name || 'there').trim().split(/\s+/)[0]} 😊 Here is your quotation:`, `🏔️ *${q.dest}*${isDay(q.dep) ? ' · ' + day(q.dep) : ''} · ${q.pax} traveller${q.pax === 1 ? '' : 's'}`,
-      `💰 Total: *${cash(q.price, q.cur)}*${q.pax > 1 ? ` (${cash(q.price / q.pax, q.cur)} per person)` : ''}`, q.inc ? `✅ Includes: ${q.inc}` : '',
+      ...(extra.length ? [`Package price: ${cash(q.price, q.cur)}`, ...extra.map(x => `${x.type === 'deduct' ? '−' : '+'} ${x.name}: ${cash(x.amount, q.cur)}`)] : []),
+      `💰 ${extra.length ? 'Final total' : 'Total'}: *${cash(total, q.cur)}*${q.pax > 1 && !extra.length ? ` (${cash(q.price / q.pax, q.cur)} per person)` : ''}`, q.inc ? `✅ Includes: ${q.inc}` : '',
       q.adv ? `To confirm, an advance of ${cash(q.adv, q.cur)} is needed.` : '', isDay(q.valid) ? `This price is valid till ${day(q.valid)}.` : '', 'Shall I go ahead and book it for you?'].filter(Boolean).join('\n');
   }
 
@@ -23,17 +25,20 @@
     if (!l) return;
     if (isIg(l)) { toast('Quotations go out on WhatsApp — this is an Instagram chat.'); return; }
     const name = who(l) || l.Name || '', v0 = { pax: 1, cur: 'INR', valid: inDays(3), ...start };
-    const read = root => { const v = k => String(root.querySelector('.q-' + k)?.value || '').trim(); return { dest: v('dest'), dep: v('dep'), pax: parseInt(v('pax'), 10) || 1, price: num(v('price')), cur: v('cur').toUpperCase() || 'INR', adv: num(v('adv')), valid: v('valid'), inc: v('inc'), exc: v('exc') }; };
+    const read = root => { const v = k => String(root.querySelector('.q-' + k)?.value || '').trim(); return { dest: v('dest'), dep: v('dep'), pax: parseInt(v('pax'), 10) || 1, price: num(v('price')), cur: v('cur').toUpperCase() || 'INR', adv: num(v('adv')), valid: v('valid'), inc: v('inc'), exc: v('exc'), ...(extra?.get().length ? { charges: extra.get() } : {}) }; };
+    let extra = null;
     const check = q => {
       if (!q.dest) throw new Error('Add the package or destination.'); if (!(q.price > 0)) throw new Error('Add the price.');
-      if (q.adv > q.price) throw new Error('The advance is more than the total price.'); return { ...q, lead_id: l.Id };
+      const wrong = extra?.problem(); if (wrong) throw new Error(wrong);
+      if (q.adv > KmcDocs.chargeTotal(q.price, q.charges || [])) throw new Error('The advance is more than the total price.'); return { ...q, lead_id: l.Id };
     };
     const url = p => WORKER + '/kmc/quote' + p, val = k => e(v0[k] || '');
     const root = KmcDocs.sheet({ title: 'Send a quotation', name, phone: l.Phone, file: 'Quotation.pdf',
       fields: `<label class="w q-from" hidden>Start from<select class="q-pick"></select></label>
         <label class="w">Package / destination<input class="q-dest" value="${val('dest')}" placeholder="e.g. Everest Base Camp 12D" maxlength="120"></label>
         <label>Travel date<input class="q-dep" type="date" value="${val('dep')}"></label><label>Travellers<input class="q-pax" type="number" inputmode="numeric" min="1" max="99" value="${val('pax')}"></label>
-        <label>Total price<input class="q-price" type="number" inputmode="decimal" min="0" step="any" value="${val('price')}"></label><label>Currency<input class="q-cur" value="${val('cur')}" maxlength="3"></label>
+        <label>Package price (total)<input class="q-price" type="number" inputmode="decimal" min="0" step="any" value="${val('price')}"></label><label>Currency<input class="q-cur" value="${val('cur')}" maxlength="3"></label>
+        <div class="w q-extra"></div>
         <label>Advance to book<input class="q-adv" type="number" inputmode="decimal" min="0" step="any" placeholder="optional" value="${val('adv')}"></label><label>Valid till<input class="q-valid" type="date" value="${val('valid')}"></label>
         <label class="w">Includes<textarea class="q-inc" rows="2" maxlength="600" placeholder="Permits, guide, tents, meals…">${val('inc')}</textarea></label><label class="w">Not included<textarea class="q-exc" rows="2" maxlength="400" placeholder="optional">${val('exc')}</textarea></label>`,
       compose: r => { const q = read(r); return q.dest && q.price > 0 ? text(name, q) : ''; },
@@ -41,14 +46,16 @@
       preview: r => KmcDocs.send(url('/preview'), auth(), check(read(r)), true),
       send: ({ root: r, message }) => KmcDocs.send(url('/send'), auth(), { ...check(read(r)), message, record: 1 }),
       done: (r, message) => sent(l, r, message) });
-    choices(root, l, url);
+    extra = KmcDocs.charges(root.querySelector('.q-extra'), { list: v0.charges, base: () => read(root).price, cur: () => read(root).cur });
+    root.querySelector('.kd-g').addEventListener('input', extra.refresh);
+    choices(root, l, url, extra);
   }
 
   // The list arrives after the sheet is open, so writing never waits for it.
-  async function choices(root, l, url) {
+  async function choices(root, l, url, extra) {
     let d; try { d = await apiJson(url('/list?lead_id=' + encodeURIComponent(l.Id))); } catch (_) { return; }
     const opts = [], add = (label, q) => `<option value="${opts.push(q) - 1}">${e(label)}</option>`;
-    const line = q => `${q.dest} · ${cash(q.price, q.cur)}`, grp = (t, xs) => xs.length ? `<optgroup label="${t}">${xs.join('')}</optgroup>` : '';
+    const line = q => `${q.dest} · ${cash(KmcDocs.chargeTotal(q.price, q.charges || []), q.cur)}`, grp = (t, xs) => xs.length ? `<optgroup label="${t}">${xs.join('')}</optgroup>` : '';
     const html = grp('Sent to this customer', (d.mine || []).map(x => add(`${x.quote_no} · ${line(x.q)}`, x.q)))
       + grp('Packages', (d.packages || []).map(p => add(p.price ? `${p.name} · ${cash(p.price, p.cur)} per person` : p.name, { dest: p.name, cur: p.cur, each: p.price })))
       + grp('Recent quotations', (d.recent || []).map(q => add(line(q), { ...q, dep: '', valid: '' })));
@@ -58,6 +65,7 @@
     pick.addEventListener('change', () => {
       const q = opts[pick.value]; each = q?.each || 0; if (!q) return;
       for (const k of F) if (q[k] !== undefined) box(k).value = q[k] || '';
+      extra.set(q.charges);
       if (each) box('price').value = each * pax(); else if (q.each === 0) box('price').value = '';
       if (!box('pax').value) box('pax').value = 1;
       // An old "valid till" would go out already expired.
@@ -67,7 +75,11 @@
     });
     // A package's price is per person: it follows the number of travellers until the total is typed by hand.
     box('price').addEventListener('input', () => { each = 0; });
-    box('pax').addEventListener('input', () => { if (each) box('price').value = each * pax(); });
+    box('pax').addEventListener('input', () => { if (each) { box('price').value = each * pax(); extra.refresh(); } });
+    // The customer's trip holds only the final total. When it came from their last quotation, open that one,
+    // so its charges show as charges instead of hiding inside the package price.
+    const last = (d.mine || [])[0]?.q, same = last?.charges?.length && !extra.get().length && box('dest').value === last.dest && num(box('price').value) === KmcDocs.chargeTotal(last.price, last.charges);
+    if (same) { pick.value = '0'; pick.dispatchEvent(new Event('change')); }
   }
 
   function sent(l, r, message) {

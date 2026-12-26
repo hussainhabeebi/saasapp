@@ -213,6 +213,9 @@ test('message library and settings (instalment labels, roles)', async ({ page })
   await page.locator(`[data-role="${ACC}"]`).selectOption('accounts');
   await page.locator('#roleSave').click();
   await expect(page.locator('.toast').last()).toContainText('Roles saved');
+  await page.locator('#plTerms').fill('1. Carry a valid ID.\n2. Follow the leader.'); await page.locator('#plCancel').fill('Within 7 days: no refund.');
+  await page.locator('#plSave').click(); await expect(page.locator('.toast').last()).toContainText('Terms and cancellation policy saved');
+  await page.reload(); await expect(page.locator('#plTerms')).toHaveValue('1. Carry a valid ID.\n2. Follow the leader.'); await expect(page.locator('#plCancel')).toHaveValue('Within 7 days: no refund.');
   const row = await env.DB.prepare('SELECT json FROM kmc_settings WHERE client_id=9').first();
   const s = JSON.parse(row.json);
   expect(s.instalments[0].label).toBe('Booking amount'); expect(s.roles[ACC]).toBe('accounts');
