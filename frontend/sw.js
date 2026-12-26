@@ -31,9 +31,9 @@ const API_ORIGIN = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
 // desktop dashboard (about 2 MB) only once a PC has opened it — phones never download it.
 // ecom.html (the store screens inside the desktop store workspace) joins once a PC has opened it, like
 // the dashboard — so Orders/Products open from this device at once and update in the background.
-const SHELL_PAGES = ['/m.html', '/chats.html', '/dashboard.html', '/ecom.html', '/flight-crm.html', '/scallops.html', '/kmc.html'];
+const SHELL_PAGES = ['/m.html', '/chats.html', '/dashboard.html', '/ecom.html', '/flight-crm.html', '/scallops.html', '/kmc.html', '/ecom-crm.html'];
 // The skins that open Leadvyne pages inside themselves as frames (Flight CRM, Scallops, KMC).
-const CRM_SHELLS = ['/flight-crm.html', '/scallops.html', '/kmc.html'];
+const CRM_SHELLS = ['/flight-crm.html', '/scallops.html', '/kmc.html', '/ecom-crm.html'];
 const SHELL_PRECACHE = ['/m.html', '/chats.html'];
 // The Leadvyne pages the Flight CRM (flight-crm.html) opens inside itself. Served from the device
 // like the shell pages, but only inside the CRM: its frames carry fcframe=1 in their address (as do

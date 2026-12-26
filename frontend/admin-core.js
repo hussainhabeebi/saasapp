@@ -1313,7 +1313,7 @@ function openEditModal(clientId) {
   if (accNote) accNote.style.display = accPlan ? 'block' : 'none';
   document.getElementById('e-dashboard-notice').value = NOTICE_LABELS[c.dashboard_notice] ? c.dashboard_notice : '';
   document.getElementById('e-dashboard-notice-text').value = c.dashboard_notice_text || '';
-  document.getElementById('e-custom-dashboard').value = ['flight-crm', 'scallops', 'kmc'].includes(c.custom_dashboard) ? c.custom_dashboard : '';
+  document.getElementById('e-custom-dashboard').value = ['flight-crm', 'scallops', 'kmc', 'ecom-crm'].includes(c.custom_dashboard) ? c.custom_dashboard : '';
 
   const status = document.getElementById('save-status');
   status.style.display = 'none';

@@ -47,6 +47,8 @@ import {UMRAH_SOURCE_TYPES,UMRAH_SOURCE_LABELS} from './umrah-accounting-types.j
 import {umrahAccSources,umrahAccEntries} from './umrah-accounting.js';
 import {TF_SOURCE_TYPES,TF_SOURCE_LABELS} from './travel-accounts-types.js';
 import {tfAccSources,tfAccEntries} from './travel-accounts.js';
+import {ECRM_SOURCE_TYPES,ECRM_SOURCE_LABELS} from './ecom-crm-types.js';
+import {ecrmAccSources,ecrmAccEntries} from './ecom-crm.js';
 
 /* ── Schema ── */
 export const ACC_LEDGER_SCHEMA=[
@@ -371,8 +373,8 @@ export function finalizeEntry(e, ctx){
 function entryHash(e){ return hashOf({d:e.entry_date, m:e.memo, b:e.branch, l:e.lines.map(l=>[l.account_id,l.debit,l.credit,l.party_type||'',l.party_name||'',l.description||'',l.fc_currency||'',l.fc_amount??''])}); }
 
 // Types re-derived on every sync. Anything else (manual, recurring, year_close) is materialized.
-export const DERIVED_TYPES=['invoice','receipt','collection','expense','fp_expense','vendor_bill','bill_payment','payment','opening','credit_note','note_refund','debit_note','revrec','asset_purchase','depreciation','asset_disposal','settlement','tds_receivable','tds_challan','payroll','payroll_payment',...UMRAH_SOURCE_TYPES,...TF_SOURCE_TYPES];
-export const SOURCE_LABELS={manual:'Manual journal', recurring:'Recurring journal', year_close:'Year-end close', invoice:'Invoice', receipt:'Receipt', collection:'Recurring collection', expense:'Expense', fp_expense:'Fixed expense', vendor_bill:'Vendor bill', bill_payment:'Bill payment', payment:'Payment entry', opening:'Opening balance', credit_note:'Credit note', note_refund:'Credit note refund', debit_note:'Debit note', revrec:'Revenue recognition', asset_purchase:'Asset purchase', depreciation:'Depreciation', asset_disposal:'Asset disposal', settlement:'Gateway settlement', tds_receivable:'TDS deducted by customer', tds_challan:'TDS challan', payroll:'Payroll', payroll_payment:'Salary payment', ...UMRAH_SOURCE_LABELS,...TF_SOURCE_LABELS};
+export const DERIVED_TYPES=['invoice','receipt','collection','expense','fp_expense','vendor_bill','bill_payment','payment','opening','credit_note','note_refund','debit_note','revrec','asset_purchase','depreciation','asset_disposal','settlement','tds_receivable','tds_challan','payroll','payroll_payment',...UMRAH_SOURCE_TYPES,...TF_SOURCE_TYPES,...ECRM_SOURCE_TYPES];
+export const SOURCE_LABELS={manual:'Manual journal', recurring:'Recurring journal', year_close:'Year-end close', invoice:'Invoice', receipt:'Receipt', collection:'Recurring collection', expense:'Expense', fp_expense:'Fixed expense', vendor_bill:'Vendor bill', bill_payment:'Bill payment', payment:'Payment entry', opening:'Opening balance', credit_note:'Credit note', note_refund:'Credit note refund', debit_note:'Debit note', revrec:'Revenue recognition', asset_purchase:'Asset purchase', depreciation:'Depreciation', asset_disposal:'Asset disposal', settlement:'Gateway settlement', tds_receivable:'TDS deducted by customer', tds_challan:'TDS challan', payroll:'Payroll', payroll_payment:'Salary payment', ...UMRAH_SOURCE_LABELS,...TF_SOURCE_LABELS,...ECRM_SOURCE_LABELS};
 
 // GST lines for a sales-side tax total: use the stored CGST/SGST/IGST split scaled to the exact
 // tax total (rounding lands on the last component); no split but tax present → IGST when a GST
@@ -429,7 +431,9 @@ export async function loadSources(env, clientId){
   const umrah=await umrahAccSources(env, clientId).catch(()=>null);
   // 💼 Travel Agency → Accounts (Trips money), when "Post to the books" is on (travel-accounts.js).
   const travel=await tfAccSources(env, clientId).catch(()=>null);
-  return {umrah, travel, docs, docById:idx(docs), docMeta:idx(docMeta,'doc_id'), revrec, revrecByInvoice:idx(revrec,'invoice_id'), payments, paymentById:idx(payments), payMeta:idx(payMeta,'payment_entry_id'),
+  // 🛍️ Ecom CRM skin, when "Post orders to the books" is on (ecom-crm.js).
+  const store=await ecrmAccSources(env, clientId);
+  return {umrah, travel, store, docs, docById:idx(docs), docMeta:idx(docMeta,'doc_id'), revrec, revrecByInvoice:idx(revrec,'invoice_id'), payments, paymentById:idx(payments), payMeta:idx(payMeta,'payment_entry_id'),
     expenses, approvals:idx(approvals,'expense_id'), purchaseMeta:pm, fpExpenses, collections, bills, banks, notes, assets, settlements, tdsEntries, challans, payroll, rates};
 }
 
@@ -698,6 +702,7 @@ export function buildDesiredEntries(src, ctx, settings, warnings){
   }
   if(src.umrah) out.push(...umrahAccEntries(src.umrah, ctx, party, warnings, today));
   if(src.travel) out.push(...tfAccEntries(src.travel, ctx, party, warnings, today));
+  if(src.store) out.push(...ecrmAccEntries(src.store, ctx, {party, fx, newEntry, dr, cr}));
   for(const e of out){
     finalizeEntry(e, ctx);
     if(!e.balanced) warnings.push({kind:'unbalanced', message:`${SOURCE_LABELS[e.source_type]||e.source_type} ${e.source_ref} did not balance and was skipped.`});

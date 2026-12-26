@@ -10,6 +10,7 @@ import {tuFindUses} from './template-usage.js';
 import {esaSyncOrders,esaCheckNow,esaRunCron} from './ecom-sheet-auto.js';
 import {efHandleRoute} from './ecom-forms.js';
 import {ocHandleRoute,ocSweepReviews,ocReviewHeldLeads} from './ecom-confirm.js';
+import {ecrmHandleRoute} from './ecom-crm.js';
 import {ecMode,ecSetMode,ecServe,ecDrain,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
 import {hospBotPromptBlock} from './hospitality-bot-context.js';
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
@@ -2347,7 +2348,7 @@ export function safeClient(rec){
 // refused by NocoDB, and the choice was then silently lost. A client with no D1 row keeps any
 // value the old NocoDB column still has.
 const CLIENT_DASHBOARDS_DDL=`CREATE TABLE IF NOT EXISTS client_dashboards (client_id INTEGER PRIMARY KEY, custom_dashboard TEXT NOT NULL DEFAULT '', updated_at TEXT, updated_by TEXT)`;
-const CUSTOM_DASHBOARD_VALUES=new Set(['', 'flight-crm', 'scallops', 'kmc']);
+const CUSTOM_DASHBOARD_VALUES=new Set(['', 'flight-crm', 'scallops', 'kmc', 'ecom-crm']);
 const _clientDashboardsReady=new WeakMap();
 function ensureClientDashboards(env){
   const p=onceForKey(_clientDashboardsReady, env.DB, ()=>env.DB.prepare(CLIENT_DASHBOARDS_DDL).run().catch(e=>{ _clientDashboardsReady.delete(env.DB); throw e; }));
@@ -2371,7 +2372,7 @@ async function safeClientWithDashboard(env, rec){
   }
   return out;
 }
-// POST /admin/custom-dashboard {client_id, custom_dashboard: '' | 'flight-crm' | 'scallops' | 'kmc'}
+// POST /admin/custom-dashboard {client_id, custom_dashboard: '' | 'flight-crm' | 'scallops' | 'kmc' | 'ecom-crm'}
 async function handleAdminCustomDashboardSet(request, env){
   if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
   const {client_id, custom_dashboard}=await request.json().catch(()=>({}));
@@ -2385,7 +2386,7 @@ async function handleAdminCustomDashboardSet(request, env){
   await kvDelClient(env, cid).catch(()=>{});
   return json({ok:true, client_id:cid, custom_dashboard:val});
 }
-// POST /dashboard-skin {skin: '' | 'flight-crm' | 'scallops' | 'kmc'} — the account owner / admin / general manager picks
+// POST /dashboard-skin {skin: '' | 'flight-crm' | 'scallops' | 'kmc' | 'ecom-crm'} — the account owner / admin / general manager picks
 // the account's dashboard skin from the app itself (dashboard.html profile menu, Flight CRM settings).
 // Same D1 row as Leadvyne Admin's "Custom dashboard"; everyone on the account opens that skin.
 async function handleDashboardSkinSet(request, env){
@@ -20567,6 +20568,18 @@ async function ecomFetchInsightLeads(env, where, limit){
   await reportOpsError(env, 'ecomFetchInsightLeads', new Error(lastErr||'unknown'), {where}).catch(()=>{});
   return null;
 }
+// 🛍️ Ecom CRM skin (ecom-crm.js): order money, COD, returns, costs and customer notes on top of the Ecom module.
+const ECOM_CRM_DEPS={
+  json, requireSession, getClient:(env, id)=>getClientById(env, id), isEcom:c=>isEcomEnabled(c), fullAccess:seesAllChannelLeads,
+  phoneKey:p=>ecomPhoneKey(p), isConversion:o=>ecomOrderIsConversion(o),
+  resolveTable:(env, id, kind)=>ecomResolveTable(env, String(id), kind), readOrders:(env, table, id)=>ecomReadOrderRows(env, table, id),
+  getOrder:(env, table, id, rowId)=>ecomGetOrderRow(env, table, id, rowId), visibleOrders:(env, viewer, id, rows)=>ecomVisibleOrders(env, viewer, id, rows),
+  myPhones:(env, id, me)=>ecomMyLeadPhones(env, id, me),
+  // true only when the store answered and the order isn't there.
+  orderGone:async(env, table, id, rowId)=>{ const r=await ncFetch(env, `api/v2/tables/${table}/records?where=${encodeURIComponent(`(client_id,eq,${id})~and(Id,eq,${rowId})`)}&limit=1`);
+    const d=r.ok?await r.json().catch(()=>null):null; return Array.isArray(d?.list) && !d.list.length; },
+  accountingOn:(env, id)=>isAccountingEnabled(env, id), onExpense:(env, id, expId, me)=>accLedgerOnExpenseCreated(env, id, expId, me), report:(...a)=>reportOpsError(...a),
+};
 // ✅ Confirmed orders (ecom-confirm.js): order + lead + Meta Purchase + review request in one step.
 const ECOM_CONFIRM_DEPS={
   json, requireSession, leadsTable:DEFAULT_LEADS_TABLE, ncFetch:(...a)=>ncFetch(...a), getClient:(env, id)=>getClientById(env, id),
@@ -61681,6 +61694,7 @@ export default {
       else if(url.pathname==='/ecom/forms' || url.pathname==='/ecom/forms/submissions' || url.pathname.startsWith('/forms/public/')){ res=await efHandleRoute(request, env, ECOM_FORM_DEPS, url); /* 📋 Ecom Forms — ecom-forms.js */ }
       else if(url.pathname==='/ecom/orders/from-chat' && request.method==='POST'){ res=await handleEcomOrderFromChat(request, env); }
       else if(url.pathname.startsWith('/ecom/orders/') && (res=await ocHandleRoute(request, env, ECOM_CONFIRM_DEPS, url))){ /* ✅ Confirmed + predicted orders — ecom-confirm.js */ }
+      else if(url.pathname.startsWith('/ecom-crm/') && (res=await ecrmHandleRoute(request, env, ECOM_CRM_DEPS, url))){ /* 🛍️ Ecom CRM skin — ecom-crm.js */ }
       else if(url.pathname==='/ecom/orders/insights' && request.method==='GET'){ res=await handleEcomOrdersInsights(request, env); }
       else if(url.pathname==='/ecom/orders/session' && request.method==='GET'){ res=await handleEcomOrderSession(request, env); }
       else if(url.pathname==='/ecom/orders/staff-report' && request.method==='GET'){ res=await handleEcomStaffOrderReport(request, env); }

@@ -10467,3 +10467,32 @@ n8n any more.**
   template twice), and the `leadvyne-kb-process`, `leadvyne-ecom-sheet-headers`,
   `leadvyne-ecom-sync` and `leadvyne-ecom-wa-templates` workflows. The `clientRecord.n8n_base`
   field is no longer read.
+
+## 🛍️ Ecom CRM skin (`ecom-crm.html`)
+
+A separate dashboard for online stores, switched on per account: Leadvyne Admin → Edit client →
+**Custom dashboard → Ecom CRM**, or 🎨 Dashboard skin (owner / admin). Accounts on any other skin are
+not affected, and switching back to Classic loses nothing.
+
+- **Opened inside it as they are:** Inbox (`chats.html?skin=commerce`), Orders, Products, Categories,
+  Forms, WhatsApp Shop, Offers, Reviews, Shopify, Website Sync, Store settings, Order flow
+  (`ecom.html?shell=commerce`), Campaigns, Follow-ups, Accounting, General Settings. The WhatsApp chat
+  flow (Baby Care included) is not involved.
+- **Its own pages** (`ecom-crm.js`): Dashboard, Customers, Order pipeline, Reorder reminders, Money,
+  Settings. Data: `GET /ecom-crm/data` (`cloudflare-worker/ecom-crm.js`). Tables `ecrm_*`
+  (`migrations/0159_ecom_crm.sql`; the Worker also creates them on first use).
+- **Baby details** come from what the bot remembers (`baby_profile:<client>:<phone>` in KV). They are
+  only read; what staff correct is kept in `ecrm_customers`.
+- **Who sees what:** staff see the orders and customers `/ecom/orders` already gives them, without
+  costs or profit. Costs, COD settlement, expenses and settings are for the owner and full-access roles.
+- **Profit is an estimate:** sale after refunds − product cost − courier − packing − fee − expenses.
+  "Stock purchase" expenses are left out (stock counts as each item's cost when it sells), and
+  Courier / Packing bills too when a per-order cost is set, so nothing counts twice. Today's product
+  cost is used for past orders as well.
+- **Books (off by default):** "Post store orders to the books" posts orders delivered on or after the
+  chosen date: sale on the delivery day, receipt when marked paid, return and refund
+  (`ecom_sale`, `ecom_receipt`, `ecom_return`, `ecom_refund`). The orders are copied to
+  `ecrm_book_orders` when the owner or an admin opens the skin, and the ledger reads that table. The
+  delivery day is the day the order row last changed when it is first seen as delivered; it can be
+  corrected on the order. Leave it off for stores that also invoice these orders in Accounting.
+- Recording a return does not change product stock.

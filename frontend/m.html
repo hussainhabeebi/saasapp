@@ -1054,7 +1054,7 @@ async function loadMe(){
   try{localStorage.setItem(moreKey,$('moreList').innerHTML)}catch{}
   // Leadvyne Admin → Edit client → "Custom dashboard": this client works in its own page (same as dashboard.html).
   // KMC works in this phone app (its own pages are in More → KMC).
-  {const sk={'flight-crm':'flight-crm.html','scallops':'scallops.html'}[String(c.custom_dashboard||'').trim()];if(sk&&!LV_CLASSIC){location.replace(sk);return true}}
+  {const sk={'flight-crm':'flight-crm.html','scallops':'scallops.html','ecom-crm':'ecom-crm.html'}[String(c.custom_dashboard||'').trim()];if(sk&&!LV_CLASSIC){location.replace(sk);return true}}
   if(isKmc())await loadKmc();else if(c.custom_dashboard!=null)try{localStorage.removeItem('lv_m_kmc_stages_'+clientId)}catch{}
   try{if(myEmail)localStorage.setItem('lv_me_email',myEmail)}catch{}
   try{$('recoverBtn').classList.toggle('hidden',!seesAllLeads())}catch{}
