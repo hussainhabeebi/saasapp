@@ -32,6 +32,9 @@ const ACTIVITY = [
   { id: 1, at: ago(1), actor: 'passcode', actor_name: 'Master passcode', role: 'owner', method: 'POST', path: '/admin/login', status: 200, summary: 'Signed in with the master passcode' },
 ];
 
+const MIXUPS = { ok: true, checked: 2, names: { 1: 'Moulavi <b>Travels</b>', 2: 'Aiingo Technologies' }, failed: [], channels_read: true,
+  shared: [{ kind: 'number', level: 'fail', title: 'Same WhatsApp number', label: '+91 98470 00001', fix: 'Remove it from the other.', client_ids: [1, 2] }, { kind: 'account', level: 'info', title: 'Same Chatwoot account', label: 'account 3', fix: 'Kept apart.', client_ids: [1, 2] }],
+  chats: [{ client_id: 1, from_client_id: 2, inbox_id: '135', messages: 4, chats: 1, last_at: ago(0) }] };
 async function signIn(page, { role = 'owner', email = 'boss@x.com', password = 'pw-12345678' } = {}) {
   const calls = [];
   const me = { email, name: role === 'owner' ? 'Hussain' : 'Sara', role, via: 'account' };
@@ -47,6 +50,7 @@ async function signIn(page, { role = 'owner', email = 'boss@x.com', password = '
     if (p === '/admin/me') return json({ admin: me });
     if (p.includes('/tables/mxl33bg4wi70fqj/records')) return json({ list: CLIENTS, pageInfo: { isLastPage: true } });
     if (p.includes('/tables/')) return json({ list: [] });
+    if (p === '/admin/client-mixups') return json(MIXUPS);
     if (p === '/admin/billing/overview') return json(BILLING);
     if (p === '/admin/reports/usage') return json(USAGE);
     if (p === '/admin/reports/growth') return json({ months: MONTHS });
@@ -198,4 +202,16 @@ test('a sign-in the server never answers ends with an error after the timeout', 
   await page.clock.runFor(21000);
   await expect(page.locator('#login-error')).toContainText('did not answer');
   await expect(page.locator('#btn-connect')).toHaveText('Sign in');
+});
+
+test('Tools → Client mix-ups: shared settings and mixed chats of every client, run only when asked', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const calls = await signIn(page);
+  await page.evaluate(() => uiGo('tools')); await expect(page.locator('#cl-mixups')).toBeVisible();
+  expect(calls.filter(c => c.path === '/admin/client-mixups')).toHaveLength(0);
+  await page.click('#cl-mixups'); const m = page.locator('#health-modal-body');
+  await expect(m).toContainText('2 thing(s) to look at'); await expect(m).toContainText('Moulavi <b>Travels</b> (#1) · Aiingo Technologies (#2)');
+  await expect(m.locator('[data-mix="fail"]')).toContainText('+91 98470 00001'); await expect(m).toContainText('4 message(s) in 1 chat(s)');
+  expect(await m.evaluate(e => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+  await expect(page.locator('[data-tool-stat="mixups"]')).toContainText('2 thing(s)');
 });

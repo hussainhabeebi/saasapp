@@ -3,6 +3,7 @@ import {ncCopyOpen,ncCopySettings,ncCopySaveSettings,ncCopyStart,ncCopyStop,ncCo
 import {d1Guard,d1GuardStats,d1GuardOnGiveUp,d1IsOverloaded,D1_BUSY_MESSAGE,d1LoadTake,d1LoadSize} from './d1-guard.js';
 import {isolateOnce,onceForKey} from './isolate-once.js';
 import {esoParseCsv,esoHeaders,esoNotifyKind,esoTemplateConfig,esoTemplateVars,esoPhone} from './ecom-sheet-orders.js';
+import {mixupReport,mixupSummaryLine} from './client-mixups.js';
 import {cmOwn,cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning,cmRowsWithInbox,cmCreateLocal,cmIsPendingCreate,cmPendingCreates,cmCreateDone,cmCreateFailed,cmMetaGet,cmMetaSet,cmTrusted} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
@@ -808,7 +809,7 @@ async function opsMorningReports(env, {force=false}={}){
   }
   const since=new Date(Date.now()-86400000).toISOString();
   const pf=await env.DB.prepare(`SELECT COUNT(*) AS n FROM ops_events WHERE client_id=0 AND created_at>=?`).bind(since).first().catch(()=>null);
-  const summary=opsDigestText({platformErrors:Number(pf?.n)||0, extraLines:[await cronSummaryLine(env).catch(()=>''), await d1BusySummaryLine(env).catch(()=>''), await (async()=>ncCopySummaryLine(await ncCopySettings(env), await NC_COPY_DEPS.pending(env)))().catch(()=>'')].filter(Boolean), clients:reports.map(x=>({id:x.c.Id, name:x.c.client_name||x.c.business_name||'', status:x.report?.status||'',
+  const summary=opsDigestText({platformErrors:Number(pf?.n)||0, extraLines:[await cronSummaryLine(env).catch(()=>''), await cmAll(env).then(l=>mixupReport(env, l)).then(r=>mixupSummaryLine(r)).catch(()=>''), await d1BusySummaryLine(env).catch(()=>''), await (async()=>ncCopySummaryLine(await ncCopySettings(env), await NC_COPY_DEPS.pending(env)))().catch(()=>'')].filter(Boolean), clients:reports.map(x=>({id:x.c.Id, name:x.c.client_name||x.c.business_name||'', status:x.report?.status||'',
     failed:x.report?.totals?.failed||0, warnings:x.report?.totals?.warnings||0, errors:x.errs.length}))});
   await opsSendWhatsapp(env, summary);
   let sent=0;
@@ -1117,6 +1118,13 @@ async function handleAdminBackups(request, env, url){
   const [settings, runs]=await Promise.all([bkSettings(env), bkRuns(env, 40)]);
   const last=runs[0]||null;
   return json({ok:true, configured, settings, runs, health:bkHealth(settings, last)});
+}
+
+// GET /admin/client-mixups — settings two clients share, and chats holding another client's messages (client-mixups.js).
+async function handleAdminClientMixups(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  try{ return json(await mixupReport(env, await cmAll(env))); }
+  catch(e){ return json({error:e.message||'The check could not run'}, 503); }
 }
 
 // Admin → Clients → 🔔 Alerts.
@@ -24087,8 +24095,10 @@ async function handleChatwootMessageHook(request, env){
   const accountId=String(body.account?.id||'');
   if(!accountId||!content) return json({ok:true, skipped:'no-account-or-content'});
 
-  const c=await findClientByField(env, 'chatwoot_account_id', accountId);
-  if(!c) return json({ok:true, skipped:'client-not-found'});
+  const found=await findClientByField(env, 'chatwoot_account_id', accountId);
+  if(!found) return json({ok:true, skipped:'client-not-found'});
+  // Two clients can share the account: the one whose inbox it is.
+  const c=await otherClientOfInbox(env, found, body.conversation?.inbox_id||body.inbox?.id)||found;
   const clientId=String(c.Id);
 
   if(msgType==='incoming' || msgType==='0'){
@@ -26826,6 +26836,9 @@ export function travelCrmEchoDeps(env){
     // reply was dropped while NocoDB was down.
     clientForPhoneNumberId:async pid=>{
       const has=c=>String(c?.wa_phone_id||'')===pid || parseMetaChannelCredentials(c).some(x=>String(x.wa_phone_id||'')===pid);
+      // Connected directly on one client now: theirs, even if another client's settings still name it.
+      const on=env.DB?await env.DB.prepare(`SELECT client_id FROM ip_channels WHERE wa_phone_id=? AND want=1 AND status='on' LIMIT 1`).bind(String(pid)).first().catch(()=>null):null;
+      if(on?.client_id){ const c=await getClientById(env, on.client_id).catch(()=>null); if(c) return c; }
       if(!ncIsUnhealthy()){
         const direct=await findClientByField(env, 'wa_phone_id', pid).catch(()=>null);
         if(direct) return direct;
@@ -61938,6 +61951,7 @@ export default {
       else if(url.pathname==='/admin/clients/impersonate' && request.method==='POST'){ res=await handleAdminImpersonate(request, env); }
       else if(url.pathname.startsWith('/admin/clients/users/')){ res=await handleAdminClientUsers(request, env, url.pathname.slice('/admin/clients/users/'.length)); }
       else if(url.pathname==='/admin/clients/health-run' && request.method==='POST'){ res=await handleAdminClientHealthRun(request, env); }
+      else if(url.pathname==='/admin/client-mixups' && request.method==='GET'){ res=await handleAdminClientMixups(request, env); }
       else if(url.pathname==='/admin/ops-alerts' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminOpsAlerts(request, env); }
       else if(url.pathname==='/admin/storage-report' && request.method==='GET'){ res=await handleAdminStorageReport(request, env); }
       else if(url.pathname==='/admin/leads/duplicates' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminLeadDuplicates(request, env); }
