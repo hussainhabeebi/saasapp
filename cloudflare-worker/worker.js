@@ -3,7 +3,7 @@ import {ncCopyOpen,ncCopySettings,ncCopySaveSettings,ncCopyStart,ncCopyStop,ncCo
 import {d1Guard,d1GuardStats,d1GuardOnGiveUp,d1IsOverloaded,D1_BUSY_MESSAGE,d1LoadTake,d1LoadSize} from './d1-guard.js';
 import {isolateOnce,onceForKey} from './isolate-once.js';
 import {esoParseCsv,esoHeaders,esoNotifyKind,esoTemplateConfig,esoTemplateVars,esoPhone} from './ecom-sheet-orders.js';
-import {cmOwn,cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning,cmCreateLocal,cmIsPendingCreate,cmPendingCreates,cmCreateDone,cmCreateFailed,cmMetaGet,cmMetaSet,cmTrusted} from './clients-d1.js';
+import {cmOwn,cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning,cmRowsWithInbox,cmCreateLocal,cmIsPendingCreate,cmPendingCreates,cmCreateDone,cmCreateFailed,cmMetaGet,cmMetaSet,cmTrusted} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
 import {tuFindUses} from './template-usage.js';
@@ -1819,6 +1819,44 @@ export async function findClientBySecret(env,secret){
   if(c) await kvSetClientIdBySecret(env,secret,c.Id);
   return c;
 }
+// 🔒 Whose inbox is it? Two clients can sit in one Chatwoot account, and Chatwoot sends every message
+// of an account to every webhook on it. Inbox ids are unique on a Chatwoot server, so a message (or a
+// send) for an inbox that another client has belongs to that client, whoever's link it came through
+// (Kerala Mountaineering / Nanthana, Dec 2026: each one's chat and bot got the other's messages).
+// Returns the other client's row, or null when the inbox is c's own or nobody is known to have it.
+const _inboxOwnerMemo=new Map();
+const cwBaseOf=x=>String(x?.chatwoot_base||'').trim().toLowerCase().replace(/\/+$/,'');
+export function _resetInboxOwners(){ _inboxOwnerMemo.clear(); }
+export async function otherClientOfInbox(env, c, inbox){
+  inbox=String(inbox||'');
+  if(!env?.DB||!c?.Id||!/^[1-9]\d*$/.test(inbox)||inbox===String(c.chatwoot_inbox_id||'')) return null;
+  const k=`${c.Id}:${inbox}`, hit=_inboxOwnerMemo.get(k);
+  let id=hit&&Date.now()-hit.at<5*60*1000?hit.id:null;
+  if(id===null){
+    try{
+      const others=(await cmRowsWithInbox(env, inbox)).filter(x=>String(x.Id)!==String(c.Id)&&x.active!=='No'&&cwBaseOf(x)===cwBaseOf(c));
+      const main=others.filter(x=>String(x.chatwoot_inbox_id||'')===inbox);
+      const mine=parseMetaChannelCredentials(c).some(x=>String(x.inbox_id)===inbox);
+      // Another client's main number is theirs even if its details were once saved here too.
+      let list=main.length?main:mine?[]:others;
+      if(!list.length){
+        const ch=await env.DB.prepare(`SELECT client_id FROM ip_channels WHERE inbox_id=? AND client_id<>? AND want=1 AND status='on' LIMIT 2`).bind(inbox, Number(c.Id)).all().catch(()=>null);
+        for(const r of ch?.results||[]){ const x=await getClientById(env, r.client_id); if(x&&x.active!=='No'&&cwBaseOf(x)===cwBaseOf(c)) list.push(x); }
+      }
+      id=list.length===1?Number(list[0].Id):0;
+      _inboxOwnerMemo.set(k, {id, at:Date.now()});
+    }catch(e){ console.error('[inbox-owner]', e?.message||e); return null; }
+  }
+  return id?await getClientById(env, id).catch(()=>null):null;
+}
+// The client a Chatwoot delivery is for: the one its link belongs to, unless its inbox is another's.
+async function engineClientForDelivery(env, secret, body){
+  const c=await findClientBySecret(env, secret);
+  const other=c?await otherClientOfInbox(env, c, body?.conversation?.inbox_id||body?.inbox?.id):null;
+  if(!other) return c;
+  console.warn('[inbox-owner] delivery on the link of client', c.Id, 'is for client', other.Id);
+  return other;
+}
 // A Clients-table save that went through one of the NocoDB passthroughs → merge it into the copy,
 // and drop the KV copy of the row (client_cfg:{id}, 10-minute TTL). Without the KV drop, a change
 // made in Admin → Clients (Suspend/Activate, Edit → plan tier, AI Assistant, prompt…) went to NocoDB
@@ -2194,6 +2232,8 @@ async function detectMetaCredentialFromAccessibleAccounts(env,c,inboxCredential)
   return null;
 }
 async function resolveOrDetectMetaCredentials(env,c,clientId,selector={}){
+  // Never out through another client's number: a chat mixed up earlier may still name its inbox.
+  if(selector.inbox_id&&await otherClientOfInbox(env,c,selector.inbox_id)) selector={...selector,inbox_id:String(c.chatwoot_inbox_id||'')};
   const existing=resolveMetaCredentials(c,selector);
   if(existing?.wa_token&&existing.wa_phone_id&&existing.waba_id) return existing;
   const inboxId=String(selector.inbox_id||c?.chatwoot_inbox_id||'');
@@ -5304,7 +5344,7 @@ export async function chatResolveConvId(env, c, clientId, leadId){
   const phone=String(row?.phone||lead?.Phone||'').replace(/\D/g,'');
   if(phone.length<8) return {conv_id:'', error:'This chat has no phone number to find its WhatsApp conversation.', status:404};
   if(!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token) return {conv_id:'', error:'Chatwoot is not connected for this account.', status:400};
-  const ids=await chatwootContactConversationIds(c, {Phone:phone}).catch(()=>[]);
+  const ids=await chatwootContactConversationIds(c, {Phone:phone}, env).catch(()=>[]);
   if(!ids?.length) return {conv_id:'', error:'No WhatsApp conversation with this customer yet — it links when they message you.', status:404};
   return save(ids[0], 'chatwoot');
 }
@@ -6059,14 +6099,15 @@ export function chatwootHistoryDedupe(idx, rows){
   return out;
 }
 // Every Chatwoot conversation of this lead's contact (newest first, capped), its own one included.
-async function chatwootContactConversationIds(c, lead){
+// `env`: conversations on another client's inbox (one Chatwoot account, two clients) are left out.
+async function chatwootContactConversationIds(c, lead, env=null){
   const base=`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}`, h={headers:{api_access_token:c.chatwoot_token}};
   const get=async path=>{ try{ const r=await fetch(base+path, h); return r.ok?await r.json().catch(()=>null):null; }catch(e){ return null; } };
   const ids=new Set();
   const cur=Number(lead.ConversationID)||0;
-  if(cur) ids.add(cur);
+  const foreign=async cv=>!!(env&&await otherClientOfInbox(env, c, cv?.inbox_id));
   let contactId=0;
-  if(cur) contactId=Number((await get(`/conversations/${cur}`))?.meta?.sender?.id)||0;
+  if(cur){ const cv=await get(`/conversations/${cur}`); contactId=Number(cv?.meta?.sender?.id)||0; if(!await foreign(cv)) ids.add(cur); }
   const digits=String(lead.Phone||'').replace(/\D/g,'');
   if(!contactId && digits.length>=8){
     const list=(await get(`/contacts/search?q=${encodeURIComponent(digits.slice(-10))}`))?.payload||[];
@@ -6074,7 +6115,8 @@ async function chatwootContactConversationIds(c, lead){
   }
   if(contactId){
     const convs=(await get(`/contacts/${contactId}/conversations`))?.payload||[];
-    convs.slice().sort((a,b)=>(Number(b?.last_activity_at)||0)-(Number(a?.last_activity_at)||0)).forEach(cv=>{ if(Number(cv?.id)) ids.add(Number(cv.id)); });
+    convs.sort((a,b)=>(Number(b?.last_activity_at)||0)-(Number(a?.last_activity_at)||0));
+    for(const cv of convs) if(Number(cv?.id)&&!await foreign(cv)) ids.add(Number(cv.id));
   }
   return [...ids].slice(0, CW_HISTORY_MAX_CONVS);
 }
@@ -6143,7 +6185,7 @@ export async function chatsImportChatwootHistory(env, c, clientId, lead, {force=
     claimed=await env.DB.prepare('INSERT OR IGNORE INTO lead_history_import (lead_id, at) VALUES (?,?)').bind(leadId, now).run().catch(()=>null);
     if(!claimed?.meta?.changes) return {added:0, skipped:'done'};
   }
-  const convIds=await chatwootContactConversationIds(c, lead);
+  const convIds=await chatwootContactConversationIds(c, lead, env);
   const {results}=await env.DB.prepare('SELECT role, content, ts, attachment, cw_id, sender_type FROM lead_messages WHERE lead_id=? ORDER BY ts DESC LIMIT 5000')
     .bind(leadId).all().catch(async()=>env.DB.prepare('SELECT role, content, ts, attachment FROM lead_messages WHERE lead_id=? ORDER BY ts DESC LIMIT 5000').bind(leadId).all().catch(()=>({results:[]})));
   const idx=chatwootHistoryIndex(results||[]);
@@ -42850,7 +42892,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
   // "stop replying" is the safer failure mode than "keep executing possibly-broken logic."
   if(env.ENGINE_ENABLED==='false') return json({ok:true, skipped:'engine-disabled-global'});
   if(!secret) return json({ok:true, skipped:'no-secret'});
-  const c=await findClientBySecret(env, secret);
+  const body=await request.json().catch(()=>({}));
+  const c=await engineClientForDelivery(env, secret, body);
   if(!c) return json({ok:true, skipped:'invalid-secret'});
   await voiceKeyAttach(env, c);
   // Attach D1 stock rows so engineBuildFaqSystemPrompt can reference current stock without
@@ -42875,7 +42918,6 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
   // replies that were queued while it wasn't (chatwoot-outbox.js), oldest first.
   if(await cwoHasPending(env, clientId)) await cwoDrain(env, {clientId, send:cwSendText, getClient:async()=>c, limit:10}).catch(e=>reportOpsError(env, 'chatwoot outbox drain', e, {clientId}));
 
-  const body=await request.json().catch(()=>({}));
   // Defense in depth, not the actual security boundary (the secret already is): if the payload's
   // own account id disagrees with this client's on-record chatwoot_account_id, something is
   // wrong (a misconfigured/reused webhook, most likely) — safer to drop it than guess.
@@ -46732,7 +46774,7 @@ async function engineEnsureWebhookSecret(env, c){
 // (handleEcomEnableOrderTracking) and anything a client registered by hand in Chatwoot are left
 // alone. Best-effort throughout: a failure here never blocks the caller (WhatsApp connect /
 // Settings save), it just means the webhook may need fixing by hand later.
-async function engineSyncChatwootWebhook(env, c){
+export async function engineSyncChatwootWebhook(env, c){
   if(!c.chatwoot_base||!c.chatwoot_account_id||!c.chatwoot_token||!c.chatwoot_inbox_id||!env.WORKER_BASE_URL) return;
   // Per-client kill switch (see handleEngineWebhook) — while disabled, leave this client's
   // webhooks entirely alone, so an admin can manually restore their old n8n webhook in Chatwoot
@@ -46760,6 +46802,9 @@ async function engineSyncChatwootWebhook(env, c){
     // engine_webhook_secret is ever changed by hand later; harmless no-op otherwise.
     for(const w of existingList){
       if(w.url.startsWith(engineUrlPrefix) && w.url!==engineUrl){
+        // Another client in the same Chatwoot account: that link is theirs, not an old one of ours.
+        const holder=await findClientBySecret(env, w.url.slice(engineUrlPrefix.length));
+        if(holder && String(holder.Id)!==String(c.Id)) continue;
         await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/webhooks/${w.id}`, {method:'DELETE', headers:{api_access_token:c.chatwoot_token}}).catch(()=>{});
       }
     }
@@ -54342,8 +54387,13 @@ export const IP_DEPS={
   creds:(env, c, inbox)=>resolveOrDetectMetaCredentials(env, c, c.Id, {inbox_id:inbox||c.chatwoot_inbox_id}),
   // Every WhatsApp number on the account (Settings → Channels), each handled on its own.
   // Inboxes removed from Chatwoot stay in the directory (inactive) for old chats; they are not numbers.
-  channels:async (env, c)=>(await chatsInboxDirectory(c, env)).filter(ib=>ib.channel_type==='Channel::Whatsapp'&&ib.active!==false)
-    .map(ib=>({inbox_id:String(ib.id), name:ib.name||'', display_phone:ib.phone_number||''})),
+  // Nor are another client's, listed here when two clients share one Chatwoot account.
+  channels:async (env, c)=>{
+    const out=[];
+    for(const ib of await chatsInboxDirectory(c, env)) if(ib.channel_type==='Channel::Whatsapp'&&ib.active!==false&&!await otherClientOfInbox(env, c, ib.id))
+      out.push({inbox_id:String(ib.id), name:ib.name||'', display_phone:ib.phone_number||''});
+    return out;
+  },
   // Meta rejected the stored token: read the current one from the Chatwoot WhatsApp inbox (where a
   // reconnect rotates it) and save it, then fall back to the usual lookup.
   refreshCreds:async (env, c, inbox)=>{
@@ -60798,7 +60848,7 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
   const raw=await request.text();
   let body; try{ body=JSON.parse(raw); }catch(e){ return json({error:'Invalid JSON'},400); }
   if(!env.CLIENT_UPDATES) return handleEngineWebhook(new Request(request.url,{method:'POST',headers:{'Content-Type':'application/json'},body:raw}),env,secret,ctx);
-  const c=secret?await findClientBySecret(env,secret):null;
+  const c=secret?await engineClientForDelivery(env,secret,body):null;
   if(!c) return json({ok:true,skipped:secret?'invalid-secret':'no-secret'});
   const parsed=engineParseChatwootPayload(body);
   // The customer's text goes into the CRM thread now, not only with the bot's reply. (Direct

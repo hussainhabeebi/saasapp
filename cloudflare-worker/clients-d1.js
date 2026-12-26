@@ -144,6 +144,16 @@ export async function cmRowsMentioning(env, text, limit=20){
   }catch(e){ return []; }
 }
 
+// Clients that have this Chatwoot inbox: as their main one, or among their saved WhatsApp numbers (a
+// JSON text inside the row). Throws when D1 can't answer, so "nobody" is never a guess.
+export async function cmRowsWithInbox(env, inbox){
+  const id=String(inbox||'').trim();
+  if(!/^\d+$/.test(id) || !await cmEnsure(env)) return [];
+  const {results}=await env.DB.prepare(`SELECT row_json FROM clients_mirror WHERE CAST(json_extract(row_json,'$.chatwoot_inbox_id') AS TEXT)=?1
+    OR COALESCE(json_extract(row_json,'$.meta_channel_credentials'),'') LIKE '%"inbox_id":"'||?1||'"%' LIMIT 20`).bind(id).all();
+  return (results||[]).map(r=>JSON.parse(r.row_json));
+}
+
 // Full copy of the Clients table, page by page. Rows not seen in a complete pass are removed
 // (deleted clients); an incomplete pass (NocoDB failed part-way) removes nothing.
 export async function cmSyncAll(env, {fetchPage, pageSize=100, maxPages=200}={}){
