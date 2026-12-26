@@ -28919,7 +28919,7 @@ const LT_LOCAL_TRAVEL_WORDS=[
   ['sharjah','ഷാർജ'],['dubai','ദുബാ|ദുബായ|ദുബൈ'],['abu dhabi','അബുദാബ|അബൂദബ|അബുദബ'],['kozhikode','കോഴിക്കോ|കാലിക്കറ്റ|കരിപ്പൂ'],
   ['kochi','കൊച്ചി|നെടുമ്പാശ്ശേര'],['kannur','കണ്ണൂ'],['trivandrum','തിരുവനന്തപുര|ട്രിവാൻഡ്ര'],['mumbai','മുംബൈ|ബോംബെ'],['delhi','ഡൽഹ|ദില്ലി'],
   ['chennai','ചെന്നൈ'],['bangalore','ബാംഗ്ലൂ|ബെംഗളൂരു|ബംഗളൂരു'],['hyderabad','ഹൈദരാബാ'],['doha','ദോഹ'],['muscat','മസ്കറ്റ|മസ്ക്കറ്റ'],
-  ['riyadh','റിയാദ|റിയാ‍ദ'],['jeddah','ജിദ്ദ'],['dammam','ദമ്മാ'],
+  ['bahrain','ബഹ്\u200C?റൈ|ബഹ്\u200C?റി|ബഹറൈ'],['kuwait','കുവൈ'],['riyadh','റിയാദ|റിയാ‍ദ'],['jeddah','ജിദ്ദ'],['dammam','ദമ്മാ'],
   ['january','ജനുവര'],['february','ഫെബ്രുവര'],['march','മാർച്ച'],['april','ഏപ്രി'],['may','മെയ|മേയ'],['june','ജൂൺ'],['july','ജൂലൈ'],
   ['august','ഓഗസ്റ്റ|ആഗസ്റ്റ'],['september','സെപ്റ്റംബ|സെപ്തംബ'],['october','ഒക്ടോബ'],['november','നവംബ'],['december','ഡിസംബ'],
   ['ticket','ടിക്കറ്റ|ടിക്കറ്റ്'],['flight','ഫ്ലൈറ്റ|ഫ്ളൈറ്റ|വിമാന'],['to','നിന്ന'],
@@ -29007,6 +29007,17 @@ function ltAsciiDigits(value){
     return String(code-zero);
   });
 }
+// Dates the way people type them on a phone → "18 January": "18jan", "Jan18", "18-Jan-2027",
+// "18 th January", "18th of January", "18.01.2027". A bare "18.1" is left alone (it may be a price).
+const LT_MONTH_WORD='(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const LT_DAY_MONTH_RE=new RegExp(`\\b(\\d{1,2})\\s*(st|nd|rd|th)?(?:\\s*[-/.,]\\s*|\\s+of\\s+|\\s*)(${LT_MONTH_WORD})(?:\\b|(?=\\d{4}\\b))(?:\\s*[-/.,]?\\s*(20\\d{2})\\b)?`,'gi');
+const LT_MONTH_DAY_RE=new RegExp(`\\b(${LT_MONTH_WORD})(?:\\s*[-/.,]\\s*|\\s*)(\\d{1,2})(?:\\s*(st|nd|rd|th))?\\b`,'gi');
+function ltSpelledDates(value){
+  if(!/\d/.test(value))return value;
+  return value.replace(/\b(\d{1,2})\.(\d{1,2})\.(20\d{2}|\d{2})\b/g,'$1/$2/$3')
+    .replace(LT_DAY_MONTH_RE,(m,d,th,mon,y)=>`${d}${th||''} ${mon}${y?' '+y:''}`)
+    .replace(LT_MONTH_DAY_RE,(m,mon,d,th)=>`${mon} ${d}${th||''}`);
+}
 export function ltLocalTravelText(text){
   let value=ltAsciiDigits(String(text||'').normalize('NFC'));
   if(/[\u0D00-\u0D7F]/u.test(value))for(const [pattern,en] of LT_LOCAL_TRAVEL_WORDS)value=value.replace(pattern,en);
@@ -29017,7 +29028,7 @@ export function ltLocalTravelText(text){
   // Manglish: "sharjah ninnu calicut", "kuranja ticket", "any mathi". Hinglish and other typed
   // transliterations: "dubai se delhi ticket chahiye", "chennai irunthu", "hyderabad nundi",
   // "dhaka theke", "sasta wala".
-  return value.replace(/\b(?:ninn?u|se|irun?th?u|irundhu|nundi|nunchi|theke)\b/gi,' to ').replace(/\b(?:kuranj?a|kuravu|kuranjathu|sasta|sasti|saste)\b/gi,' cheapest ')
+  return ltSpelledDates(value).replace(/\b(?:ninn?u|se|irun?th?u|irundhu|nundi|nunchi|theke)\b/gi,' to ').replace(/\b(?:kuranj?a|kuravu|kuranjathu|sasta|sasti|saste)\b/gi,' cheapest ')
     .replace(/\b(?:mathi|madhi|theek|thik)\b/gi,' ok ').replace(/\b(?:venam|venum|chahiye|chahie|chaiye|kavali|beku)\b/gi,' want ')
     .replace(/[ \t]{2,}/g,' ');
 }
@@ -29048,6 +29059,12 @@ export function ltChatFlightIntent(text){
   // told customers of agencies with live ticketing connected that tickets aren't offered.
   const flightTicket=/\b(?:flight|air|plane)\s*tickets?\b/.test(value);
   return (explicitFlight&&shopping)||travelTicket||flightTicket||((compactIataRoute||knownCityRoute)&&hasTravelDetail)||(knownCityRoute&&(explicitFlight||travelTicket));
+}
+
+// A whole flight request in one message ("Bahrain to Calicut on January 18"): the route and the
+// date are both there, so the fares can be searched straight away.
+export function ltChatCompleteFlightAsk(text){
+  return ltChatFlightIntent(text)&&!!ltParseFlightRoute(text)&&!!ltParseConversationalFlightDate(text);
 }
 
 // Travel Flow only: shorter ways of asking for flights ("flights?", "live flights", "air ticket",
@@ -29107,7 +29124,8 @@ function ltParseConversationalFlightDate(value,now=new Date()){
   // Every "word number" / "number word" pair is tried until one names a month, so "flight 24 dec"
   // is not stopped at "flight 24" (which used to return no date at all).
   const pairs=[...text.matchAll(/\b([A-Za-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?(?:[,\s]+(20\d{2}))?\b/g),...text.matchAll(/\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})(?:[,\s]+(20\d{2}))?\b/g)];
-  m=pairs.find(x=>months[String(/^[A-Za-z]/.test(x[1])?x[1]:x[2]).toLowerCase()]);
+  // The one written first wins: "18 jan 2 adults" is 18 January, not "jan 2".
+  m=pairs.sort((a,b)=>a.index-b.index).find(x=>months[String(/^[A-Za-z]/.test(x[1])?x[1]:x[2]).toLowerCase()]);
   if(m){const monthFirst=/^[A-Za-z]/.test(m[1]),month=months[String(monthFirst?m[1]:m[2]).toLowerCase()],day=Number(monthFirst?m[2]:m[1]);if(!month)return '';let y=Number(m[3]||now.getUTCFullYear()),dt=valid(y,month,day);if(dt&&!m[3]&&dt<new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate())))dt=valid(y+1,month,day);return iso(dt);}
   return ltRelativeFlightDate(text,now)?.date||'';
 }
@@ -29166,7 +29184,7 @@ export function ltRelativeFlightDate(value,now=new Date()){
 
 const LT_AIRPORT_ALIASES=[
   ['DXB',/\b(?:dubai|dxb)\b/i],['AUH',/\b(?:abu\s*dhabi|auh)\b/i],['SHJ',/\b(?:sharjah|shj)\b/i],
-  ['CCJ',/\b(?:calicut|kozhikode|ccj)\b/i],['COK',/\b(?:kochi|cochin|ernakulam|cok)\b/i],['CNN',/\b(?:kannur|cnn)\b/i],['TRV',/\b(?:trivandrum|thiruvananthapuram|trv)\b/i],
+  ['CCJ',/\b(?:calicut|kozhikode|karipp?ur|ccj)\b/i],['COK',/\b(?:kochi|cochin|ernakulam|cok)\b/i],['CNN',/\b(?:kannur|cnn)\b/i],['TRV',/\b(?:trivandrum|thiruvananthapuram|trv)\b/i],
   ['BOM',/\b(?:mumbai|bombay|bom)\b/i],['DEL',/\b(?:new\s*delhi|delhi|del)\b/i],['MAA',/\b(?:chennai|madras|maa)\b/i],['HYD',/\b(?:hyderabad|hyd)\b/i],['BLR',/\b(?:bangalore|bengaluru|blr)\b/i],
   ['DOH',/\b(?:doha|doh)\b/i],['MCT',/\b(?:muscat|mct)\b/i],['RUH',/\b(?:riyadh|ruh)\b/i],['JED',/\b(?:jeddah|jed)\b/i],['DMM',/\b(?:dammam|dmm)\b/i],
   // City names only from here on (the 3-letter codes are still read by ltAirportCodeFromText's
@@ -29181,7 +29199,7 @@ const LT_AIRPORT_ALIASES=[
   ['VNS',/\b(?:varanasi|benaras|banaras)\b/i],['GAU',/\b(?:guwahati|gauhati)\b/i],['BBI',/\bbhubaneswar\b/i],['IXC',/\bchandigarh\b/i],['NAG',/\bnagpur\b/i],
   ['IDR',/\bindore\b/i],['PAT',/\bpatna\b/i],['SXR',/\bsrinagar\b/i],['STV',/\bsurat\b/i],['BDQ',/\b(?:vadodara|baroda)\b/i],['IXB',/\bbagdogra\b/i],
   // Gulf / Middle East
-  ['KWI',/\bkuwait\b(?!\s*airways?)/i],['BAH',/\bbahrain\b/i],['MED',/\b(?:madinah|madina|medina)\b/i],['RKT',/\bras\s*al\s*khaimah\b/i],['SLL',/\bsalalah\b/i],
+  ['KWI',/\bkuwait\b(?!\s*airways?)/i],['BAH',/\b(?:bahrain|manama|muharraq)\b/i],['MED',/\b(?:madinah|madina|medina)\b/i],['RKT',/\bras\s*al\s*khaimah\b/i],['SLL',/\bsalalah\b/i],
   ['DWC',/\bal\s*maktoum\b/i],['AAN',/\bal\s*ain\b/i],['TIF',/\btaif\b/i],['AHB',/\babha\b/i],['TUU',/\btabuk\b/i],['ELQ',/\b(?:qassim|buraidah)\b/i],
   ['AMM',/\bamman\b/i],['BEY',/\bbeirut\b/i],['CAI',/\bcairo\b/i],['IST',/\bistanbul\b/i],['BGW',/\bbaghdad\b/i],['IKA',/\btehran\b/i],
   // South / South-East / East Asia
@@ -29405,6 +29423,11 @@ export function ltParseFlightRoute(value,{places=false}={}){
   let parts=text.split(/\s+to\s+|\s*→\s*/i);
   if(parts.length<2){const dash=text.split(/\s+[-–—]+\s+|(?<=\b[A-Za-z]{3})[-–—](?=[A-Za-z]{3}\b)/);if(dash.length===2)parts=dash;}
   if(parts.length<2){
+    // "BAH CCJ 18 Jan": two airport codes side by side (codes that are also English words left out).
+    for(const m of text.matchAll(/\b(?=([A-Z]{3})\s+([A-Z]{3})\b)/g)){
+      const ok=x=>!/^(?:CAN|MAN|PER|ADD|MAD)$/.test(x)&&LT_AIRPORT_ALIASES.some(([c])=>c===x);
+      if(m[1]!==m[2]&&ok(m[1])&&ok(m[2]))return {origin:m[1],destination:m[2]};
+    }
     // "ഷാർജ കോഴിക്കോട് ഫ്ലൈറ്റ്", "dubai calicut ticket": exactly two named cities, in the order
     // written, unless "from" marks the second one as the origin ("calicut from dubai").
     const found=[];
@@ -29570,11 +29593,15 @@ export function ltApplyChatFlightFilters(offers,filters){
 async function engineExtractChatFlightRequest(env,c,userText,history=[]){
   const transcript=(history||[]).slice(-8).filter(x=>x?.content).map(x=>`${x.role==='assistant'?'Assistant':'Customer'}: ${String(x.content).slice(0,500)}`).join('\n');
   const system=`Extract a flight search request from the conversation. Return JSON only with origin, destination, departure_date, return_date, trip_type, adults, children, infants, cabin, currency. Airport locations MUST be converted to three-letter IATA codes when unambiguous. Dates MUST be YYYY-MM-DD. Today is ${new Date().toISOString().slice(0,10)}. Natural dates such as "Sep 16", "16 September", and "16/09/2026" are valid; when the year is omitted, use the next occurrence that is today or in the future. Use null for missing facts and never invent a destination.`;
-  let raw=null;
-  let generated=await aiClientFirst(env,c,system,`${transcript}\nCustomer: ${userText}`,{json:true,maxOutputTokens:250,caller:'flight-extract'},
+  // The AI only fills in what the message parsers below cannot read; if it fails, the search still
+  // runs on what they did read.
+  let raw=null,generated=null;
+  try{
+  generated=await aiClientFirst(env,c,system,`${transcript}\nCustomer: ${userText}`,{json:true,maxOutputTokens:250,caller:'flight-extract'},
     async()=>await engineGeminiGenerate(env,system,`${transcript}\nCustomer: ${userText}`,{json:true,maxOutputTokens:250,caller:'flight-extract',usageClientId:c?.Id})
       ||await engineCfAiGenerate(env,system,`${transcript}\nCustomer: ${userText}`,{maxOutputTokens:250,caller:'flight-extract'}));
   if(!generated&&c?.openrouter_key) generated=await engineCallLlm(env,c,system,`${transcript}\nCustomer: ${userText}`,250);
+  }catch(e){generated=null;await reportOpsError(env,'Live ticketing chat — AI could not read the flight request',e,{clientId:c?.Id}).catch(()=>{});}
   if(generated){try{raw=JSON.parse(generated)}catch(e){try{const objectText=String(generated).match(/\{[\s\S]*\}/)?.[0];if(objectText)raw=JSON.parse(objectText)}catch(e2){}}}
   raw=raw&&typeof raw==='object'?raw:{};
   // Newest customer message first, so an older route or date never wins over a newer one.
@@ -43696,7 +43723,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // Flight questions (and an open flight search) at an agency with the live API connected are
     // answered from the live API here — before Flowvyne, the greeting intro or an industry flow can
     // reply with generic AI text. Opt-out words and requests for a person keep their normal path.
-    if(!introAction&&userText&&ltTravelFlowOn(c)
+    // With Travel Flow off, only a whole request (route + date in the message) is answered here; the
+    // rest reaches the live search further down, after the account's own flows.
+    if(!introAction&&userText&&(ltTravelFlowOn(c)||(ltLiveAgencyEnabled(c)&&ltChatCompleteFlightAsk(userText)))
       &&!ENGINE_OPT_OUT_WORDS.includes(userText.toLowerCase().trim())
       &&!/\b(?:human|agent|representative|real person|staff|manager)\b/i.test(userText)
       &&await ltLiveTicketsConnected(env,clientId)){
