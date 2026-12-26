@@ -36,23 +36,27 @@
 .kd{position:relative;box-sizing:border-box;width:100%;max-width:540px;max-height:92vh;max-height:92dvh;display:flex;flex-direction:column;background:#fff;color:#13241d;border-radius:16px;box-shadow:0 24px 60px rgba(8,28,22,.35);font:14px/1.45 Inter,system-ui,sans-serif;overflow:hidden}
 .kd *{box-sizing:border-box}.kd-h{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid #e3e9e5}.kd-h>div{flex:1;min-width:0}.kd-h b{display:block;font-size:16px}.kd-h small{color:#5b6b63;font-size:12.5px;overflow-wrap:anywhere}
 .kd-h button{width:40px;height:40px;border:0;border-radius:10px;background:#f0f3f1;font-size:16px;cursor:pointer;color:inherit}
-.kd-b{flex:1;min-height:0;overflow:auto;padding:14px 16px;display:grid;gap:12px;align-content:start}
+.kd-b{flex:1;min-height:0;overflow:auto;padding:14px 16px;display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-content:start}
 .kd-g{display:grid;grid-template-columns:1fr 1fr;gap:10px}.kd-g .w{grid-column:1/-1}.kd label{display:grid;gap:4px;font-size:12px;font-weight:600;color:#5b6b63;min-width:0}
 .kd input,.kd textarea,.kd select{width:100%;min-width:0;min-height:42px;border:1px solid #cfd8d3;border-radius:10px;padding:9px 11px;font:400 16px/1.4 Inter,system-ui,sans-serif;color:#13241d;background:#fff}
 .kd textarea.m{min-height:150px;resize:vertical}.kd-pdf{display:flex;align-items:center;gap:10px;border:1px solid #cfd8d3;border-radius:12px;padding:9px 12px;background:#f7faf8}.kd-pdf div{flex:1;min-width:0}.kd-pdf b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px}.kd-pdf small,.kd-n{color:#5b6b63;font-size:12px}
-.kd .bt{min-height:42px;border:1px solid #cfd8d3;border-radius:11px;background:#fff;color:#13241d;padding:0 14px;font:600 14px Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap}.kd .bt.go{background:#128c5e;border-color:#128c5e;color:#fff;min-height:48px;font-size:15px;flex:1 1 auto}.kd .bt:disabled{opacity:.55;cursor:default}
+.kd .bt,.kd-pv .bt{min-height:42px;border:1px solid #cfd8d3;border-radius:11px;background:#fff;color:#13241d;padding:0 14px;font:600 14px Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap}.kd .bt.go,.kd-pv .bt.go{background:#128c5e;border-color:#128c5e;color:#fff;min-height:48px;font-size:15px;flex:1 1 auto}.kd .bt:disabled{opacity:.55;cursor:default}
 .kd-e{color:#b3261e;background:#fdecea;border-radius:10px;padding:9px 11px;font-size:13px}.kd-e:empty{display:none}
 .kd-v{position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;background:#e9eeeb}.kd-v .p{flex:1;min-height:0;overflow:auto;padding:12px;-webkit-overflow-scrolling:touch}.kd-v img{display:block;width:100%;height:auto;background:#fff;border-radius:6px;box-shadow:0 2px 12px rgba(8,28,22,.18)}.kd-v .kd-f{background:#fff}
+.kd-pv{position:fixed;inset:0;z-index:9100;display:flex;flex-direction:column;background:#e9eeeb;color:#13241d;font:14px/1.45 Inter,system-ui,sans-serif}.kd-pvh{display:flex;align-items:center;gap:10px;padding:calc(8px + env(safe-area-inset-top)) 8px 8px 16px;background:#fff;border-bottom:1px solid #e3e9e5}.kd-pvh b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.kd-pvh button{width:44px;height:44px;border:0;border-radius:10px;background:#f0f3f1;font-size:16px;color:inherit}
+.kd-pv .p{flex:1;min-height:0;overflow:auto;padding:12px;-webkit-overflow-scrolling:touch}.kd-pv p{text-align:center;color:#5b6b63;margin:40px 16px}.kd-pv canvas{display:block;width:100%;height:auto;max-width:820px;margin:0 auto 12px;background:#fff;border-radius:6px;box-shadow:0 2px 12px rgba(8,28,22,.18)}.kd-pv .kd-f{background:#fff}
+.kd-to{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}.kd-to span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.kd-to button{display:flex;justify-content:space-between;gap:10px;min-height:46px;align-items:center;text-align:left;border:1px solid #cfd8d3;border-radius:11px;background:#fff;color:#13241d;padding:8px 12px;font:600 14px Inter,system-ui,sans-serif;cursor:pointer}.kd-to button small{font-weight:400;color:#5b6b63;white-space:nowrap}.kd-to .on{border-color:#128c5e;background:#e8f6ef}.kd-to:empty{display:none}
 .kd-f{display:flex;gap:8px;flex-wrap:wrap;padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid #e3e9e5}
 @media(max-width:640px){.kd-ov{align-items:flex-end;padding:0}.kd{max-width:none;border-radius:18px 18px 0 0}.kd-f .bt.go{flex:1 1 100%;order:-1}.kd-f .bt{flex:1}}`;
+  const css = () => { if (!document.getElementById('kdCss')) { const s = document.createElement('style'); s.id = 'kdCss'; s.textContent = CSS; document.head.appendChild(s); } };
   function sheet(o) {
-    if (!document.getElementById('kdCss')) { const s = document.createElement('style'); s.id = 'kdCss'; s.textContent = CSS; document.head.appendChild(s); }
+    css();
     const ov = document.createElement('div'); ov.className = 'kd-ov';
-    ov.innerHTML = `<div class="kd" role="dialog" aria-modal="true" aria-label="${esc(o.title)}"><div class="kd-h"><div><b>${esc(o.title)}</b><small>${o.phone ? `To ${esc(o.name || 'customer')} · ${esc(o.phone)}` : `${esc(o.name || 'This customer')} has no WhatsApp number — add it first`}</small></div><button type="button" data-kd="x" aria-label="Close">✕</button></div>
+    ov.innerHTML = `<div class="kd" role="dialog" aria-modal="true" aria-label="${esc(o.title)}"><div class="kd-h"><div><b>${esc(o.title)}</b><small>${o.phone ? `To ${esc(o.name || 'customer')} · ${esc(o.phone)}` : o.pick ? 'As one WhatsApp message' : `${esc(o.name || 'This customer')} has no WhatsApp number — add it first`}</small></div><button type="button" data-kd="x" aria-label="Close">✕</button></div>
       <div class="kd-b">${o.fields ? `<div class="kd-g">${o.fields}</div>` : ''}<label>Message sent with the PDF<textarea class="m" data-kd-msg maxlength="900"></textarea></label>
         <div class="kd-pdf"><span aria-hidden="true">📄</span><div><b>${esc(o.file)}</b><small>Attached to the message</small></div><button type="button" class="bt" data-kd="${o.page ? 'page' : 'pdf'}">${o.page ? 'Preview' : 'View PDF'}</button></div>
         <div class="kd-n">The message and the PDF reach the customer together. If they haven't written to you in the last 24 hours, WhatsApp allows only its approved wording, so that goes instead with a link to the PDF.</div><div class="kd-e" role="alert"></div></div>
-      <div class="kd-f"><button type="button" class="bt" data-kd="x">Cancel</button>${o.other ? `<button type="button" class="bt" data-kd="other">${esc(o.other.label)}</button>` : ''}<button type="button" class="bt go" data-kd="send" ${o.phone ? '' : 'disabled'}>💬 Send message + PDF</button></div></div>`;
+      <div class="kd-f"><button type="button" class="bt" data-kd="x">Cancel</button>${o.other ? `<button type="button" class="bt" data-kd="other">${esc(o.other.label)}</button>` : ''}<button type="button" class="bt go" data-kd="send" ${o.phone || o.pick ? '' : 'disabled'}>💬 Send message + PDF</button></div></div>`;
     document.body.appendChild(ov);
     const root = ov.firstElementChild, box = root.querySelector('[data-kd-msg]'), err = root.querySelector('.kd-e'), send = root.querySelector('[data-kd="send"]');
     let edited = false, busy = false;
@@ -82,7 +86,42 @@
     if (matchMedia('(min-width:641px)').matches) (root.querySelector('.kd-g input') || box).focus();
     return root;
   }
+  /* 📄 The PDF on screen, inside the app: a phone can't show one in a frame, and in the Android app a new
+     window or the print screen closes Leadvyne. Pages are drawn with pdf.js (vendor/pdfjs); Share hands the
+     file to any app on the phone. act = {label, run} adds a main button. */
+  const phone = () => !!window.LV_TWA || matchMedia('(max-width:640px)').matches;
+  let pdfjs = null;
+  const loadPdfjs = () => pdfjs || (pdfjs = new Promise((ok, no) => {
+    const go = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdfjs/pdf.worker.min.js?v=3.11.174'; ok(window.pdfjsLib); };
+    if (window.pdfjsLib) return go();
+    const s = document.createElement('script'); s.src = 'vendor/pdfjs/pdf.min.js?v=3.11.174'; s.onload = go; s.onerror = () => { pdfjs = null; s.remove(); no(new Error('PDF viewer unavailable')); }; document.head.appendChild(s);
+  }));
+  const save = (blob, name) => { const a = document.createElement('a'), url = URL.createObjectURL(blob); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); };
+  async function share(blob, name) {
+    const f = new File([blob], name, { type: 'application/pdf' });
+    if (navigator.canShare?.({ files: [f] })) { try { return await navigator.share({ files: [f], title: name }); } catch (e) { if (e.name === 'AbortError') return; } }
+    save(blob, name);
+  }
+  async function view(blob, name, act) {
+    css();
+    const v = document.createElement('div'); v.className = 'kd-pv'; v.setAttribute('role', 'dialog'); v.setAttribute('aria-modal', 'true'); v.setAttribute('aria-label', name);
+    v.innerHTML = `<div class="kd-pvh"><b>${esc(name)}</b><button type="button" data-v="x" aria-label="Close">✕</button></div><div class="p"><p>Opening the PDF…</p></div><div class="kd-f"><button type="button" class="bt" data-v="share">Share / save</button>${act ? `<button type="button" class="bt go" data-v="act">${esc(act.label)}</button>` : ''}</div>`;
+    const close = () => { v.remove(); document.removeEventListener('keydown', key, true); }, key = e => { if (e.key === 'Escape') { e.stopImmediatePropagation(); close(); } };
+    v.onclick = e => { const k = e.target.closest('[data-v]')?.dataset.v; if (k === 'x') close(); else if (k === 'share') share(blob, name); else if (k === 'act') { close(); act.run(); } };
+    document.body.appendChild(v); document.addEventListener('keydown', key, true);
+    const box = v.querySelector('.p');
+    try {
+      const lib = await loadPdfjs(), doc = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+      for (let n = 1; n <= doc.numPages && v.isConnected; n++) {
+        const pg = await doc.getPage(n), vp = pg.getViewport({ scale: 1 }), c = document.createElement('canvas'), scale = Math.min(2.5, (box.clientWidth - 24) * Math.min(3, devicePixelRatio || 1) / vp.width), sized = pg.getViewport({ scale });
+        c.width = sized.width; c.height = sized.height; await pg.render({ canvasContext: c.getContext('2d'), viewport: sized }).promise;
+        if (n === 1) box.innerHTML = ''; box.appendChild(c);
+      }
+      doc.destroy();
+    } catch (e) { if (!box.querySelector('canvas')) box.innerHTML = '<p>The PDF is ready, but it can\'t be shown here. Tap “Share / save” to open it.</p>'; }
+  }
   function show(blob, name) {
+    if (phone()) return void view(blob, name);
     const url = URL.createObjectURL(blob); let w = null; try { w = window.open(url, '_blank'); } catch (e) {}
     if (!w) { const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
     setTimeout(() => URL.revokeObjectURL(url), 60000);
@@ -96,5 +135,5 @@
     return d;
   }
   const sentNote = r => r?.via === 'template' ? "sent with WhatsApp's approved wording and a link to the PDF (no reply from the customer in 24 hours)" : 'sent — message and PDF together';
-  window.KmcDocs = { on, traveller, post, tag, sheet, send, sentNote };
+  window.KmcDocs = { on, traveller, post, tag, sheet, send, sentNote, phone, view };
 })();

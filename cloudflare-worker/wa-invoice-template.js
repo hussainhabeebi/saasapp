@@ -26,6 +26,13 @@ export const WA_QUOTE_TEMPLATE={
   body:'Hello {{1}}, the quotation you asked for is ready: {{2}}, total {{3}}. View and download it here: {{4}}\n\nPlease reply to this message if you have any questions.',
   example:['Ahmed','Everest Base Camp','INR 85,000','https://leadvyne-api-proxy.leadvyne.workers.dev/inv/Xk29fLq8vN3mR7tYw4pQ2a'],
 };
+// 🏔️ KMC: an itinerary PDF after the 24-hour window (kmc-docs.js).
+export const WA_ITINERARY_TEMPLATE={
+  name:'leadvyne_itinerary_link', category:'UTILITY', language:'en', table:'wa_itinerary_tpl', what:'itinerary',
+  body:'Hello {{1}}, the itinerary you asked for is ready: {{2}}. View and download it here: {{3}}\n\nPlease reply to this message if you have any questions.',
+  example:['Ahmed','Kashmir by Train, 10 nights','https://leadvyne-api-proxy.leadvyne.workers.dev/inv/Xk29fLq8vN3mR7tYw4pQ2a'],
+};
+export const waItineraryParams=({name='',trip='',link=''}={})=>[param(String(name).trim().split(/\s+/)[0],60,'there'),param(trip,100,'your trip'),param(link,500,'')];
 export const waQuoteParams=({name='',trip='',amount='',link=''}={})=>[param(String(name).trim().split(/\s+/)[0],60,'there'),param(trip,100,'your trip'),param(amount,60,'as quoted'),param(link,500,'')];
 export const waReceiptParams=({name='',receipt_no='',amount='',balance='',link=''}={})=>[param(String(name).trim().split(/\s+/)[0],60,'there'),param(receipt_no,40,'receipt'),param(amount,60,'your booking'),param(balance,60,'0'),param(link,500,'')];
 export const WA_WINDOW_MS=24*3600*1000;

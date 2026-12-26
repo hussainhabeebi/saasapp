@@ -500,7 +500,7 @@ function moreGroups(){
   // KMC (custom dashboard 'kmc'): its own pages, opened from the phone app.
   ['KMC',kmc?[
    ['#kmc:pipeline','🧭','Enquiry pipeline',true,'leads'],['#kmc:followups','⏰','Follow-ups & dues',true,'leads'],
-   ['#kmc:ledger','🧑‍🤝‍🧑','Passenger ledger',true,'leads'],['#kmc:payments','💳','Payments & receipts',true,'leads']]:[]],
+   ['tvquotes','🗺️','Itineraries & quotes',ta,'agency'],['#kmc:ledger','🧑‍🤝‍🧑','Passenger ledger',true,'leads'],['#kmc:payments','💳','Payments & receipts',true,'leads']]:[]],
   ['Work',[
    ['leads','📊','Pipeline & lead tools',true,'','view=pipeline'],
    ['humandeals','🤝','Deals',on('handover_enabled')],
@@ -513,7 +513,7 @@ function moreGroups(){
    ['bizai','🤖','AI Assistant',yes('ai_assistant_enabled')]]],
   ['Travel',travel?[
    ['travelhome','🏠','Today',true],['tvstatus','📌','Status Board',true,'leads'],['tvtrips','🎫','Trips',ta,'agency'],
-   ['departures','📅','Departures',ta,'agency'],['tvquotes','🗺️','Quotes',ta,'agency'],['tvpackages','📦','Packages',ta,'agency'],
+   ['departures','📅','Departures',ta,'agency'],['tvquotes','🗺️','Quotes',ta&&!kmc,'agency'],['tvpackages','📦','Packages',ta,'agency'],
    ['tvpkgpro','📦','Travel Packages Pro',ta&&['','yes'].includes(lc('pkg_pro_enabled')),'agency'],['tvvisa','🛂','Visa & Docs',ta,'agency'],
    ['tvumrah','🕌','Umrah',ta,'agency'],['tvumrahops','🚌','Umrah & Visa Ops',umrah,'agency'],['tvlive','✈️','Live Flights',ta,'agency'],
    ['tvmodules','🧩','Travel Modules',ta,'agency'],['tvfinance','💰','Reports & P&L',ta,'agency'],['tvaccounts','💼','Trip Accounts',ta,'agency'],

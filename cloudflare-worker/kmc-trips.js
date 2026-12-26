@@ -39,7 +39,7 @@
      GET  /kmc/export                      everything, for backup                                   admin ── */
 
 import {kmcCrmRoute, kmcCrmSchema, kmcPassengerTraveller, kmcTravellerRename, kmcReceiptPdf} from './kmc-crm.js';
-import {kmcRecipient, kmcSendPdf, kmcQuoteRoute} from './kmc-docs.js';
+import {kmcRecipient, kmcSendPdf, kmcQuoteRoute, kmcItinerarySend} from './kmc-docs.js';
 import {kmcTemplatesRoute} from './kmc-templates.js';
 import {kmcAccPost, kmcAccUndo} from './kmc-link.js';
 
@@ -531,6 +531,10 @@ export async function handleKmc(request, env, {requireSession, getClient, json, 
       return json(out.body,out.status);
     }
 
+    if(crm&&path==='/itinerary/send'&&method==='POST'){
+      const r=await kmcItinerarySend({env,c,cid,payload,body,by,crm,audit,url});
+      return json(r.body,r.status);
+    }
     if(crm&&path.startsWith('/quote/')){
       const r=await kmcQuoteRoute({env,c,cid,payload,path,method,body,by,crm,settings,nextNo,audit,url});
       if(r) return r instanceof Response?r:json(r.body,r.status);

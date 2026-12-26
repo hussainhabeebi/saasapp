@@ -107,7 +107,7 @@ import {travelSearch} from './travel-search.js';
 import {handleTravelAccounts,tfRunDaily,tfSetupBooks,tfInvoicePublic} from './travel-accounts-routes.js';
 import {handleKmc} from './kmc-trips.js';
 import {kmcOn,kmcHeld,kmcOnCustomerMessage,kmcOnCallSaved,kmcOnTagsAdded,kmcReopenLost,kmcTick,kmcTagOutcome,kmcManualHold,kmcCrmSettings,kmcDocClaim,kmcDocDone,kmcAlreadySent,kmcTraveller} from './kmc-crm.js';
-import {WA_WINDOW_MS,waInvoiceParams,waInvoiceText,waInvoiceMessage,waInvoiceTemplateState,WA_RECEIPT_TEMPLATE,waReceiptParams,WA_QUOTE_TEMPLATE,waQuoteParams,WA_INVOICE_TEMPLATE,waInvoiceTemplateNote} from './wa-invoice-template.js';
+import {WA_WINDOW_MS,waInvoiceParams,waInvoiceText,waInvoiceMessage,waInvoiceTemplateState,WA_RECEIPT_TEMPLATE,waReceiptParams,WA_ITINERARY_TEMPLATE,waItineraryParams,WA_QUOTE_TEMPLATE,waQuoteParams,WA_INVOICE_TEMPLATE,waInvoiceTemplateNote} from './wa-invoice-template.js';
 import {handleTripFile} from './trip-file.js';
 import {tfChatScan,TF_CHAT_AI_PROMPT} from './travel-accounts-chat.js';
 import {tfLoadSettings as tfLoadSettingsForScan} from './travel-accounts.js';
@@ -26489,7 +26489,7 @@ const KMC_CRM_DEPS={
     }
     const closed="WhatsApp's 24-hour window is closed for this customer. ";
     const creds=await resolveOrDetectMetaCredentials(env, c, cid, {inbox_id:lead.InboxId||''}).catch(()=>null);
-    const [T,paramsOf]={receipt:[WA_RECEIPT_TEMPLATE,waReceiptParams], invoice:[WA_INVOICE_TEMPLATE,waInvoiceParams], quotation:[WA_QUOTE_TEMPLATE,waQuoteParams]}[kind];
+    const [T,paramsOf]={receipt:[WA_RECEIPT_TEMPLATE,waReceiptParams], invoice:[WA_INVOICE_TEMPLATE,waInvoiceParams], quotation:[WA_QUOTE_TEMPLATE,waQuoteParams], itinerary:[WA_ITINERARY_TEMPLATE,waItineraryParams]}[kind];
     const tpl=await waInvoiceTemplateState(env, cid, creds, {create:true, tpl:T});
     if(tpl.status!=='APPROVED') return {ok:false, error:closed+waInvoiceTemplateNote(tpl, kind)};
     if(!env.ECOM_CATEGORY_MEDIA) return {ok:false, error:closed+'File storage is not set up for document links.'};
