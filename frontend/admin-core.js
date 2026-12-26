@@ -777,6 +777,22 @@ function renderStorage(body, d) {
   });
 }
 document.getElementById('cl-storage').addEventListener('click', () => openStorageModal());
+// ── Client mix-ups — settings two clients share, and chats holding another client's messages
+// (worker client-mixups.js). Only reads; not fetched ahead, it looks through every account's chats.
+toolDefine('mixups', { title: 'Client mix-ups', path: '/admin/client-mixups', render: renderMixups, loading: 'Checking every client…', prefetch: false, timeout: 60000,
+  stat: d => { const p = mixProblems(d), f = (d.shared || []).some(x => x.level === 'fail'); return { level: f ? 'fail' : p ? 'warn' : 'ok', text: p ? `${p} thing(s) to look at` : 'No mix-ups found' }; } });
+function mixProblems(d) { return (d.shared || []).filter(x => x.level !== 'info').length + (d.chats || []).length + (d.failed || []).length + (d.channels_read === false ? 1 : 0); }
+function renderMixups(body, d) {
+  const who = id => `${escHtml(d.names?.[id] || 'Client')} (#${id})`, n = mixProblems(d);
+  const row = (level, title, meta, text) => `<div class="check-row ${level}" data-mix="${level}">${CHECK_ICON[level]}<div class="check-main"><b>${title}</b> <span class="check-meta">${meta}</span><div class="muted small">${text}</div></div></div>`;
+  const when = t => t ? new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  const missed = [...(d.failed || []).map(id => row('warn', who(id), 'chats not checked', 'The database did not answer. Press Refresh to try again.')), ...(d.channels_read === false ? [row('warn', 'Direct WhatsApp numbers', 'not checked', 'The database did not answer. Press Refresh to try again.')] : [])];
+  body.innerHTML = row(n ? 'warn' : 'ok', n ? `${n} thing(s) to look at` : 'No mix-ups found', '', `${d.checked} active client(s) checked. This check changes nothing.`)
+    + missed.join('')
+    + `<div class="modal-section-label">Shared settings</div>` + ((d.shared || []).map(x => row(x.level === 'info' ? 'ok' : x.level, escHtml(x.title), escHtml(x.label), `${x.client_ids.map(who).join(' · ')}<br>${escHtml(x.fix)}`)).join('') || '<p class="muted small">No two clients share a number, inbox, link or lead-form page.</p>')
+    + `<div class="modal-section-label">Chats holding another client's messages</div>` + ((d.chats || []).map(x => row('warn', who(x.client_id), `${x.messages} message(s) in ${x.chats} chat(s)`, `From ${who(x.from_client_id)}, inbox ${escHtml(x.inbox_id)} · latest ${escHtml(when(x.last_at))}`)).join('') || '<p class="muted small">None found in each client\'s newest 20,000 messages.</p>');
+}
+document.getElementById('cl-mixups').addEventListener('click', () => toolOpen('mixups'));
 // ── Duplicate leads — leads of one account sharing a phone (worker lead-merge.js). Merged
 // automatically every 15 minutes; here: how many there are now, and merge them at once.
 let _dupBusy = false;
