@@ -452,3 +452,17 @@ test('typed flight details: brackets, day-only dates, return dates; flight quest
     assert.equal(r.turn.text,"Abu Dhabi (AUH) → KUT, nice 👍\nWhich date are you travelling? (and the return date if it's a round trip 🙂)");
   }finally{ globalThis.fetch=realFetch; }
 });
+
+test('Airindia: where the customer is, is not where they want to go; "uk visa" is a place', async()=>{
+  const {airWithoutHome,airPackagePick,airCatalogueAsk}=await import('./airindia-flow.js');
+  const {ltVisaMatchRows}=await import('./live-travel-wa-menu.js');
+  assert.doesNotMatch(airWithoutHome('packages from Dubai'),/Dubai/);
+  assert.doesNotMatch(airWithoutHome('we are in dubai which packages you have'),/dubai/);
+  assert.match(airWithoutHome('Dubai package'),/Dubai/);
+  assert.equal(airPackagePick([{id:1,price:50}],'package for 2 persons').asked,false);
+  assert.equal(airCatalogueAsk('cars'),'cars');
+  assert.equal(airCatalogueAsk('we will come by car'),'');
+  const V=[{title:'DUBAI Single Entry Visa',description:''}];
+  assert.equal(ltVisaMatchRows(V,'uk visa').matched,false);
+  assert.equal(ltVisaMatchRows([...V,{title:'UK Visit Visa',description:''}],'uk visa').rows.length,1);
+});

@@ -3,7 +3,7 @@ import {ncCopyOpen,ncCopySettings,ncCopySaveSettings,ncCopyStart,ncCopyStop,ncCo
 import {d1Guard,d1GuardStats,d1GuardOnGiveUp,d1IsOverloaded,D1_BUSY_MESSAGE,d1LoadTake,d1LoadSize} from './d1-guard.js';
 import {isolateOnce,onceForKey} from './isolate-once.js';
 import {esoParseCsv,esoHeaders,esoNotifyKind,esoTemplateConfig,esoTemplateVars,esoPhone} from './ecom-sheet-orders.js';
-import {cmOwn,cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning,cmCreateLocal,cmIsPendingCreate,cmPendingCreates,cmCreateDone,cmCreateFailed,cmMetaGet,cmMetaSet,cmTrusted} from './clients-d1.js';
+import {cmOwn,cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning,cmRowsWithInbox,cmCreateLocal,cmIsPendingCreate,cmPendingCreates,cmCreateDone,cmCreateFailed,cmMetaGet,cmMetaSet,cmTrusted} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
 import {tuFindUses} from './template-usage.js';
@@ -71,9 +71,9 @@ import {MTN_KMC_PACKAGES,MTN_KMC_RULES} from './mountaineers-kb.js';
 import {B2B_STYLE,B2B_STATE_TTL_MS,b2bIsStyle,b2bAgencyName,b2bNormalizeConfig,b2bConfigForSave,b2bStart,b2bPrompt,b2bAdvance,b2bDone,b2bLeadFields,b2bQualAnswers,b2bSummaryNote,b2bWelcomeText,b2bDoneText,b2bHandoverText,b2bWantsHuman,b2bIsRestart,b2bBuildAiPrompt,b2bParseAiReply,b2bLooksLikeQuestion,B2B_MAX_RETRIES,B2B_MAX_QUESTIONS,B2B_MAX_OPTIONS,B2B_DEFAULTS,b2bSheetUrl,b2bSheetHeader,b2bSheetRow,b2bSheetFindRow} from './b2b-leads-flow.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
 import {airAnswerLang,airAnswerLive,airAnswerQuestions,airAnswerSensitive,airAnswerWordings,airAnswersBlock,airCleanStyle,airLearnPrompt,airParseLearned,airParseStyle,airRankAnswers,airStylePrompt,AIR_ANSWER_LANGS,AIR_ANSWER_TTL_MS,AIR_STYLE_MIN_MESSAGES} from './airindia-learn.js';
-import {airIsQuestionLike,airWithDestinations,airHumanNote,airTripSlots,airAskNeedRows,AIR_ASK_NEED_TEXT,AIR_ASK_NEED_GAP_MS,airBuildUnderstandPrompt,airFixFlightWords,airTravelAsk,airIsKnownCode,AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airIsGreetingOnly,airChatOngoing,airGreetBack,AIR_ONGOING_MS,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,airVisaUnlistedText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airIsChatReply,AIR_BACK_REF,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
+import {AIR_PRICE_CAP,airPackagePick,airWithoutHome,airIsQuestionLike,airWithDestinations,airHumanNote,airTripSlots,airAskNeedRows,AIR_ASK_NEED_TEXT,AIR_ASK_NEED_GAP_MS,airBuildUnderstandPrompt,airFixFlightWords,airTravelAsk,airIsKnownCode,AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airIsGreetingOnly,airChatOngoing,airGreetBack,AIR_ONGOING_MS,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,airVisaUnlistedText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airIsChatReply,AIR_BACK_REF,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
-import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltVisaMatchRows,LT_VISA_KINDS,ltVisaKindAsk,LT_MENU_MAX_ROWS} from './live-travel-wa-menu.js';
+import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltTripPlaces,ltVisaMatchRows,LT_VISA_KINDS,ltVisaKindAsk,LT_MENU_MAX_ROWS} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
 import {leadDocsParse,leadDocsSend} from './lead-docs.js';
 import {leadEmailParse,leadEmailRun,leadEmailSniff,leadEmailKeyValid,leadEmailFileName,LEAD_EMAIL_FILE_MAX,LEAD_EMAIL_TYPES} from './lead-email.js';
@@ -107,7 +107,7 @@ import {travelSearch} from './travel-search.js';
 import {handleTravelAccounts,tfRunDaily,tfSetupBooks,tfInvoicePublic} from './travel-accounts-routes.js';
 import {handleKmc} from './kmc-trips.js';
 import {kmcOn,kmcHeld,kmcOnCustomerMessage,kmcOnCallSaved,kmcOnTagsAdded,kmcReopenLost,kmcTick,kmcTagOutcome,kmcManualHold,kmcCrmSettings,kmcDocClaim,kmcDocDone,kmcAlreadySent,kmcTraveller} from './kmc-crm.js';
-import {WA_WINDOW_MS,waInvoiceParams,waInvoiceText,waInvoiceMessage,waInvoiceTemplateState,WA_RECEIPT_TEMPLATE,waReceiptParams,WA_QUOTE_TEMPLATE,waQuoteParams,WA_INVOICE_TEMPLATE,waInvoiceTemplateNote} from './wa-invoice-template.js';
+import {WA_WINDOW_MS,waInvoiceParams,waInvoiceText,waInvoiceMessage,waInvoiceTemplateState,WA_RECEIPT_TEMPLATE,waReceiptParams,WA_ITINERARY_TEMPLATE,waItineraryParams,WA_QUOTE_TEMPLATE,waQuoteParams,WA_INVOICE_TEMPLATE,waInvoiceTemplateNote} from './wa-invoice-template.js';
 import {handleTripFile} from './trip-file.js';
 import {tfChatScan,TF_CHAT_AI_PROMPT} from './travel-accounts-chat.js';
 import {tfLoadSettings as tfLoadSettingsForScan} from './travel-accounts.js';
@@ -1819,6 +1819,44 @@ export async function findClientBySecret(env,secret){
   if(c) await kvSetClientIdBySecret(env,secret,c.Id);
   return c;
 }
+// 🔒 Whose inbox is it? Two clients can sit in one Chatwoot account, and Chatwoot sends every message
+// of an account to every webhook on it. Inbox ids are unique on a Chatwoot server, so a message (or a
+// send) for an inbox that another client has belongs to that client, whoever's link it came through
+// (Kerala Mountaineering / Nanthana, Dec 2026: each one's chat and bot got the other's messages).
+// Returns the other client's row, or null when the inbox is c's own or nobody is known to have it.
+const _inboxOwnerMemo=new Map();
+const cwBaseOf=x=>String(x?.chatwoot_base||'').trim().toLowerCase().replace(/\/+$/,'');
+export function _resetInboxOwners(){ _inboxOwnerMemo.clear(); }
+export async function otherClientOfInbox(env, c, inbox){
+  inbox=String(inbox||'');
+  if(!env?.DB||!c?.Id||!/^[1-9]\d*$/.test(inbox)||inbox===String(c.chatwoot_inbox_id||'')) return null;
+  const k=`${c.Id}:${inbox}`, hit=_inboxOwnerMemo.get(k);
+  let id=hit&&Date.now()-hit.at<5*60*1000?hit.id:null;
+  if(id===null){
+    try{
+      const others=(await cmRowsWithInbox(env, inbox)).filter(x=>String(x.Id)!==String(c.Id)&&x.active!=='No'&&cwBaseOf(x)===cwBaseOf(c));
+      const main=others.filter(x=>String(x.chatwoot_inbox_id||'')===inbox);
+      const mine=parseMetaChannelCredentials(c).some(x=>String(x.inbox_id)===inbox);
+      // Another client's main number is theirs even if its details were once saved here too.
+      let list=main.length?main:mine?[]:others;
+      if(!list.length){
+        const ch=await env.DB.prepare(`SELECT client_id FROM ip_channels WHERE inbox_id=? AND client_id<>? AND want=1 AND status='on' LIMIT 2`).bind(inbox, Number(c.Id)).all().catch(()=>null);
+        for(const r of ch?.results||[]){ const x=await getClientById(env, r.client_id); if(x&&x.active!=='No'&&cwBaseOf(x)===cwBaseOf(c)) list.push(x); }
+      }
+      id=list.length===1?Number(list[0].Id):0;
+      _inboxOwnerMemo.set(k, {id, at:Date.now()});
+    }catch(e){ console.error('[inbox-owner]', e?.message||e); return null; }
+  }
+  return id?await getClientById(env, id).catch(()=>null):null;
+}
+// The client a Chatwoot delivery is for: the one its link belongs to, unless its inbox is another's.
+async function engineClientForDelivery(env, secret, body){
+  const c=await findClientBySecret(env, secret);
+  const other=c?await otherClientOfInbox(env, c, body?.conversation?.inbox_id||body?.inbox?.id):null;
+  if(!other) return c;
+  console.warn('[inbox-owner] delivery on the link of client', c.Id, 'is for client', other.Id);
+  return other;
+}
 // A Clients-table save that went through one of the NocoDB passthroughs → merge it into the copy,
 // and drop the KV copy of the row (client_cfg:{id}, 10-minute TTL). Without the KV drop, a change
 // made in Admin → Clients (Suspend/Activate, Edit → plan tier, AI Assistant, prompt…) went to NocoDB
@@ -2194,6 +2232,8 @@ async function detectMetaCredentialFromAccessibleAccounts(env,c,inboxCredential)
   return null;
 }
 async function resolveOrDetectMetaCredentials(env,c,clientId,selector={}){
+  // Never out through another client's number: a chat mixed up earlier may still name its inbox.
+  if(selector.inbox_id&&await otherClientOfInbox(env,c,selector.inbox_id)) selector={...selector,inbox_id:String(c.chatwoot_inbox_id||'')};
   const existing=resolveMetaCredentials(c,selector);
   if(existing?.wa_token&&existing.wa_phone_id&&existing.waba_id) return existing;
   const inboxId=String(selector.inbox_id||c?.chatwoot_inbox_id||'');
@@ -5304,7 +5344,7 @@ export async function chatResolveConvId(env, c, clientId, leadId){
   const phone=String(row?.phone||lead?.Phone||'').replace(/\D/g,'');
   if(phone.length<8) return {conv_id:'', error:'This chat has no phone number to find its WhatsApp conversation.', status:404};
   if(!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token) return {conv_id:'', error:'Chatwoot is not connected for this account.', status:400};
-  const ids=await chatwootContactConversationIds(c, {Phone:phone}).catch(()=>[]);
+  const ids=await chatwootContactConversationIds(c, {Phone:phone}, env).catch(()=>[]);
   if(!ids?.length) return {conv_id:'', error:'No WhatsApp conversation with this customer yet — it links when they message you.', status:404};
   return save(ids[0], 'chatwoot');
 }
@@ -6059,14 +6099,15 @@ export function chatwootHistoryDedupe(idx, rows){
   return out;
 }
 // Every Chatwoot conversation of this lead's contact (newest first, capped), its own one included.
-async function chatwootContactConversationIds(c, lead){
+// `env`: conversations on another client's inbox (one Chatwoot account, two clients) are left out.
+async function chatwootContactConversationIds(c, lead, env=null){
   const base=`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}`, h={headers:{api_access_token:c.chatwoot_token}};
   const get=async path=>{ try{ const r=await fetch(base+path, h); return r.ok?await r.json().catch(()=>null):null; }catch(e){ return null; } };
   const ids=new Set();
   const cur=Number(lead.ConversationID)||0;
-  if(cur) ids.add(cur);
+  const foreign=async cv=>!!(env&&await otherClientOfInbox(env, c, cv?.inbox_id));
   let contactId=0;
-  if(cur) contactId=Number((await get(`/conversations/${cur}`))?.meta?.sender?.id)||0;
+  if(cur){ const cv=await get(`/conversations/${cur}`); contactId=Number(cv?.meta?.sender?.id)||0; if(!await foreign(cv)) ids.add(cur); }
   const digits=String(lead.Phone||'').replace(/\D/g,'');
   if(!contactId && digits.length>=8){
     const list=(await get(`/contacts/search?q=${encodeURIComponent(digits.slice(-10))}`))?.payload||[];
@@ -6074,7 +6115,8 @@ async function chatwootContactConversationIds(c, lead){
   }
   if(contactId){
     const convs=(await get(`/contacts/${contactId}/conversations`))?.payload||[];
-    convs.slice().sort((a,b)=>(Number(b?.last_activity_at)||0)-(Number(a?.last_activity_at)||0)).forEach(cv=>{ if(Number(cv?.id)) ids.add(Number(cv.id)); });
+    convs.sort((a,b)=>(Number(b?.last_activity_at)||0)-(Number(a?.last_activity_at)||0));
+    for(const cv of convs) if(Number(cv?.id)&&!await foreign(cv)) ids.add(Number(cv.id));
   }
   return [...ids].slice(0, CW_HISTORY_MAX_CONVS);
 }
@@ -6143,7 +6185,7 @@ export async function chatsImportChatwootHistory(env, c, clientId, lead, {force=
     claimed=await env.DB.prepare('INSERT OR IGNORE INTO lead_history_import (lead_id, at) VALUES (?,?)').bind(leadId, now).run().catch(()=>null);
     if(!claimed?.meta?.changes) return {added:0, skipped:'done'};
   }
-  const convIds=await chatwootContactConversationIds(c, lead);
+  const convIds=await chatwootContactConversationIds(c, lead, env);
   const {results}=await env.DB.prepare('SELECT role, content, ts, attachment, cw_id, sender_type FROM lead_messages WHERE lead_id=? ORDER BY ts DESC LIMIT 5000')
     .bind(leadId).all().catch(async()=>env.DB.prepare('SELECT role, content, ts, attachment FROM lead_messages WHERE lead_id=? ORDER BY ts DESC LIMIT 5000').bind(leadId).all().catch(()=>({results:[]})));
   const idx=chatwootHistoryIndex(results||[]);
@@ -26489,7 +26531,7 @@ const KMC_CRM_DEPS={
     }
     const closed="WhatsApp's 24-hour window is closed for this customer. ";
     const creds=await resolveOrDetectMetaCredentials(env, c, cid, {inbox_id:lead.InboxId||''}).catch(()=>null);
-    const [T,paramsOf]={receipt:[WA_RECEIPT_TEMPLATE,waReceiptParams], invoice:[WA_INVOICE_TEMPLATE,waInvoiceParams], quotation:[WA_QUOTE_TEMPLATE,waQuoteParams]}[kind];
+    const [T,paramsOf]={receipt:[WA_RECEIPT_TEMPLATE,waReceiptParams], invoice:[WA_INVOICE_TEMPLATE,waInvoiceParams], quotation:[WA_QUOTE_TEMPLATE,waQuoteParams], itinerary:[WA_ITINERARY_TEMPLATE,waItineraryParams]}[kind];
     const tpl=await waInvoiceTemplateState(env, cid, creds, {create:true, tpl:T});
     if(tpl.status!=='APPROVED') return {ok:false, error:closed+waInvoiceTemplateNote(tpl, kind)};
     if(!env.ECOM_CATEGORY_MEDIA) return {ok:false, error:closed+'File storage is not set up for document links.'};
@@ -28751,9 +28793,10 @@ async function engineBuildTravelContext(env, c, clientId){
   if(packagesTable){
     // No fields= list: the Region column only exists once an agency has saved one, and naming a
     // missing column fails the whole read.
-    const pr=await ncFetch(env, `api/v2/tables/${packagesTable}/records?where=(client_id,eq,${clientId})&limit=25`);
+    const pr=await ncFetch(env, `api/v2/tables/${packagesTable}/records?where=(client_id,eq,${clientId})&limit=100`);
     const pd=await pr.json().catch(()=>({}));
-    const pkgs=pd?.list||[];
+    // Only what customers can be offered — the lists they see leave these out too.
+    const pkgs=(pd?.list||[]).filter(p=>!/^(?:inactive|sold[_ -]?out|closed|expired|cancelled|canceled|full|unavailable|hidden|draft)$/i.test(String(p?.status||'').trim())).slice(0,40);
     const itins=pkgs.length?await taReadRecords(env,c,clientId,'itineraries'):[];
     if(pkgs.length){
       lines.push('## Travel Packages');
@@ -31948,7 +31991,7 @@ async function ltPortalListings(env,c,clientId,source,cache=new Map()){
       const kind={packages:'packages',umrah:'umrah_groups',visas:'visas',cars:'cars',group_fares:'group_fares',special_fares:'special_fares'}[source];
       const table=kind&&taResolveTable(c,kind);
       if(!table||!env.NOCODB_BASE)return [];
-      const r=await ncFetch(env,`api/v2/tables/${table}/records?where=(client_id,eq,${clientId})&limit=50`);
+      const r=await ncFetch(env,`api/v2/tables/${table}/records?where=(client_id,eq,${clientId})&limit=200`);
       if(!r.ok)return [];
       const records=(await r.json().catch(()=>({})))?.list||[];
       let outCarIds=new Set();
@@ -33167,7 +33210,10 @@ async function airAiTurn(env,c,state,text,lang,clientId=c.Id,{lastItem=null,ongo
   }
   // The agency's live catalogue (packages, Umrah groups, visas, cars, fares) — the same list the
   // normal bot answers travel questions from — so a product question is never "out of scope".
-  const catalogue=await engineBuildTravelContext(env,c,clientId).catch(()=>'');
+  // First every item's name in short, so none is lost when the details are long.
+  const cache=new Map();
+  const names=(await Promise.all(Object.keys(LT_PORTAL_SOURCES).map(async source=>(await ltPortalListings(env,c,clientId,source,cache).catch(()=>[])).map(r=>`- ${r.title}${r.description?` (${r.description})`:''}`)))).flat().join('\n').slice(0,5000);
+  const catalogue=[names?`### All item names\n${names}`:'',await engineBuildTravelContext(env,c,clientId).catch(()=>'')].filter(Boolean).join('\n\n');
   // Answers the team saved or approved (Bot Persona → 📚 Learned answers) come first.
   const team=await airTeamAnswers(env,clientId,text);
   const kb=engineSelectKb(c.kb_summary||'','QUESTION');
@@ -34584,24 +34630,38 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   // items; nothing specific → everything in that list.
   // kind ('visit' / 'change', visas only): just the Visit Visas or the Visa Change options — the
   // menu row tapped, or typed ("visa change price").
-  const catalogueTurn=async(source,{all:everything=false,kind=''}={})=>{
+  // Package rows narrowed to what was asked (airPackagePick), from the saved records.
+  const packagePick=async(rows,places=[])=>{
+    const pk=new Map((await taReadRecords(env,c,clientId,'packages').catch(()=>[])).map(p=>[taPkgId(p),p]));
+    const f=airPackagePick(rows.map(r=>{const p=pk.get(String(r.id))||{};return {id:r.id,title:r.title,region:taPackageRegion(p),nights:p.nights,price:Number(p.sell_price)>0?p.sell_price:p.base_price,destination:p.destination,keywords:p.keywords,row:r};}),flightText,{places});
+    return {...f,rows:f.rows.map(x=>x.row)};
+  };
+  const catalogueTurn=async(source,{all:everything=false,kind='',from=0}={})=>{
     const meta=LT_PORTAL_SOURCES[source];
     if(!meta)return null;
     let all=await ltPortalListings(env,c,clientId,source,new Map()).catch(()=>[]);
     const vkind=source==='visas'?(kind||(everything?'':ltVisaKindAsk(text))):'';
-    if(vkind){const only=all.filter(r=>(r.kind||'visit')===vkind);if(only.length||kind)all=only;}
+    if(vkind){const only=all.filter(r=>(r.kind||'visit')===vkind);if(only.length||kind)all=only;
+      // "Visa change" with none in the catalogue → the team, never ordinary visas under that name.
+      else if(vkind==='change')return human?handoverTurn(airVisaUnlistedText(lang)):backTurn(airVisaUnlistedText(lang));}
     if(!all.length)return null;
     const vk=LT_VISA_KINDS[vkind]||null;
-    let rows=all,matched=true,words=[];
-    if(everything){}
+    let rows=all,matched=true,words=[],missing='',sorted=false;
+    if(from&&st.list?.source===source){const at=new Map(all.map(r=>[r.id,r]));rows=(st.list.ids||[]).map(id=>at.get(id)).filter(Boolean);}
+    else if(everything){}
     else if(source==='packages'){
       const pk=await taReadRecords(env,c,clientId,'packages').catch(()=>[]);
-      const said=airWithDestinations(text),hit=taPackagesByKeyword(pk,said);
+      const said=airWithoutHome(airWithDestinations(text)),hit=taPackagesByKeyword(pk,said);
       const one=hit.length?null:taFindPackageInText(pk,said);
       const ids=new Set((hit.length?hit:one?[one]:[]).map(p=>taPkgId(p)));
       if(ids.size)rows=all.filter(r=>ids.has(r.id));
+      // "Domestic", "1 night", "under 200", "cheapest", "Kerala" → only those; none → said so.
+      const f=await packagePick(rows.length?rows:all,ids.size?[]:ltTripPlaces(said));
+      if(f.rows.length){rows=f.rows;}
+      else if(f.asked){rows=all;matched=false;missing=f.missing;}
+      sorted=f.sorted;
     }else{
-      ({rows,matched,words}=ltVisaMatchRows(all,text));
+      ({rows,matched,words}=ltVisaMatchRows(all,airWithDestinations(text)));
     }
     // A visa we don't list → "Our team will assist you soon", and the chat goes to the team
     // (no "We don't have that listed" + the whole list).
@@ -34609,14 +34669,19 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
       if(human)return handoverTurn(airVisaUnlistedText(lang));
       return backTurn(airVisaUnlistedText(lang));
     }
-    rows=(rows.length?rows:all).slice(0,10);
-    await airSave(env,clientId,phone,{...keep,t:stamp,asked:source,askedAt:stamp});
+    rows=rows.length?rows:all;
+    // WhatsApp lists hold 10 rows: the rest are behind "More".
+    const total=rows.length,start=from<total?from:0,left=total-start;
+    const list=total>10?{source,ids:rows.map(r=>r.id)}:undefined;
+    rows=rows.slice(start,start+(left>10?9:10));
+    await airSave(env,clientId,phone,{...keep,t:stamp,asked:source,askedAt:stamp,list});
     const label=source==='visas'&&matched&&words.length?words.slice(0,2).map(w=>w[0].toUpperCase()+w.slice(1)).join(' ')+' ':'';
     const noun=vk?vk.noun:meta.noun,many=vk?vk.many:noun.endsWith('s')?noun:`${noun}s`;
     const reply=!matched
-      ?`We don't have that listed 🙏 Here's what we offer 👇\nTap *View list* for details.`
-      :`${vk?vk.emoji:meta.emoji} We have ${rows.length===1?`1 ${label}${noun}`:`${rows.length} ${label}${many}`} 👇\nTap *View list* for details.`;
+      ?`We don't have ${missing?`*${missing}* packages right now`:'that listed'} 🙏 Here's what we offer 👇\nTap *View list* for details.`
+      :`${vk?vk.emoji:meta.emoji} We have ${total===1?`1 ${label}${noun}`:`${total} ${label}${many}`}${start?` (${start+1}–${start+rows.length})`:''}${sorted?', lowest price first':''} 👇\nTap *View list* for details.`;
     const options=rows.map(r=>({title:r.title,value:`${LT_PORTAL_PREFIX}${source}:${r.id}`,description:r.description}));
+    if(left>10)options.push({title:`➡️ More (${left-9})`,value:`${LT_PORTAL_PREFIX}${source}:more-${start+9}`});
     const interactive={type:'list',body:{text:reply.slice(0,1024)},action:{button:'View list',sections:[{title:engineTruncateButtonTitle(vk?vk.title:meta.label,24),
       rows:options.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24),...(o.description?{description:engineTruncateButtonTitle(o.description,72)}:{})}))}]}};
     return {turn:{...base,text:reply,serviceCategory:meta.category,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,reply,options,{interactive})}};
@@ -34656,7 +34721,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     const cache=new Map(),out=[];
     for(const source of Object.keys(LT_PORTAL_SOURCES)){
       const rows=await ltPortalListings(env,c,clientId,source,cache).catch(()=>[]);
-      for(const r of rows)out.push({source,id:r.id,title:r.title,terms:r.terms||[r.title],keywords:r.keywords||[]});
+      for(const r of rows)out.push({source,id:r.id,title:r.title,description:r.description||'',terms:r.terms||[r.title],keywords:r.keywords||[]});
     }
     return out;
   };
@@ -34666,19 +34731,29 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     if(/\b(?:flights?|tickets?|air\s*fares?)\b/i.test(flightText))return null;
     // "I will call back", "Oru meeting laan", "K" — a chat reply, not a product question.
     if(airIsChatReply(text))return null;
-    const m=airMatchCatalogue(await catalogueEntries(),text);
+    const near=text.split(/\s+/).length<=5&&!airCatalogueAsk(text)?airWithDestinations(text):text;
+    // "Dubai package" → packages only, never the Dubai visas too.
+    const said=airWithoutHome(near).replace(AIR_PRICE_CAP,' '),entries=await catalogueEntries(),want=airCatalogueAsk(text);
+    const m=(want&&airMatchCatalogue(entries.filter(e=>e.source===want),said))||airMatchCatalogue(entries,said);
     if(!m)return null;
     if(m.sure)return portalTurn(m.sure.source,m.sure.id);
+    // "Safari under 100", "cheapest farm" → only the ones that fit (all of them when none does).
+    if(m.options.length>1&&m.options.every(o=>o.source==='packages')){const f=await packagePick(m.options);if(f.rows.length)m.options=f.rows;if(f.asked&&f.rows.length===1)return portalTurn('packages',f.rows[0].id);}
     // Doubtful, while the customer is talking about an item the bot just sent ("This shows 30
     // December as the date for the trip" after the farm trip): no "Which one do you mean?" — the AI
     // reads it with the chat (strict: an answer only if it knows, else silent).
     if(keep.lastItem&&airChatOngoing(st,state.lastMsgAt)&&AIR_BACK_REF.test(text))return null;
     await airSave(env,clientId,phone,{...keep,t:stamp});
     const q=airMatchQuestion(m.options,m.typo);
-    const rows=m.options.map(o=>({title:o.title,value:`${LT_PORTAL_PREFIX}${o.source}:${o.id}`}));
-    if(rows.length<=2)rows.push({title:'📋 Menu',value:`${AIR_PREFIX}menu`});
-    const interactive=rows.length>3?{type:'list',body:{text:q},action:{button:'Choose',sections:[{title:'Did you mean',
-      rows:rows.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24)}))}]}}:null;
+    return itemsTurn(q,m.options);
+  };
+  // Catalogue items to choose from: one → buttons; more → a list with each one's place, nights and
+  // price as saved in the catalogue (buttons cut the names and show no details).
+  const itemsTurn=(q,items)=>{
+    const rows=items.slice(0,10).map(o=>({title:o.title,value:`${LT_PORTAL_PREFIX}${o.source}:${o.id}`,description:o.description||''}));
+    if(rows.length===1)rows.push({title:'📋 Menu',value:`${AIR_PREFIX}menu`});
+    const interactive=items.length>1?{type:'list',body:{text:q},action:{button:'View list',sections:[{title:'Options',
+      rows:rows.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24),...(o.description?{description:engineTruncateButtonTitle(o.description,72)}:{})}))}]}}:null;
     return {turn:{...base,text:q,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,q,rows,interactive?{interactive}:{})}};
   };
   // A route is known: what is still missing is asked, or the flights are searched.
@@ -34733,8 +34808,11 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
       }
       return backTurn(it.message||`Please tell us a little more about your ${it.title} request and our team will help you 🙂`);
     }
-    case 'portal':
+    case 'portal':{
+      const more=/^more-(\d+)$/.exec(d.id);
+      if(more){const t=await catalogueTurn(d.source,{all:true,from:Number(more[1])});if(t)return t;}
       return portalTurn(d.source,d.id);
+    }
     case 'enquire':{
       const meta=LT_PORTAL_SOURCES[d.source];
       const row=meta?(await ltPortalListings(env,c,clientId,d.source,new Map()).catch(()=>[])).find(r=>r.id===d.id):null;
@@ -34891,8 +34969,8 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
       if(src&&src!=='visas'){const t=await catalogueTurn(src);if(t)return t;}
       if(!src&&!airIsChatReply(text)&&!(keep.lastItem&&airChatOngoing(st,state.lastMsgAt)&&AIR_BACK_REF.test(text))){
         // A package named by its keywords ("Baku trip", "Kashmir honeymoon") → that package.
-        const pk=await taReadRecords(env,c,clientId,'packages').catch(()=>[]);
-        if(pk.length&&(taPackagesByKeyword(pk,text).length||taFindPackageInText(pk,text))){const t=await catalogueTurn('packages');if(t)return t;}
+        const near=airWithoutHome(text),pk=await taReadRecords(env,c,clientId,'packages').catch(()=>[]);
+        if(pk.length&&(taPackagesByKeyword(pk,near).length||taFindPackageInText(pk,near))){const t=await catalogueTurn('packages');if(t)return t;}
       }
       const ai=await airAiTurn(env,c,state,text,lang,clientId,{lastItem:keep.lastItem&&airChatOngoing(st,state.lastMsgAt)?keep.lastItem:null,ongoing:airChatOngoing(st,state.lastMsgAt)}).catch(()=>null);
       if(ai?.kind==='partner'&&airExtraOn(c,'partners')&&phone)return await airPartnerTurn(env,c,clientId,state,phone,text);
@@ -34910,9 +34988,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
         if(hit.length===1)return portalTurn(hit[0].source,hit[0].id);
         if(hit.length){
           await airSave(env,clientId,phone,{...keep,t:stamp,asked:product||hit[0].source,askedAt:stamp});
-          const q='Here\'s what we have 👇',rows=hit.map(o=>({title:o.title,value:`${LT_PORTAL_PREFIX}${o.source}:${o.id}`}));
-          const interactive=rows.length>3?{type:'list',body:{text:q},action:{button:'View list',sections:[{title:'Options',rows:rows.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24)}))}]}}:null;
-          return {turn:{...base,text:q,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,q,rows,interactive?{interactive}:{})}};
+          return itemsTurn('Here\'s what we have 👇\nTap *View list* for details.',hit);
         }
       }
       if(!src&&product&&!ai?.known&&LT_PORTAL_SOURCES[product]&&!(keep.lastItem&&airChatOngoing(st,state.lastMsgAt))){const t=await catalogueTurn(product);if(t)return t;}
@@ -42816,7 +42892,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
   // "stop replying" is the safer failure mode than "keep executing possibly-broken logic."
   if(env.ENGINE_ENABLED==='false') return json({ok:true, skipped:'engine-disabled-global'});
   if(!secret) return json({ok:true, skipped:'no-secret'});
-  const c=await findClientBySecret(env, secret);
+  const body=await request.json().catch(()=>({}));
+  const c=await engineClientForDelivery(env, secret, body);
   if(!c) return json({ok:true, skipped:'invalid-secret'});
   await voiceKeyAttach(env, c);
   // Attach D1 stock rows so engineBuildFaqSystemPrompt can reference current stock without
@@ -42841,7 +42918,6 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
   // replies that were queued while it wasn't (chatwoot-outbox.js), oldest first.
   if(await cwoHasPending(env, clientId)) await cwoDrain(env, {clientId, send:cwSendText, getClient:async()=>c, limit:10}).catch(e=>reportOpsError(env, 'chatwoot outbox drain', e, {clientId}));
 
-  const body=await request.json().catch(()=>({}));
   // Defense in depth, not the actual security boundary (the secret already is): if the payload's
   // own account id disagrees with this client's on-record chatwoot_account_id, something is
   // wrong (a misconfigured/reused webhook, most likely) — safer to drop it than guess.
@@ -46698,7 +46774,7 @@ async function engineEnsureWebhookSecret(env, c){
 // (handleEcomEnableOrderTracking) and anything a client registered by hand in Chatwoot are left
 // alone. Best-effort throughout: a failure here never blocks the caller (WhatsApp connect /
 // Settings save), it just means the webhook may need fixing by hand later.
-async function engineSyncChatwootWebhook(env, c){
+export async function engineSyncChatwootWebhook(env, c){
   if(!c.chatwoot_base||!c.chatwoot_account_id||!c.chatwoot_token||!c.chatwoot_inbox_id||!env.WORKER_BASE_URL) return;
   // Per-client kill switch (see handleEngineWebhook) — while disabled, leave this client's
   // webhooks entirely alone, so an admin can manually restore their old n8n webhook in Chatwoot
@@ -46726,6 +46802,9 @@ async function engineSyncChatwootWebhook(env, c){
     // engine_webhook_secret is ever changed by hand later; harmless no-op otherwise.
     for(const w of existingList){
       if(w.url.startsWith(engineUrlPrefix) && w.url!==engineUrl){
+        // Another client in the same Chatwoot account: that link is theirs, not an old one of ours.
+        const holder=await findClientBySecret(env, w.url.slice(engineUrlPrefix.length));
+        if(holder && String(holder.Id)!==String(c.Id)) continue;
         await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/webhooks/${w.id}`, {method:'DELETE', headers:{api_access_token:c.chatwoot_token}}).catch(()=>{});
       }
     }
@@ -54308,8 +54387,13 @@ export const IP_DEPS={
   creds:(env, c, inbox)=>resolveOrDetectMetaCredentials(env, c, c.Id, {inbox_id:inbox||c.chatwoot_inbox_id}),
   // Every WhatsApp number on the account (Settings → Channels), each handled on its own.
   // Inboxes removed from Chatwoot stay in the directory (inactive) for old chats; they are not numbers.
-  channels:async (env, c)=>(await chatsInboxDirectory(c, env)).filter(ib=>ib.channel_type==='Channel::Whatsapp'&&ib.active!==false)
-    .map(ib=>({inbox_id:String(ib.id), name:ib.name||'', display_phone:ib.phone_number||''})),
+  // Nor are another client's, listed here when two clients share one Chatwoot account.
+  channels:async (env, c)=>{
+    const out=[];
+    for(const ib of await chatsInboxDirectory(c, env)) if(ib.channel_type==='Channel::Whatsapp'&&ib.active!==false&&!await otherClientOfInbox(env, c, ib.id))
+      out.push({inbox_id:String(ib.id), name:ib.name||'', display_phone:ib.phone_number||''});
+    return out;
+  },
   // Meta rejected the stored token: read the current one from the Chatwoot WhatsApp inbox (where a
   // reconnect rotates it) and save it, then fall back to the usual lookup.
   refreshCreds:async (env, c, inbox)=>{
@@ -60764,7 +60848,7 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
   const raw=await request.text();
   let body; try{ body=JSON.parse(raw); }catch(e){ return json({error:'Invalid JSON'},400); }
   if(!env.CLIENT_UPDATES) return handleEngineWebhook(new Request(request.url,{method:'POST',headers:{'Content-Type':'application/json'},body:raw}),env,secret,ctx);
-  const c=secret?await findClientBySecret(env,secret):null;
+  const c=secret?await engineClientForDelivery(env,secret,body):null;
   if(!c) return json({ok:true,skipped:secret?'invalid-secret':'no-secret'});
   const parsed=engineParseChatwootPayload(body);
   // The customer's text goes into the CRM thread now, not only with the bot's reply. (Direct

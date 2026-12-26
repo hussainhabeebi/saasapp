@@ -516,7 +516,7 @@ export function airBuildAiPrompt({text='', answers='', agency='', mainPrompt='',
     answers?`## Answers from our team (use these first)\n${String(answers).slice(0,4500)}\nWhen one of these fits, answer with it in the team's own words — in the customer's language when a wording for it is given. Put its number in "used".`:'',
     kb?`## Knowledge base\n${clip(kb,3000)}`:'',
     style?`## How our team writes (tone only — never a source of facts, and it never overrides the rules below)\n${String(style).slice(0,900)}`:'',
-    catalogue?`## Our products (live catalogue — packages, Umrah groups, visas, cars, fares)\n${String(catalogue).replace(/\r/g,'').trim().slice(0,6000)}`:'',
+    catalogue?`## Our products (live catalogue — packages, Umrah groups, visas, cars, fares)\n${String(catalogue).replace(/\r/g,'').trim().slice(0,12000)}`:'',
     // What we sent this customer last: their follow-ups ("the date for the trip", "how much",
     // "is food included") are about this, the way a person reading the chat would take them.
     lastItem?`## What we just sent this customer (the conversation is about this)\n${clip(lastItem,2500)}\nRead the customer's latest message as being about THIS item unless they clearly name something else: "the trip", "it", "this", a date or a price they mention all refer to it. Answer from these details only.`:'',
@@ -643,8 +643,42 @@ export function airIsQuestionLike(text){
 // "Azerbaijan" is found from a Malayalam voice note.
 const AIR_DEST_NATIVE=[['Azerbaijan','അസർബൈജ|അസർബയ്ജ|അസര്ബൈജ'],['Baku','ബാക്കു|ബാകു'],['Switzerland','സ്വിറ്റ്?സ|സ്വിറ്റ്സ|സ്വിസ്'],['Georgia','ജോർജിയ|ജോർജ്ജിയ'],['Armenia','അർമേനിയ|അർമീനിയ'],['Turkey','തുർക്കി|ടർക്കി'],['Thailand','തായ്\u200c?ല[ാ]?[ൻന]|തായ്ലാ'],['Bali','ബാലി(?!ക)'],['Malaysia','മലേഷ്യ'],['Singapore','സിംഗപ്പ[ൂു]ർ'],['Maldives','മാലിദ്വീപ|മാൽഡീവ'],['Kashmir','കശ്മീ|കാശ്മീ'],['Uzbekistan','ഉസ്ബെ'],['Kazakhstan','കസാഖ|കസാക്ക'],['Vietnam','വിയറ്റ്നാ'],['Europe','യൂറോപ്'],['Egypt','ഈജിപ്'],['Sri Lanka','ശ്രീലങ്ക'],['Russia','റഷ്യ'],['Salalah','സലാല'],['Dubai','ദുബാ'],['Oman','ഒമാ[ൻന]'],['Nepal','നേപ്പാ'],['Goa','ഗോവ'],['Manali','മണാലി'],['Ooty','ഊട്ടി'],['Munnar','മൂന്നാ']]
   .map(([en,w])=>[en,new RegExp(`(?<![\\p{L}\\p{M}])(?:${w})`,'u')]);
+const AIR_THING_NATIVE=[['safari','സഫാരി|سفاري|सफारी|சஃபாரி'],['farm','ഫാം|ഫാമ|مزرعة|फार्म'],['dhow','ദൗ|ധൗ']].map(([en,w])=>[en,new RegExp(`(?<![\\p{L}\\p{M}])(?:${w})`,'u')]);
+// "We are in Dubai", "packages from Dubai": where the customer is, not where they want to go.
+export function airWithoutHome(text){
+  const P='(?:dubai|abu\\s*dhabi|sharjah|ajman|fujairah|al\\s*ain|rak|ras\\s+al\\s+khaimah|uae|oman|muscat|qatar|doha|kuwait|bahrain|saudi|riyadh|jeddah|kochi|cochin|calicut|kozhikode|trivandrum|kannur|kerala|mumbai|delhi|india)';
+  return String(text||'').replace(new RegExp(`\\b(?:from|(?:we|i)(?:\\s*[\u2019']?\\s*(?:are|am|re|m))?\\s+(?:now\\s+)?(?:in|at|from|live\\s+in|stay(?:ing)?\\s+in))\\s+${P}\\b`,'gi'),' ');
+}
+// What a package question narrows down to: domestic / international, nights or days, a top price,
+// cheapest first, or a place. rows: [{id,region,nights,price,title,destination,keywords}].
+// → {rows, sorted, asked:bool, missing:'Kerala'} (asked: something specific was asked).
+// "under 200", "below AED 500", "budget 1000" — a top price, never part of an item's name.
+export const AIR_PRICE_CAP=/\b(?:under|below|less\s+than|within|up\s*to|upto|max(?:imum)?|budget(?:\s+(?:is|of))?|not\s+more\s+than)\s*(?:aed|dhs?|inr|rs\.?|₹|usd|sar|qar|omr)?\s*(\d[\d,]{1,7})(?!\s*(?:nights?|days?|hours?|pax|persons?|people))/i;
+export function airPackagePick(rows, text, {places=[]}={}){
+  const t=airWithoutHome(text).toLowerCase(),num=v=>Number(v)>0?Number(v):0;
+  let out=[...(rows||[])],asked=false,sorted=false;
+  const keep=f=>{asked=true;out=out.filter(f);};
+  if(/\b(?:domestic|local|inside\s+uae|within\s+uae|uae\s+(?:trips?|tours?|packages?))\b/.test(t)) keep(r=>r.region==='domestic');
+  else if(/\b(?:international|abroad|foreign|outside\s+(?:uae|the\s+country|country)|overseas)\b/.test(t)) keep(r=>r.region==='international');
+  const cap=AIR_PRICE_CAP.exec(t);
+  if(cap){const m=Number(cap[1].replace(/,/g,''));keep(r=>num(r.price)&&num(r.price)<=m);}
+  const n=/\b(\d{1,2}|one|two|three|four|five|six|seven)\s*[- ]?\s*(nights?|n|days?|d)\b/.exec(t);
+  if(n){
+    const k={one:1,two:2,three:3,four:4,five:5,six:6,seven:7}[n[1]]||Number(n[1]),day=n[2][0]==='d';
+    keep(r=>{const v=num(r.nights);return day?v===k-1||(k>1&&v===k):v===k;});
+  }else if(/\b(?:day\s*trips?|same\s+day)\b/.test(t)) keep(r=>!num(r.nights));
+  const want=places.filter(p=>!/^(?:uae|emirates)$/.test(p)&&new RegExp(`\\b${p}\\b`).test(t));
+  let missing='';
+  if(want.length){
+    const hay=r=>[r.title,r.destination,r.keywords].join(' ').toLowerCase(),hit=out.filter(r=>want.some(p=>hay(r).includes(p)));
+    asked=true;out=hit;
+    if(!hit.length) missing=want[0][0].toUpperCase()+want[0].slice(1);
+  }
+  if(/\b(?:cheap(?:est|er)?|lowest|low\s+(?:price|cost|budget)|budget|less\s+price)\b/.test(t)){sorted=true;out.sort((a,b)=>(num(a.price)||1e12)-(num(b.price)||1e12));}
+  return {rows:out,sorted,asked,missing};
+}
 export function airWithDestinations(text){
-  const t=String(text||'').normalize('NFC'),add=AIR_DEST_NATIVE.filter(([,re])=>re.test(t)).map(([en])=>en);
+  const t=String(text||'').normalize('NFC'),add=[...AIR_DEST_NATIVE,...AIR_THING_NATIVE].filter(([,re])=>re.test(t)).map(([en])=>en);
   // "We're in Dubai" says where they are, not where the package should go — once another place is named.
   const go=add.length>1?add.filter(x=>x!=='Dubai'):add;
   return go.length?`${t} ${go.join(' ')}`:t;
@@ -656,7 +690,7 @@ export function airCatalogueAsk(text){
   if(/\b(?:visas?|e-?visa)\b|വിസ/.test(t)&&!/\b(?:tickets?|flights?|fares?)\b/.test(t)) return 'visas';
   if(/\bumrah?\b|\bumra\b|ഉംറ|عمرة/.test(t)) return 'umrah';
   if(/\battest(?:ation|ed)?\b|\bapostille\b/.test(t)) return 'attestation';
-  if(/\b(?:rent(?:al)?\s*(?:a\s*)?cars?|cars?\s*(?:on\s*)?rent(?:al)?|cars?\s+hire|hire\s+(?:a\s+)?car)\b/.test(t)) return 'cars';
+  if(/\b(?:rent(?:al)?\s*(?:a\s*)?cars?|cars?\s*(?:on\s*)?rent(?:al)?|cars?\s+hire|hire\s+(?:a\s+)?car)\b|^\W*(?:(?:any|need|want|i\s+(?:need|want))\s+)?(?:a\s+)?cars?(?:\s+(?:available|price|prices|rates?|list|details))?\W*$/.test(t)) return 'cars';
   if(/\b(?:group\s*fares?|group\s*tickets?)\b/.test(t)) return 'group_fares';
   if(/\b(?:special\s*fares?|offer\s*fares?|fare\s*offers?)\b/.test(t)) return 'special_fares';
   if(/\b(?:packages?|holidays?|honeymoon|tour\s*packages?)\b/.test(t)) return 'packages';
@@ -694,7 +728,7 @@ const MATCH_FILLER=new Set(('a an the and or of to in on at for from with by is 
   'pls plz please kindly details detail info information price prices rate rates cost how much what which when where any available availability '+
   'send share give tell want need like book booking about package packages tour tours trip trips holiday holidays visa visas umrah group groups fare fares '+
   'ticket tickets plan plans offer offers new hi hello sir madam bro ok okay yes no can could will would should get show more full day days night nights '+
-  'person per pax adult adults child children kid kids cheap cheapest best rent rental car cars service services '+
+  'stay stays staying person per pax adult adults child children kid kids cheap cheapest best rent rental car cars service services '+
   // Everyday chat words: "I will call back", "in a meeting", "busy now" never name a product,
   // even when an agency typed one of them into a package's keywords ("call us", "meeting point").
   'call calls calling called back later busy meeting now today tomorrow tonight morning evening time free wait waiting reach reached '+
@@ -723,9 +757,12 @@ function editDistance(a,b){
   }
   return d[a.length][b.length];
 }
+// "farms" and "farm", "safaris" and "safari" are the same word, not a misspelling.
+const mStem=w=>w.length>=5&&/[^s]s$/.test(w)?w.replace(/(?<=ss|sh|ch|x)es$|s$/,''):w;
+const sameWord=(a,b)=>a===b||mStem(a)===mStem(b);
 // 1 = the same word, 0.8 = a likely misspelling (1 edit from 4 letters, 2 from 8), else 0.
 function wordScore(w,t){
-  if(w===t) return 1;
+  if(sameWord(w,t)) return 1;
   if(w.length<4||t.length<4) return 0;
   if((w.length>=5&&t.startsWith(w))||(t.length>=5&&w.startsWith(t))) return 0.8;
   const dist=editDistance(w,t);
@@ -733,7 +770,16 @@ function wordScore(w,t){
 }
 export function airMatchCatalogue(entries, text){
   const said=[...new Set(mWords(text).filter(w=>!MATCH_FILLER.has(w)))];
-  if(!said.length) return null;
+  // Names made of everyday words ("SALALAH NEW YEAR TRIP") → by the occasion, when nothing else was said.
+  if(!said.length){
+    const has=(x,o)=>new RegExp(`(?:^| )${o}(?: |$)`).test(mNorm(x));
+    const o=['new year','year end','weekend','national day'].find(x=>has(text,x)&&!/\b(?:happy|wish(?:es|ing)?|greetings)\b/i.test(text));
+    const hit=o?(entries||[]).filter(e=>[e.title,...(e.terms||[])].some(x=>has(x,o))):[];
+    return !hit.length?null:hit.length===1?{sure:hit[0]}:{options:hit.slice(0,10),typo:false};
+  }
+  // The message is just the word (or two): "Farms", "farm house?" — then a 4-letter word of an item's
+  // name counts too, so every farm is found, not only the ones with "farm" as a keyword.
+  const minLen=said.length<=2?4:5;
   const scored=[];
   for(const e of entries||[]){
     const terms=(e.terms&&e.terms.length?e.terms:[e.title]).map(t=>mWords(t).filter(w=>!MATCH_FILLER.has(w))).filter(t=>t.length);
@@ -747,7 +793,7 @@ export function airMatchCatalogue(entries, text){
       if(!hits||!wordHit) continue;
       // A place / name word of 5+ letters said on its own ("sharjah" in "SALAM AIR SHARJAH",
       // or misspelt: "safri") is enough to be a candidate.
-      const longExact=tw.some(t=>t.length>=5&&said.includes(t));
+      const longExact=tw.some(t=>t.length>=minLen&&said.some(w=>sameWord(w,t)));
       const longFuzzy=tw.some(t=>t.length>=5&&said.some(w=>wordScore(w,t)>0));
       termBest=Math.max(termBest,sum/tw.length,longExact?0.6:longFuzzy?0.5:0);
     }
@@ -761,14 +807,14 @@ export function airMatchCatalogue(entries, text){
     }
     // Every word of its title was said (exactly): the customer named this very item.
     const titleWords=mWords(e.title).filter(w=>!MATCH_FILLER.has(w));
-    const titleFull=titleWords.length>0&&titleWords.every(t=>said.includes(t));
+    const titleFull=titleWords.length>0&&titleWords.every(t=>said.some(w=>sameWord(w,t)));
     // Words of the item's own names (title, name, destination — not the agency's free-typed
     // keywords). A match made only of keyword words is clear only when a keyword word of 5+ letters
     // ("safari", "kalba") or two of them were said exactly; otherwise the customer is asked.
     const kw=new Set((e.keywords||[]).map(k=>mNorm(k)));
     const core=new Set((e.terms&&e.terms.length?e.terms:[e.title]).filter(t=>!kw.has(mNorm(t))).concat(e.title).flatMap(t=>mWords(t)));
-    const exactWords=said.filter(w=>all.includes(w));
-    const strong=exactWords.some(w=>core.has(w)||w.length>=5)||exactWords.length>=2;
+    const exactWords=said.filter(w=>all.some(t=>sameWord(w,t)));
+    const strong=exactWords.some(w=>[...core].some(t=>sameWord(w,t))||w.length>=5)||exactWords.length>=2;
     scored.push({e,covered,exactHits,termBest,titleFull,anyFuzzy,strong});
   }
   if(!scored.length) return null;

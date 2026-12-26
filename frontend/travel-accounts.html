@@ -3,6 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- Android app (TWA) pop-up handling — inert in a normal browser, see twa.js -->
+<script src="twa.js?v=2"></script>
 <title>Leadvyne · Travel Accounts</title>
 <meta name="theme-color" content="#0369A1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -99,7 +101,7 @@ details.more>div{position:absolute;right:0;bottom:calc(100% + 6px);z-index:5;min
 <nav id="tabs" style="display:none"></nav>
 <main id="app"></main>
 <div id="ov"><div id="modal"></div></div>
-<script src="kmc-docs.js?v=3"></script>
+<script src="kmc-docs.js?v=4"></script>
 <script src="travel-kit.js?v=2"></script>
 <script>
 const WORKER_BASE='https://leadvyne-api-proxy.leadvyne.workers.dev';

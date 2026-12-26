@@ -267,7 +267,7 @@ test('Airindia: a package books through its booking link when it has one, else m
   }finally{ globalThis.fetch=realFetch; }
 });
 
-test('Airindia: near keywords, destinations and misspellings find catalogue items; doubtful → buttons', async()=>{
+test('Airindia: near keywords, destinations and misspellings find catalogue items; doubtful → a list with place and price', async()=>{
   const { engineHandleAirIndia } = await import('./worker.js');
   const DB=new D1Database(),env={DB,NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5,AIRINDIA_MEDIA_GAP_MS:0};
   const packages=[
@@ -298,7 +298,8 @@ test('Airindia: near keywords, destinations and misspellings find catalogue item
     let r=await engineHandleAirIndia(env,c,7,state,phone,'','DESERT SAFARI','text');
     assert.equal(r.turn.text,'Which one do you mean? 👇');
     await r.turn.deliver();
-    assert.deepEqual(quick.at(-1).items,['TPORTAL:packages:21','TPORTAL:packages:22','AIR:menu']);
+    assert.deepEqual(meta.at(-1).interactive.action.sections[0].rows.map(x=>x.id),['TPORTAL:packages:21','TPORTAL:packages:22']);
+    assert.match(meta.at(-1).interactive.action.sections[0].rows[0].description,/DUBAI · from AED 35/);
     // Tapping one opens it.
     r=await engineHandleAirIndia(env,c,7,state,phone,'','TPORTAL:packages:22','text');
     assert.match(r.turn.text,/^🏝️ \*DESERT SAFARI PREMIUM\*/);
@@ -325,11 +326,12 @@ test('Airindia: near keywords, destinations and misspellings find catalogue item
       await env.DB.prepare(`DELETE FROM lt_airindia_staff`).run();
     }
 
-    // A destination several items share → choose among them (buttons; a list when more than three).
+    // A destination several items share → choose among them (a list with details).
     r=await engineHandleAirIndia(env,c,7,state,phone,'','what do you have in Dubai?','text');
     assert.equal(r.turn.text,'Which one do you mean? 👇');
     await r.turn.deliver();
-    assert.deepEqual(quick.at(-1).items,['TPORTAL:packages:21','TPORTAL:packages:22','TPORTAL:visas:31']);
+    assert.deepEqual(meta.at(-1).interactive.action.sections[0].rows.map(x=>x.id),['TPORTAL:packages:21','TPORTAL:packages:22','TPORTAL:visas:31']);
+    assert.match(meta.at(-1).interactive.action.sections[0].rows[0].description,/DUBAI · from AED 35/);
 
     // A lone misspelling → "Did you mean …?"
     r=await engineHandleAirIndia(env,c,7,state,phone,'','kalbaa','text');
