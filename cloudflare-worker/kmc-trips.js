@@ -39,7 +39,7 @@
      GET  /kmc/export                      everything, for backup                                   admin ── */
 
 import {kmcCrmRoute, kmcCrmSchema, kmcPassengerTraveller, kmcTravellerRename, kmcReceiptPdf} from './kmc-crm.js';
-import {kmcRecipient, kmcSendPdf, kmcQuoteRoute, kmcItinerarySend} from './kmc-docs.js';
+import {kmcRecipient, kmcSendPdf, kmcQuoteRoute, kmcItinerarySend, kmcPolicyCheck, KMC_POLICY_MAX} from './kmc-docs.js';
 import {kmcTemplatesRoute} from './kmc-templates.js';
 import {kmcAccPost, kmcAccUndo} from './kmc-link.js';
 
@@ -63,6 +63,7 @@ export const KMC_DEFAULTS={
   tax_enabled:false, tax_label:'GST', tax_id:'', tax_rate:0, tax_note:'',
   signatory:'Authorised Signatory', receipt_footer:'This is a payment receipt for the amount received. Thank you for travelling with KMC.',
   logo_url:'',
+  terms:'', cancellation_policy:'', // printed on every quotation and itinerary (kmc-docs.js)
   instalments:KMC_DEFAULT_INSTALMENTS,
   methods:['UPI','Cash','Bank Transfer','Card','Cheque','Payment Link'],
   expense_categories:['Transport','Accommodation','Food','Guide / Porter','Permits & Fees','Equipment','Insurance','Marketing','Miscellaneous'],
@@ -88,6 +89,7 @@ export function kmcSettings(raw){
   s.tax_enabled=!!s.tax_enabled; s.tax_rate=Math.min(100,Math.max(0,m2(s.tax_rate)));
   for(const k of ['org_name','org_short','address','phone','email','website','currency','booking_prefix','receipt_prefix','tax_label','tax_id','tax_note','signatory','receipt_footer','logo_url'])
     s[k]=text(s[k], k==='address'||k==='receipt_footer'||k==='tax_note'?500:k==='logo_url'?500:120);
+  for(const k of ['terms','cancellation_policy']) s[k]=text(String(s[k]??'').replace(/\r/g,''),KMC_POLICY_MAX);
   s.currency=(s.currency||'INR').toUpperCase().slice(0,3);
   s.booking_prefix=s.booking_prefix.replace(/[^A-Za-z0-9-]/g,'').slice(0,12)||'KMC-B';
   s.receipt_prefix=s.receipt_prefix.replace(/[^A-Za-z0-9-]/g,'').slice(0,12)||'KMC-R';
@@ -301,7 +303,7 @@ export async function handleKmc(request, env, {requireSession, getClient, json, 
 
     if(path==='/settings'){
       if(method==='GET') return json({settings:role==='admin'?settings:{...settings,roles:undefined}});
-      need('settings');
+      need('settings'); kmcPolicyCheck(body.settings);
       const next=kmcSettings({...settings, ...(body.settings||{})});
       // A label can change; a key that has payments against it can't disappear.
       const used=(await env.DB.prepare(`SELECT DISTINCT instalment FROM kmc_payments WHERE client_id=?`).bind(cid).all()).results?.map(r=>r.instalment)||[];
@@ -309,7 +311,7 @@ export async function handleKmc(request, env, {requireSession, getClient, json, 
       if(missing.length) throw err(400,`An instalment that already has payments can be renamed but not removed (${missing.join(', ')}).`);
       await env.DB.prepare(`INSERT INTO kmc_settings (client_id, json, updated_at, updated_by) VALUES (?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET json=excluded.json, updated_at=excluded.updated_at, updated_by=excluded.updated_by`)
         .bind(cid,JSON.stringify(next),nowIso(),by).run();
-      await audit(env,cid,'settings',null,'update',diff(settings,next,['org_name','currency','booking_prefix','receipt_prefix','tax_enabled','tax_label','tax_id','tax_rate','cooldown_hours','rules_paused']),by);
+      await audit(env,cid,'settings',null,'update',diff(settings,next,['org_name','currency','booking_prefix','receipt_prefix','tax_enabled','tax_label','tax_id','tax_rate','cooldown_hours','rules_paused','terms','cancellation_policy']),by);
       return json({ok:true, settings:next});
     }
 

@@ -16,6 +16,7 @@ async function open(page, { width = 390, kmc = true, answers = [] } = {}) {
     const url = new URL(route.request().url());
     if (url.host === 'app.test') return route.fulfill({ path: path.join(ROOT, url.pathname) }).catch(() => route.abort());
     if (url.pathname === '/kmc/traveller') return route.fulfill({ json: { traveller_no: 'KMC-T-00001' } });
+    if (url.pathname === '/kmc/settings') return route.fulfill({ json: { settings: { terms: '', cancellation_policy: '' } } });
     if (url.pathname === '/kmc/itinerary/send') { sends.push(route.request().postDataJSON()); const a = answers.shift(); return route.fulfill(a || { json: { ok: true, via: 'chat' } }); }
     if (url.pathname.includes('/api/v2/')) return route.fulfill({ json: route.request().method() === 'PATCH' ? {} : { Id: 7, itin_number_seq: 5, list: [] } });
     return route.abort();

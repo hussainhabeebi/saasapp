@@ -174,3 +174,22 @@ test('Home for a coordinator: their trips and payment status, no amounts or paym
   await expect(page.locator('#homeTrips tbody tr')).toContainText('1 part · 1 not paid'); await expect(page.locator('#homeTrips')).not.toContainText('₹');
   await expect(page.locator('#homeDesk')).toHaveCount(0); await expect(page.locator('#page-dashboard [data-act="newPay"], #page-dashboard [data-act="updPay"]')).toHaveCount(0);
 });
+
+test('Inbox quotation: additional charges in the sheet, the message, the PDF and the trip; the last one opens with them', async ({ page }) => {
+  const { sent, filed, errors } = await server(page); await page.setViewportSize(PHONE);
+  await page.goto(file('chats.html') + '?client=9&token=t&skin=m', { waitUntil: 'domcontentloaded' }); await page.waitForFunction(() => window.lvKmcQuote && window.KmcDocs);
+  await page.locator('#list .contact', { hasText: 'Asha' }).click();
+  await page.waitForFunction(() => typeof current !== 'undefined' && current); await page.evaluate(() => { window.lvKmcQuoteStart = () => ({ dest: 'Rajasthan 6D', price: 20000, cur: 'INR' }); lvKmcQuote(); });
+  const kd = page.getByRole('dialog', { name: 'Send a quotation' }), send = kd.getByRole('button', { name: 'Send message + PDF' });
+  for (const [i, [n, k, m]] of [['First-class train upgrade', 'add', 2000], ['Pichola boat ride', 'add', 500], ['One-way flight only', 'deduct', 3000]].entries()) {
+    await kd.getByRole('button', { name: 'Add charge' }).click(); const r = kd.locator('.kc-r').nth(i); await r.locator('.kc-n').fill(n); await r.locator('.kc-k').selectOption(k); await r.locator('.kc-m').fill(String(m)); }
+  await expect(kd.locator('.kc-s')).toHaveText('Package price INR 20,000 → Final total INR 19,500'); expect(await kd.locator('.kd-b').evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
+  await expect(kd.locator('[data-kd-msg]')).toHaveValue(/Package price: ₹20,000\n\+ First-class train upgrade: ₹2,000[\s\S]*Final total: \*₹19,500\*/);
+  await kd.locator('.kc-m').first().fill(''); await send.click(); await expect(kd.locator('.kd-e')).toContainText('Add the amount for "First-class train upgrade"'); expect(sent).toHaveLength(0);
+  await kd.locator('.kc-m').first().fill('2000'); await send.click(); await expect(kd).toHaveCount(0);
+  expect(sent[0].pdf).toMatch(/Rs\. 20,000[\s\S]*First-class train upgrade[\s\S]*Rs\. 19,500/); expect(filed[0].sell_price).toBe(19500);
+  // The trip now says 19,500: the sheet opens the sent quotation instead of taking that as the package price.
+  await page.evaluate(() => { window.lvKmcQuoteStart = () => ({ dest: 'Rajasthan 6D', price: 19500, cur: 'INR' }); lvKmcQuote(); });
+  await expect(kd.locator('.kc-r')).toHaveCount(3); await expect(kd.locator('.q-price')).toHaveValue('20000'); await kd.locator('.kc-x').nth(2).click(); await expect(kd.locator('.kc-s')).toContainText('22,500');
+  expect(errors).toEqual([]);
+});

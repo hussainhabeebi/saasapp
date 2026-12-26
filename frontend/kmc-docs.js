@@ -32,7 +32,10 @@
           other?: {label, run(message, root)}, done?(result, message), page?(root)}  — preview gives the PDF as a
      Blob; page gives the same page as an SVG string, shown inside the sheet (a phone can't show a PDF there). */
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const CSS = `.kd-ov{position:fixed;inset:0;z-index:9000;background:rgba(8,28,22,.5);display:flex;align-items:center;justify-content:center;padding:14px}
+  const CSS = `.kc{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:4px 0 10px}.kc-t{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline;font-size:13px}.kc-t small{font-weight:400;opacity:.75}.kc-l{display:grid;gap:8px}.kc-l:empty,.kc-s:empty{display:none}
+.kc-r{display:grid;grid-template-columns:minmax(0,1fr) 104px 120px 42px;gap:8px}.kc-r>*{min-width:0}.kc .kc-x,.kc .kc-a{min-height:42px;border:1px solid #cfd8d3;border-radius:10px;background:transparent;color:inherit;font:600 14px Inter,system-ui,sans-serif;cursor:pointer}.kc .kc-a{justify-self:start;padding:0 14px}.kc-s{font-size:13px;font-weight:700}
+@media(max-width:640px){.kc-r{grid-template-columns:104px minmax(0,1fr) 42px;padding-bottom:10px;border-bottom:1px solid #cfd8d3}.kc-r .kc-n{grid-column:1/-1}}
+.kd-ov{position:fixed;inset:0;z-index:9000;background:rgba(8,28,22,.5);display:flex;align-items:center;justify-content:center;padding:14px}
 .kd{position:relative;box-sizing:border-box;width:100%;max-width:540px;max-height:92vh;max-height:92dvh;display:flex;flex-direction:column;background:#fff;color:#13241d;border-radius:16px;box-shadow:0 24px 60px rgba(8,28,22,.35);font:14px/1.45 Inter,system-ui,sans-serif;overflow:hidden}
 .kd *{box-sizing:border-box}.kd-h{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid #e3e9e5}.kd-h>div{flex:1;min-width:0}.kd-h b{display:block;font-size:16px}.kd-h small{color:#5b6b63;font-size:12.5px;overflow-wrap:anywhere}
 .kd-h button{width:40px;height:40px;border:0;border-radius:10px;background:#f0f3f1;font-size:16px;cursor:pointer;color:inherit}
@@ -48,6 +51,81 @@
 .kd-to{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}.kd-to span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.kd-to button{display:flex;justify-content:space-between;gap:10px;min-height:46px;align-items:center;text-align:left;border:1px solid #cfd8d3;border-radius:11px;background:#fff;color:#13241d;padding:8px 12px;font:600 14px Inter,system-ui,sans-serif;cursor:pointer}.kd-to button small{font-weight:400;color:#5b6b63;white-space:nowrap}.kd-to .on{border-color:#128c5e;background:#e8f6ef}.kd-to:empty{display:none}
 .kd-f{display:flex;gap:8px;flex-wrap:wrap;padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid #e3e9e5}
 @media(max-width:640px){.kd-ov{align-items:flex-end;padding:0}.kd{max-width:none;border-radius:18px 18px 0 0}.kd-f .bt.go{flex:1 1 100%;order:-1}.kd-f .bt{flex:1}}`;
+  /* ➕ Additional charges: this customer's extras or deductions on a quotation or an itinerary. The package
+     price itself never changes. A list is [{name, amount, type: 'add' | 'deduct'}]; an itinerary keeps it as JSON. */
+  const cents = n => Math.round((Number(n) || 0) * 100) / 100;
+  function chargeList(raw) {
+    let a = raw; if (typeof a === 'string') try { a = JSON.parse(a || '[]'); } catch (e) { a = []; }
+    return (Array.isArray(a) ? a : []).map(x => ({ name: String(x?.name || '').replace(/\s+/g, ' ').trim(), amount: cents(x?.amount), type: x?.type === 'deduct' ? 'deduct' : 'add' })).filter(x => x.name && x.amount > 0);
+  }
+  const chargeTotal = (base, list) => cents(list.reduce((n, x) => n + (x.type === 'deduct' ? -x.amount : x.amount), cents(base)));
+  /* The editor, drawn into host. o = {list, base() → package price, cur() → currency, note?}.
+     → {get() → the complete rows, set(list), refresh(), problem() → what is wrong, or ''} */
+  function charges(host, o) {
+    css(); host.classList.add('kc');
+    host.innerHTML = `<div class="kc-t"><b>Additional charges</b><small>${esc(o.note || 'Optional. Only for this customer.')}</small></div><div class="kc-l"></div><button type="button" class="kc-a">+ Add charge</button><div class="kc-s" aria-live="polite"></div>`;
+    const box = host.querySelector('.kc-l'), sumBox = host.querySelector('.kc-s'), cash = n => `${o.cur() || 'INR'} ${cents(n).toLocaleString('en-IN')}`;
+    const row = (x = {}) => box.insertAdjacentHTML('beforeend', `<div class="kc-r"><input class="form-input kc-n" aria-label="What the charge is for" placeholder="e.g. First-class train upgrade" maxlength="120" value="${esc(x.name || '')}"><select class="form-input kc-k" aria-label="Add or deduct"><option value="add">Add</option><option value="deduct"${x.type === 'deduct' ? ' selected' : ''}>Deduct</option></select><input class="form-input kc-m" aria-label="Amount" type="number" inputmode="decimal" min="0" step="any" placeholder="Amount" value="${esc(x.amount || '')}"><button type="button" class="kc-x" aria-label="Delete this charge">✕</button></div>`);
+    const rows = () => [...box.children].map(r => ({ name: r.querySelector('.kc-n').value.trim(), amount: r.querySelector('.kc-m').value.trim(), type: r.querySelector('.kc-k').value })).filter(x => x.name || x.amount);
+    const get = () => chargeList(rows());
+    const refresh = () => { const list = get(), base = cents(o.base()); sumBox.textContent = !list.length ? '' : base ? `Package price ${cash(base)} → Final total ${cash(chargeTotal(base, list))}` : `Additional charges ${cash(chargeTotal(0, list))}`; };
+    const changed = () => { refresh(); host.dispatchEvent(new Event('input', { bubbles: true })); };
+    host.addEventListener('input', refresh);
+    host.addEventListener('click', e => {
+      if (e.target.closest('.kc-a')) { row(); box.lastElementChild.querySelector('.kc-n').focus(); }
+      const x = e.target.closest('.kc-x'); if (x) { x.closest('.kc-r').remove(); changed(); }
+    });
+    const set = list => { box.innerHTML = ''; chargeList(list).forEach(row); refresh(); };
+    set(o.list);
+    return { get, set, refresh, problem() {
+      for (const x of rows()) {
+        if (!x.name) return 'Write what each additional charge is for.';
+        if (!(cents(x.amount) > 0)) return `Add the amount for "${x.name}".`;
+        if (/[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(x.name)) return `Please write "${x.name}" in English letters: the PDF can't show other scripts.`;
+      }
+      if (rows().length > 30) return 'Up to 30 additional charges can be added.';
+      const base = cents(o.base()); return base && !(chargeTotal(base, get()) > 0) ? 'The deductions are as much as the package price or more.' : '';
+    } };
+  }
+  // KMC → Settings: the terms and the cancellation policy, read fresh for each PDF so a change shows at once.
+  async function policies(base, headers) {
+    let r; try { r = await fetch(`${base}/kmc/settings`, { headers }); } catch (e) {}
+    if (!r?.ok) throw new Error("Your terms and cancellation policy couldn't be loaded, so the PDF was not made. Please try again.");
+    const s = (await r.json()).settings || {}; return { terms: String(s.terms || '').trim(), cancellation: String(s.cancellation_policy || '').trim() };
+  }
+  /* The same two parts on a PDF made in the browser (jsPDF, travel-agency.html). Its font has no ₹ or emoji.
+     o = {x, y, w, bottom, accent, ink, soft}; both return where the next thing goes. */
+  const pdfText = s => String(s ?? '').replace(/\r/g, '').replace(/₹\s*/g, 'Rs. ').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—−]/g, '-').replace(/[▪●◦‣]/g, '•').replace(/\t/g, ' ').normalize('NFC').replace(/[^\n\x20-\x7E\xA0-\xFF•]/g, '');
+  function pdfCharges(doc, { x, y, w, bottom, accent, ink, soft, base, cur, list, tax = 0 }) {
+    const cash = n => `${cur} ${cents(n).toLocaleString()}`, room = h => { if (y + h > bottom) { doc.addPage(); y = 50; } }, right = x + w - 12;
+    room(80); doc.setFillColor(...accent); doc.rect(x, y, w, 22, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(255, 255, 255);
+    doc.text('ITEM', x + 12, y + 14); doc.text('AMOUNT', right, y + 14, { align: 'right' }); y += 22;
+    const line = (name, amount, total) => {
+      doc.setFont('helvetica', total ? 'bold' : 'normal'); doc.setFontSize(total ? 10.5 : 9.5);
+      const names = doc.splitTextToSize(pdfText(name), w - 170), h = 8 + names.length * 12; room(h);
+      if (total) { doc.setFillColor(...soft); doc.rect(x, y, w, h, 'F'); }
+      doc.setTextColor(...(total ? ink : [20, 20, 20])); doc.text(names, x + 12, y + 13); doc.text(amount, right, y + 13, { align: 'right' }); y += h;
+      doc.setDrawColor(220); doc.setLineWidth(0.5); doc.line(x, y, x + w, y);
+    };
+    if (base) line('Package price', cash(base));
+    list.forEach(c => line(c.name, `${c.type === 'deduct' ? '-' : '+'} ${cash(c.amount)}`));
+    const sum = chargeTotal(base, list), vat = cents(sum * tax / 100);
+    if (tax) line(`Tax @ ${tax}%`, cash(vat));
+    line(base ? 'Final total' : 'Additional charges total', cash(sum + vat), true);
+    doc.setTextColor(0); return y + 16;
+  }
+  // Each text under its own heading, running on to as many pages as it needs.
+  function pdfPolicies(doc, { x, y, w, bottom, ink, texts }) {
+    for (const [title, v] of texts) {
+      const t = pdfText(v).trim(); if (!t) continue;
+      if (y + 44 > bottom) { doc.addPage(); y = 50; }
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(...ink); doc.text(title, x, y + 10); y += 26;
+      const type = () => { doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(60); }; type();
+      for (const l of doc.splitTextToSize(t, w)) { if (y > bottom) { doc.addPage(); y = 50; type(); } if (l) doc.text(l, x, y); y += l ? 12 : 7; }
+      y += 12;
+    }
+    doc.setTextColor(0); return y;
+  }
   const css = () => { if (!document.getElementById('kdCss')) { const s = document.createElement('style'); s.id = 'kdCss'; s.textContent = CSS; document.head.appendChild(s); } };
   function sheet(o) {
     css();
@@ -135,5 +213,5 @@
     return d;
   }
   const sentNote = r => r?.via === 'template' ? "sent with WhatsApp's approved wording and a link to the PDF (no reply from the customer in 24 hours)" : 'sent — message and PDF together';
-  window.KmcDocs = { on, traveller, post, tag, sheet, send, sentNote, phone, view };
+  window.KmcDocs = { on, traveller, post, tag, sheet, send, sentNote, phone, view, charges, chargeList, chargeTotal, policies, pdfCharges, pdfPolicies };
 })();

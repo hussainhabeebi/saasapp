@@ -1245,11 +1245,19 @@ async function installStages(){
     clientRecord.flow_json=val; applyStageColors(); render(); toast('✓ KMC stages installed');
   }catch(e){ toast('Could not save: '+e.message,'err'); }
 }
+// The client's own wording, printed on every quotation and itinerary PDF (kmc-docs.js on both sides).
+function policyCard(s){
+  return `<div class="card" id="policyCard"><div class="card-h"><h3>📜 Terms & cancellation policy</h3><span class="small muted">Printed in full on every new quotation and itinerary PDF, each under its own heading</span></div>
+      <div class="field" style="margin-bottom:10px"><label for="plTerms">Terms and conditions</label><textarea id="plTerms" rows="8" style="min-height:160px" placeholder="Type or paste your terms and conditions here">${esc(s.terms||'')}</textarea></div>
+      <div class="field"><label for="plCancel">Cancellation policy</label><textarea id="plCancel" rows="8" style="min-height:160px" placeholder="Type or paste your cancellation policy here">${esc(s.cancellation_policy||'')}</textarea></div>
+      <div class="flt" style="margin-top:12px"><button class="btn primary" id="plSave">Save terms & policy</button><span class="small muted">Write in English letters: the PDFs can't show other scripts. PDFs already sent don't change.</span></div></div>`;
+}
 function renderSettings(){
   const el=$('page-settings'), s=K.settings||{};
   const roles=s.roles||{};
   el.innerHTML=`
     <div class="phead"><div class="tile">⚙️</div><div><h1>Settings</h1><div class="sub">Pipeline stages, instalments, receipt and tax fields, roles, lists, backup</div></div></div>
+    ${policyCard(s)}
     <div class="row">
       <div class="card"><div class="card-h"><h3>🧭 Pipeline stages</h3>${stagesInstalled()?'<span class="pill green">Installed</span>':'<span class="pill amber">Not installed</span>'}</div>
         <p class="small muted" style="margin-bottom:10px">The KMC stages become the account's travel stages, used by the Inbox, the Status Board and the Drip Builder (a drip starts when a lead enters its stage).</p>
@@ -1290,6 +1298,7 @@ function renderSettings(){
   $('insAdd').onclick=()=>{ const n=document.querySelectorAll('[data-ik]').length+1; const key='x'+Date.now().toString(36).slice(-5); $('insList').insertAdjacentHTML('beforeend',`<div class="flt" style="margin-bottom:6px"><input class="inp" data-ik="${key}" value="Instalment ${n}" style="flex:1"><span class="small muted">new</span></div>`); };
   if($('stcSave')) $('stcSave').onclick=()=>saveStageColors(Object.fromEntries([...el.querySelectorAll('[data-stc]')].map(i=>[i.dataset.stc,i.value.toUpperCase()]))).catch(e=>toast('Could not save: '+e.message,'err'));
   $('insSave').onclick=()=>save({instalments:[...document.querySelectorAll('[data-ik]')].map(i=>({key:i.dataset.ik,label:i.value.trim()})).filter(i=>i.label)},'Instalments saved');
+  $('plSave').onclick=()=>save({terms:$('plTerms').value,cancellation_policy:$('plCancel').value},'Terms and cancellation policy saved');
   $('rcSave').onclick=()=>{ const o={}; el.querySelectorAll('[data-sk]').forEach(i=>{ o[i.dataset.sk]=i.type==='checkbox'?i.checked:i.value; }); save(o,'Receipt settings saved'); };
   $('roleSave').onclick=()=>{ const r={}; el.querySelectorAll('[data-role]').forEach(i=>{ if(i.value!=='coordinator') r[i.dataset.role]=i.value; }); save({roles:r},'Roles saved'); };
   $('listSave').onclick=()=>{ const o={}; el.querySelectorAll('[data-lk]').forEach(t=>{ o[t.dataset.lk]=t.value.split('\n').map(x=>x.trim()).filter(Boolean); }); save(o,'Lists saved'); };

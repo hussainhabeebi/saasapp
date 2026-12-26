@@ -562,30 +562,46 @@ export async function kmcCrmRoute({env,c,cid,path,method,body,url,email,role,jso
   return null;
 }
 
-/* ── The receipt PDF (one A4 page; Helvetica, so text is Latin-1) ── */
+/* ── The PDFs (A4; Helvetica, so text is Latin-1). A receipt is one page; a quotation may run on ── */
 const enc=new TextEncoder();
-export const kmcPdfText=s=>String(s??'').replace(/₹/g,'Rs. ').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[–—]/g,'-').replace(/·/g,'|').normalize('NFC').replace(/[^\x20-\x7E]/g,'').replace(/ +/g,' ').trim();
-// draw({t(x,y,text,size,bold,rgb), box(x,y,w,h,rgb)}) → the PDF's bytes.
+export const kmcPdfText=s=>String(s??'').replace(/₹/g,'Rs. ').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[–—−]/g,'-').replace(/·/g,'|').normalize('NFC').replace(/[^\x20-\x7E]/g,'').replace(/ +/g,' ').trim();
+// draw({t(x,y,text,size,bold,rgb), box(x,y,w,h,rgb), page()}) → the PDF's bytes. page() starts the next page.
 export function kmcPdfFile(draw){
-  const ops=[], q=t=>kmcPdfText(t).replace(/[\\()]/g,'\\$&');
+  const pages=[[]], ops={push:s=>pages.at(-1).push(s)}, q=t=>kmcPdfText(t).replace(/[\\()]/g,'\\$&');
   draw({t:(x,y,str,size=10,bold=false,rgb='0.13 0.15 0.19')=>ops.push(`BT ${rgb} rg /${bold?'F2':'F1'} ${size} Tf ${x} ${y} Td (${q(str)}) Tj ET`),
-    box:(x,y,w,h,rgb)=>ops.push(`${rgb} rg ${x} ${y} ${w} ${h} re f`)});
-  const content=ops.join('\n'), objs=['<</Type /Catalog /Pages 2 0 R>>','<</Type /Pages /Kids [3 0 R] /Count 1>>',
-    '<</Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources <</Font <</F1 5 0 R /F2 6 0 R>>>>>>',`<</Length ${content.length}>>\nstream\n${content}\nendstream`,
-    '<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>','<</Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding>>'];
+    box:(x,y,w,h,rgb)=>ops.push(`${rgb} rg ${x} ${y} ${w} ${h} re f`), page:()=>pages.push([])});
+  // Objects: 1 catalogue, 2 page list, 3-4 fonts, then each page and its content.
+  const objs=['<</Type /Catalog /Pages 2 0 R>>',`<</Type /Pages /Kids [${pages.map((_,i)=>`${5+i*2} 0 R`).join(' ')}] /Count ${pages.length}>>`,
+    '<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>','<</Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding>>',
+    ...pages.flatMap((p,i)=>{ const content=p.join('\n'); return [`<</Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${6+i*2} 0 R /Resources <</Font <</F1 3 0 R /F2 4 0 R>>>>>>`,`<</Length ${content.length}>>\nstream\n${content}\nendstream`]; })];
   let pdf='%PDF-1.4\n'; const offs=[]; objs.forEach((o,i)=>{ offs.push(pdf.length); pdf+=`${i+1} 0 obj\n${o}\nendobj\n`; });
   const xref=pdf.length;
-  return enc.encode(pdf+`xref\n0 7\n0000000000 65535 f \n${offs.map(o=>`${String(o).padStart(10,'0')} 00000 n \n`).join('')}trailer\n<</Size 7 /Root 1 0 R>>\nstartxref\n${xref}\n%%EOF\n`);
+  return enc.encode(pdf+`xref\n0 ${objs.length+1}\n0000000000 65535 f \n${offs.map(o=>`${String(o).padStart(10,'0')} 00000 n \n`).join('')}trailer\n<</Size ${objs.length+1} /Root 1 0 R>>\nstartxref\n${xref}\n%%EOF\n`);
 }
-// The same drawing as a picture, for a preview inside the page: phones can't show a PDF there.
+// The same drawing as a picture, for a preview inside the page: phones can't show a PDF there. Pages follow each other.
 export function kmcPageSvg(draw){
-  const out=[], x=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'), rgb=c=>`rgb(${c.split(' ').map(n=>Math.round(n*255)).join(',')})`;
-  draw({t:(l,y,str,size=10,bold=false,c='0.13 0.15 0.19')=>out.push(`<text x="${l}" y="${842-y}" font-size="${size}"${bold?' font-weight="700"':''} fill="${rgb(c)}">${x(kmcPdfText(str))}</text>`),
-    box:(l,y,w,h,c)=>out.push(`<rect x="${l}" y="${842-y-h}" width="${w}" height="${h}" fill="${rgb(c)}"/>`)});
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 595 842" width="1190" height="1684" font-family="Helvetica,Arial,sans-serif"><rect width="595" height="842" fill="#fff"/>${out.join('')}</svg>`;
+  let top=0; const out=[], x=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'), rgb=c=>`rgb(${c.split(' ').map(n=>Math.round(n*255)).join(',')})`;
+  draw({t:(l,y,str,size=10,bold=false,c='0.13 0.15 0.19')=>out.push(`<text x="${l}" y="${top+842-y}" font-size="${size}"${bold?' font-weight="700"':''} fill="${rgb(c)}">${x(kmcPdfText(str))}</text>`),
+    box:(l,y,w,h,c)=>out.push(`<rect x="${l}" y="${top+842-y-h}" width="${w}" height="${h}" fill="${rgb(c)}"/>`),
+    page:()=>{ top+=842; out.push(`<rect x="0" y="${top-1}" width="595" height="2" fill="#c9d3ce"/>`); }});
+  const h=top+842;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 595 ${h}" width="1190" height="${h*2}" font-family="Helvetica,Arial,sans-serif"><rect width="595" height="${h}" fill="#fff"/>${out.join('')}</svg>`;
 }
 // Lines of at most n characters, broken between words.
 export const kmcPdfWrap=(s,n)=>kmcPdfText(s).split(' ').reduce((a,w)=>{ const l=a.length-1; if(l>=0&&(a[l]+' '+w).length<=n) a[l]+=' '+w; else a.push(w.slice(0,n)); return a; },[]);
+// Lines that fit w points at this size, by Helvetica's own letter widths; a word longer than a line is split, never cut.
+const HELV=[278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+export function kmcPdfFit(s,w,size){
+  const len=t=>[...t].reduce((n,ch)=>n+(HELV[ch.charCodeAt(0)-32]||556),0)*size/1000, out=[]; let line='';
+  for(let word of kmcPdfText(s).split(' ')){
+    if(line&&len(line+' '+word)<=w){ line+=' '+word; continue; }
+    if(line) out.push(line);
+    while(len(word)>w){ let n=word.length; while(len(word.slice(0,n))>w) n--; out.push(word.slice(0,n)); word=word.slice(n); }
+    line=word;
+  }
+  if(line) out.push(line);
+  return out;
+}
 export function kmcReceiptPdf({receipt:r,settings:s}){
   const cur=s.currency==='INR'?'Rs. ':`${s.currency} `, money=n=>cur+(Number(n)||0).toLocaleString('en-IN',{maximumFractionDigits:2});
   const day=v=>{ const d=new Date(String(v||'').slice(0,10)+'T12:00:00Z'); return isNaN(d)?'':d.toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'}); };
