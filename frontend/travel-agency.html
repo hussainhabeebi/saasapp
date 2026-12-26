@@ -3,6 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<!-- Android app (TWA) pop-up handling — inert in a normal browser, see twa.js -->
+<script src="twa.js?v=2"></script>
 <title>Leadvyne · Travel Agency</title>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -308,6 +310,10 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
 .stage-done{background:#DCFCE7;color:#166534}
 .stage-blocked{background:#FEE2E2;color:#991B1B}
 .itin-card{background:var(--card);border-radius:var(--r);padding:16px;box-shadow:var(--shadow);cursor:pointer;transition:box-shadow .15s;border:1.5px solid var(--line);margin-bottom:10px}
+.itin-hd{display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px}.itin-act{display:flex;gap:6px}.itin-act .ph{display:none}
+.itin-del{background:none;border:none;cursor:pointer;color:var(--muted);font-size:16px;padding:0 4px}
+@media(max-width:640px){.itin-hd{flex-direction:column;gap:12px}.itin-hd>div{width:100%}.itin-act{display:grid;grid-template-columns:repeat(3,1fr) 46px;gap:8px}.itin-act .ph{display:inline}.itin-act .pc{display:none}.itin-act .btn,.itin-act button{height:auto;min-height:44px;justify-content:center;white-space:nowrap}
+.itin-act .btn.itin-send{grid-column:1/-1;order:-1;height:auto;min-height:48px;font-size:15px;background:#128c5e;border-color:#128c5e;color:#fff}.itin-del{border:1px solid var(--line);border-radius:10px}}
 .itin-card:hover{box-shadow:var(--shadow-md);border-color:var(--accent)}
 .itin-day{background:var(--bg);border-radius:var(--r-sm);padding:12px 14px;margin-bottom:8px;border-left:3px solid var(--accent)}
 .itin-day-hd{font-family:var(--disp);font-size:12px;font-weight:700;color:var(--accent-ink);margin-bottom:6px}
@@ -1074,7 +1080,7 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
 </div>
 
 <!-- 📦 Travel Packages Pro — optional Travel Agency add-on, hidden until activated in 🧩 Modules -->
-<script src="kmc-docs.js?v=3"></script>
+<script src="kmc-docs.js?v=4"></script>
 <script src="travel-kit.js?v=2"></script>
 <script src="packages-pro-ui.js?v=3"></script>
 <script src="umrah-ops-xlsx.js?v=1"></script>
@@ -2477,7 +2483,7 @@ function renderItinList() {
   </div>
   ${_taItineraries.length ? _taItineraries.map((it) => `
     <div class="itin-card">
-      <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px">
+      <div class="itin-hd">
         <div>
           <div style="font-family:var(--disp);font-size:15px;font-weight:700;margin-bottom:3px">${esc(it.title||'—')}</div>
           ${String(it.client_name||'').trim()?`<div style="font-size:12px;margin-bottom:2px">👤 ${esc(it.client_name)}${String(it.client_address||'').trim()?' · '+esc(String(it.client_address).split(/\n/)[0]):''}</div>`:''}
@@ -2485,12 +2491,12 @@ function renderItinList() {
           ${parseFloat(it.adult_price)?`<div style="font-size:11.5px;color:var(--accent-ink);font-weight:600;margin-top:3px">${esc(it.currency||'AED')} ${parseFloat(it.adult_price).toLocaleString()} / adult${parseFloat(it.child_price)?` · ${esc(it.currency||'AED')} ${parseFloat(it.child_price).toLocaleString()} / child`:''}</div>`:''}
           ${parseFloat(it.discount_value)?`<div style="font-size:11.5px;color:#B91C1C;font-weight:600;margin-top:2px">🏷️ ${esc(String(it.discount_label||'').trim()||'Discount')}: ${esc(itinDiscountText(it,it.currency))}</div>`:''}
         </div>
-        <div style="display:flex;gap:6px">
-          <button class="btn btn-sm" title="Duplicate" onclick="duplicateItin('${it.Id}')">⧉</button>
-          <button class="btn btn-sm" onclick="printItinerary('${it.Id}')">🖨️ PDF</button>
-          ${clientRecord?.wa_phone_id?`<button class="btn btn-sm" onclick="sendItinViaWa('${it.Id}')">📲 WA</button>`:''}
+        <div class="itin-act">
+          <button class="btn btn-sm" title="Duplicate" aria-label="Duplicate" onclick="duplicateItin('${it.Id}')">⧉<span class="ph"> Copy</span></button>
+          <button class="btn btn-sm" onclick="printItinerary('${it.Id}',this)">🖨️ PDF</button>
+          ${clientRecord?.wa_phone_id||KmcDocs.on(clientRecord)?`<button class="btn btn-sm itin-send" onclick="sendItinViaWa('${it.Id}')">📲 <span class="pc">WA</span><span class="ph">Send on WhatsApp</span></button>`:''}
           <button class="btn btn-secondary btn-sm" onclick="openItinModal('${it.Id}')">Edit</button>
-          <button onclick="event.stopPropagation();deleteItin('${it.Id}')" style="background:none;border:none;cursor:pointer;color:var(--muted);font-size:16px;padding:0 4px">✕</button>
+          <button class="itin-del" aria-label="Delete" onclick="event.stopPropagation();deleteItin('${it.Id}')">✕</button>
         </div>
       </div>
       ${(it.days||[]).slice(0,2).map(d=>`
@@ -2910,6 +2916,8 @@ async function itinFindPhotosClick(){
     msg.textContent=(n?`Added ${n} photo${n>1?'s':''}.`:'No new photos found.')+(missing?` ${missing} day(s) still without a photo — add one with "+ Add location photo".`:'');
   }finally{ btn.disabled=false; }
 }
+// A made PDF on screen: inside the app on a phone, a new tab on a PC.
+function openPdfPreview(doc,name){ KmcDocs.phone()?KmcDocs.view(doc.output('blob'),name):window.open(doc.output('bloburl'),'_blank'); }
 async function itinPreviewPdf(){
   const btn=$id('itinPreviewBtn'),msg=$id('saveItinMsg');
   btn.disabled=true; msg.textContent='Building PDF…'; msg.className='save-msg';
@@ -2917,7 +2925,7 @@ async function itinPreviewPdf(){
     const rec={...itinFormRecord(),days:JSON.parse(JSON.stringify(_itinDays))};
     const doc=await itinBuildSharePdf(rec,rec.client_name||rec.client_phone?{}:{Name:'Sample Customer',Phone:'971500000000'},'ITN-0000 (preview)');
     msg.textContent='';
-    window.open(doc.output('bloburl'),'_blank');
+    openPdfPreview(doc,itinFileName(rec));
   }catch(e){ msg.textContent='Preview failed: '+e.message; msg.className='save-msg err'; }
   finally{ btn.disabled=false; }
 }
@@ -4171,7 +4179,7 @@ async function sqPreviewPdf(){
   msg.textContent='';msg.className='save-msg';
   try{ await loadJsPdf(); }catch(e){ msg.textContent=e.message; msg.className='save-msg err'; return; }
   const doc=sqBuildPdfDoc(lead,pdfSrc,format,price,currency,pax,validity,previewNum,kids);
-  window.open(doc.output('bloburl'),'_blank');
+  openPdfPreview(doc,isItinFull?itinFileName(src.rec):'Quotation.pdf');
 }
 
 async function sqSend(){
@@ -5852,9 +5860,17 @@ async function itinSendPdfToPhone(it,phone){
 }
 
 /* ── ITINERARY PDF + WA ── */
-async function printItinerary(id){
+async function printItinerary(id,btn){
   const it=_taItineraries.find(x=>String(x.Id)===String(id));
   if(!it)return;
+  // Phone: the PDF opens inside the app. A new window or the print screen closed the Android app.
+  if(KmcDocs.phone()){
+    const was=btn?.innerHTML; if(btn){ btn.disabled=true; btn.textContent='Opening…'; }
+    try{ const doc=await itinBuildSharePdf(it,{},''); await KmcDocs.view(doc.output('blob'),itinFileName(it),KmcDocs.on(clientRecord)?{label:'📲 Send on WhatsApp',run:()=>itinSendSheet(it)}:null); }
+    catch(e){ alert('The PDF could not be made: '+e.message); }
+    finally{ if(btn){ btn.disabled=false; btn.innerHTML=was; } }
+    return;
+  }
   if(_taTravelSettings.itin_share_pdf){
     // Open the tab now: a window opened after the awaits below would be blocked as a popup.
     const tab=window.open('','_blank');
@@ -5931,9 +5947,51 @@ function itinWaText(it){
   return body.trim();
 }
 
+const itinFileName=it=>`Itinerary-${String(it.title||'trip').replace(/[^\w]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40)||'trip'}.pdf`;
+/* KMC: one screen to send an itinerary — who, the message, the PDF, Send (cloudflare-worker/kmc-docs.js).
+   The customer is found by name or number among the enquiries, or a full number is typed. */
+function itinSendSheet(it){
+  const digits=v=>String(v||'').replace(/\D/g,''), low=v=>String(v||'').trim().toLowerCase(), l10=v=>digits(v).slice(-10);
+  const people=allLeads.filter(l=>l10(l.Phone).length>=10), own=l10(it.client_phone), named=people.filter(l=>low(l.Name)&&low(l.Name)===low(it.client_name));
+  let who=(own.length>=10&&people.find(l=>l10(l.Phone)===own))||(named.length===1?named[0]:null), made={key:'',doc:null};
+  const start=who?who.Name||who.Phone:it.client_phone||it.client_name||'';
+  const to=()=>who||{Id:0,Name:own.length>=10&&l10(q.value)===own?it.client_name||'':'',Phone:digits(q.value).length>=10&&!/[a-z]/i.test(q.value)?q.value.trim():''};
+  const pdf=async()=>{
+    const l=to(), key=String(l.Id||digits(l.Phone));
+    if(made.doc&&made.key===key) return made;
+    const seq=(parseInt(clientRecord.itin_number_seq)||0)+1, lead={...l};
+    if(l.Id) lead._travellerNo=await KmcDocs.traveller(CONFIG.WORKER_BASE,ncAuthHeaders(),l);
+    return made={key,seq,doc:await itinBuildSharePdf(it,lead,'ITN-'+String(seq).padStart(4,'0'))};
+  };
+  let q=null, list=null;
+  const root=KmcDocs.sheet({title:'Send itinerary',pick:true,file:itinFileName(it),
+    fields:`<label class="w">Send to<input data-itin-q type="search" autocomplete="off" placeholder="Customer name or WhatsApp number"></label><div class="w kd-to" data-itin-to></div>`,
+    compose:()=>`Hi ${String((q&&to().Name)||it.client_name||'there').trim().split(/\s+/)[0]}, here is your itinerary for ${it.title||'your trip'} from ${clientRecord.client_name||'us'}. Please have a look and message us here with any questions or changes.`,
+    preview:async()=>(await pdf()).doc.output('blob'),
+    send:async({message})=>{
+      const l=to(); if(!l.Id&&!l.Phone) throw new Error('Choose the customer, or type their full WhatsApp number.');
+      const m=await pdf();
+      const r=await KmcDocs.send(`${CONFIG.WORKER_BASE}/kmc/itinerary/send`,ncAuthHeaders(),{lead_id:l.Id||0,phone:l.Phone,name:l.Name,itin_id:it.Id,title:it.title||'',message,pdf:m.doc.output('datauristring')});
+      try{ await patchClient({itin_number_seq:m.seq}); clientRecord.itin_number_seq=m.seq; }catch(e){}
+      return {...r,name:l.Name||l.Phone};
+    },
+    done:r=>TK.toast(`✓ Itinerary to ${r.name}: ${KmcDocs.sentNote(r)}`,6000)});
+  q=root.querySelector('[data-itin-q]'); list=root.querySelector('[data-itin-to]'); q.value=start;
+  const row=l=>`<button type="button" data-id="${esc(String(l.Id))}" class="${who===l?'on':''}"><span>${who===l?'✓ ':''}${esc(l.Name||'No name')}</span><small>${esc(l.Phone)}</small></button>`;
+  const draw=()=>{
+    const t=low(q.value), d=digits(q.value);
+    list.innerHTML=who?row(who):t.length<2?'':people.filter(l=>low(l.Name).includes(t)||(d.length>=4&&digits(l.Phone).includes(d))).slice(0,5).map(row).join('');
+  };
+  const refresh=()=>{ draw(); q.dispatchEvent(new Event('input',{bubbles:true})); };
+  let quiet=false;
+  q.addEventListener('input',()=>{ if(quiet) return; who=null; draw(); });
+  list.onclick=e=>{ const b=e.target.closest('[data-id]'); if(!b) return; who=people.find(l=>String(l.Id)===b.dataset.id)||null; q.value=who?.Name||who?.Phone||''; quiet=true; refresh(); quiet=false; };
+  quiet=true; refresh(); quiet=false;
+}
 async function sendItinViaWa(id){
   const it=_taItineraries.find(x=>String(x.Id)===String(id));
   if(!it)return;
+  if(KmcDocs.on(clientRecord)) return itinSendSheet(it);
   const phone=prompt('Send to phone (with country code, e.g. 971501234567):');
   if(!phone)return;
   if(_taTravelSettings.itin_share_pdf){

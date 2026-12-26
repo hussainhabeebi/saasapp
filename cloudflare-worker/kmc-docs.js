@@ -7,6 +7,7 @@
 
      GET  /kmc/quote/list?lead_id=                           → {mine, recent, packages} to start from
      POST /kmc/quote/preview {…quote, page?}                → the PDF (page: {svg}, the same page as a picture)
+     POST /kmc/itinerary/send {lead_id | phone, name, itin_id, title, message, pdf, resend} → {ok, via, url}
      POST /kmc/quote/send {lead_id, …quote, message, resend, record} → {ok, via, quote_no, url, stage, filed, warn?} */
 import {kmcDocClaim, kmcDocDone, kmcAlreadySent, kmcTraveller, kmcPdfText, kmcPdfFile, kmcPdfWrap, kmcPageSvg, kmcOnQuoteSent} from './kmc-crm.js';
 
@@ -39,9 +40,9 @@ export async function kmcSendPdf(env,c,payload,crm,{lead,kind,doc_key,title,mess
 }
 
 // A PDF made in the browser (Trip Accounts), as base64.
-export function kmcPdfBytes(b64){
+export function kmcPdfBytes(b64,max=7e6){
   const s=String(b64||'').replace(/^data:[^,]*,/,'');
-  if(!s||s.length>7e6) throw err(400,s?'This PDF is too large to send.':'The PDF is missing.');
+  if(!s||s.length>max) throw err(400,s?'This PDF is too large to send.':'The PDF is missing.');
   let bin; try{ bin=atob(s); }catch(e){ throw err(400,'The PDF could not be read.'); }
   if(!bin.startsWith('%PDF')) throw err(400,'Only a PDF can be sent here.');
   return Uint8Array.from(bin,ch=>ch.charCodeAt(0));
@@ -114,6 +115,24 @@ export function kmcQuoteTrip(cid,lead,q,quote_no,now=new Date().toISOString()){
   const note=[`Quotation ${quote_no} sent from the Inbox${q.valid?' - valid till '+q.valid:''}`,q.inc?'Includes: '+q.inc:'',q.exc?'Not included: '+q.exc:'',q.adv?`Advance to book: ${q.cur} ${q.adv}`:''].filter(Boolean).join('\n');
   const core={client_name:lead.Name||String(lead.Phone||''),client_phone:String(lead.Phone||''),package_name:q.dest,departure_date:q.dep||null,pax:q.pax,currency:q.cur,sell_price:q.price,deposit:0,status:'quoted',notes:note,client_id:String(cid)};
   return {core,row:{...core,destination:q.dest,adults:q.pax,status_changed_at:now,created_at:now.slice(0,10),lead_id:String(lead.Id),source:'whatsapp_chat'}};
+}
+/* 🗺️ An itinerary from Quotes → Itineraries: the PDF is made on the phone or PC (it has the photos and layout
+   chosen there) and goes out here like every other document, to an enquiry or to a typed number. */
+export async function kmcItinerarySend({env,c,cid,payload,body,by,crm,audit,url}){
+  const title=clip(body.title,120)||'Itinerary', phone=clip(body.phone,40).replace(/[^\d+]/g,'');
+  let lead=await (body.lead_id?crm.getLead(env,cid,Number(body.lead_id)):null);
+  if(body.lead_id&&!lead) throw err(404,'Enquiry not found');
+  if(!lead){
+    if(phone.replace(/\D/g,'').length<10) throw err(400,'Choose the customer, or type their full WhatsApp number.');
+    lead=await kmcRecipient(env,cid,crm,{phone,name:clip(body.name,80)});
+  }
+  const message=text(body.message,KMC_CAPTION_MAX); if(!message) throw err(400,'Write the message that goes with the itinerary.');
+  const bytes=kmcPdfBytes(body.pdf,2e7), traveller_no=lead.Id?await kmcTraveller(env,cid,{phone:lead.Phone,name:lead.Name,lead_id:lead.Id}):'';
+  // Without an enquiry the number is part of the document's key, so two people never count as one.
+  const r=await kmcSendPdf(env,c,payload,crm,{lead,kind:'itinerary',doc_key:`itin:${clip(body.itin_id,40)}${lead.Id?'':':'+last10(lead.Phone)}`,title:`Itinerary: ${title}`,message,
+    name:`Itinerary-${title.replace(/[^\w]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40)||'trip'}.pdf`,build:()=>bytes,template:{name:lead.Name,trip:title},traveller_no,by,resend:body.resend,origin:url.origin});
+  if(r.status===200) await audit(env,cid,'itinerary',Number(lead.Id)||null,'sent',{itinerary:title,to:lead.Phone,via:r.body.via},by).catch(e=>console.error('[kmc-itinerary]',e.message));
+  return {status:r.status,body:r.status===200?{...r.body,url:r.url||''}:r.body};
 }
 export async function kmcQuoteRoute({env,c,cid,payload,path,method,body,by,crm,settings,nextNo,audit,url}){
   if(path==='/quote/list'&&method==='GET') return {status:200,body:await quoteChoices(env,c,cid,crm,Number(url.searchParams.get('lead_id'))||0)};

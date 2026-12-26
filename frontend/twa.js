@@ -13,7 +13,7 @@
    • this site's own pages (Projects, Email Marketing…) → opened in the app itself, Back returns;
    • other sites (wa.me, Chatwoot, payment pages) → a browser tab; if Chrome blocks it (opened
      after a slow request, so no longer "from a tap"), a bar with an Open button appears instead.
-   Loaded by m.html, dashboard.html and chats.html. ── */
+   Loaded by m.html, dashboard.html, chats.html and the travel pages the dashboard frames. ── */
 (function(){
   var inApp=false;
   try{

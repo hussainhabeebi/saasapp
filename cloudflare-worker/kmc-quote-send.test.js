@@ -21,7 +21,7 @@ async function run(t,cid,hoursSinceReply,{template='APPROVED'}={}){
     if(u.includes('graph.facebook.com')){
       if(u.includes('/media')) return Response.json({id:'m1'});
       if(u.includes('/messages')){ wa.push(JSON.parse(o.body)); return Response.json({messages:[{id:'wamid.1'}]}); }
-      if(u.includes('message_templates')) return Response.json({data:[{name:'leadvyne_quotation_link',language:'en',status:template}]});
+      if(u.includes('message_templates')) return Response.json({data:[{name:'leadvyne_quotation_link',language:'en',status:template},{name:'leadvyne_itinerary_link',language:'en',status:template}]});
       return Response.json({});
     }
     if(u.includes('/meta/tables/')) return Response.json({columns:['Stage','LastMsgAt','TravelStatus','TravelStatusAt','TravelStatusBy','TravelStatusLog','TravelFollowUpAt','ReminderDate'].map(title=>({title}))});
@@ -73,4 +73,24 @@ test('a Lost enquiry a person moves to an open stage leaves Lost, even when the 
   assert.equal(x.lead.Stage,'new'); assert.equal(x.lead.TravelStatus,'first_call'); assert.deepEqual(await seen(),['First call done','First call done']);
   await save({Stage:'lost'}); assert.deepEqual(await seen(),['Lost','Lost']); // marked Lost later: stays Lost
   await save({Notes:'x'}); assert.equal(x.lead.Stage,'lost');
+});
+const PDF='data:application/pdf;filename=generated.pdf;base64,'+btoa('%PDF-1.4 test');
+test('an itinerary: message and PDF in one WhatsApp message, asked before a repeat, kept in the chat and the history', async t=>{
+  const x=await run(t,95,1), n=x.wa.length, b={lead_id:41,itin_id:7,title:'Kashmir by Train',message:'Hi Anu, നിങ്ങളുടെ യാത്ര',pdf:PDF}, send=async o=>{ const r=await x.call('/kmc/itinerary/send',{...b,...o}); return {s:r.status,b:await r.json()}; };
+  const a=await send(); assert.equal(a.s,200,JSON.stringify(a.b)); assert.equal(x.wa.length,n+1);
+  assert.equal(x.wa.at(-1).document.caption,b.message); assert.equal(x.wa.at(-1).document.filename,'Itinerary-Kashmir-by-Train.pdf');
+  const row=await x.env.DB.prepare(`SELECT content,attachment FROM lead_messages ORDER BY id DESC LIMIT 1`).first(); assert.equal(row.content,b.message); assert.equal(JSON.parse(row.attachment).url,a.b.url);
+  assert.match(await (await x.call(new URL(a.b.url).pathname)).text(),/^%PDF/);
+  const again=await send(); assert.equal(again.s,409); assert.equal(again.b.code,'already_sent'); assert.equal(x.wa.length,n+1);
+  assert.equal((await send({resend:again.b.last.attempt})).s,200); assert.equal(x.wa.length,n+2);
+  assert.equal((await send({itin_id:8,pdf:'data:,'+btoa('hello')})).s,400); assert.equal((await send({lead_id:0,phone:'12345',itin_id:9})).s,400); assert.equal(x.wa.length,n+2);
+  assert.equal((await x.env.DB.prepare(`SELECT COUNT(*) n FROM kmc_audit WHERE entity='itinerary' AND action='sent'`).first()).n,2);
+});
+test('an itinerary to a customer silent for a day, or a number with no enquiry: the approved template with the link', async t=>{
+  const x=await run(t,96,30), n=x.wa.length;
+  for(const to of [{lead_id:41},{lead_id:0,phone:'+91 98470 00009',name:'Biju'}]){
+    const r=await x.call('/kmc/itinerary/send',{...to,itin_id:7,title:'Kashmir by Train',message:'Hi',pdf:PDF}), b=await r.json(); assert.equal(r.status,200,JSON.stringify(b)); assert.equal(b.via,'template');
+    const m=x.wa.at(-1); assert.equal(m.template.name,'leadvyne_itinerary_link'); assert.deepEqual(m.template.components[0].parameters.map(p=>p.text),[to.name||'Anu','Kashmir by Train',b.url]);
+  }
+  assert.equal(x.wa.length,n+2); assert.equal(x.wa.at(-1).to,'919847000009');
 });
