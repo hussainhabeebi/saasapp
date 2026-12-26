@@ -12,7 +12,7 @@ const ids = { packages: 'tp', bookings: 'tb', cases: 'tc', itineraries: 'ti', um
 const PKGS = [{ Id: 11, name: 'Malaysia Delight', destination: 'Kuala Lumpur', nights: 4, sell_price: 42000, region: 'international', currency: 'INR' }];
 
 // fail(url, n) → a status to answer with instead of the normal reply (n = how many times this URL was asked).
-async function backend(page, { fail = () => null, copyAt = null } = {}) {
+async function backend(page, { fail = () => null, copyAt = null, metaCopy = false } = {}) {
   const client = { Id: 7, client_name: 'Sky Travels', ta_enabled: 'Yes', ta_table_ids: JSON.stringify(ids), authentik_email: 'boss@x.com' };
   const seen = {};
   await page.route('**/*', async route => {
@@ -26,7 +26,7 @@ async function backend(page, { fail = () => null, copyAt = null } = {}) {
     if (status) return route.fulfill({ status, contentType: 'text/html', body: '<html>Service Unavailable</html>' });
     if (u.pathname.startsWith('/umrah-ops/') || u.pathname.startsWith('/packages-pro/')) return route.fulfill({ json: { available: true, enabled: false } });
     if (u.pathname.endsWith('/records/7')) return route.fulfill({ json: client });
-    if (u.pathname.includes('/meta/')) return route.fulfill({ status: 404, json: { msg: 'Not found' } });
+    if (u.pathname.includes('/meta/')) return metaCopy ? route.fulfill({ json: { columns: [] }, headers: { 'x-nc-copy': '2026-12-25T08:00:00Z', 'Access-Control-Expose-Headers': 'x-nc-copy', 'Access-Control-Allow-Origin': '*' } }) : route.fulfill({ status: 404, json: { msg: 'Not found' } });
     if (u.pathname.includes('/tables/tp/records')) {
       // copyAt: a saved_at string (every answer is a copy) or a function of n (null = live answer).
       const at = typeof copyAt === 'function' ? copyAt(seen[key]) : copyAt;
@@ -94,4 +94,12 @@ test('nothing at all loading shows a clear message with Try again', async ({ pag
   await page.goto(TA('packages'), { waitUntil: 'domcontentloaded' });
   await expect(page.locator('#app')).toContainText("isn't answering right now (HTTP 503)", { timeout: 15000 });
   await expect(page.locator('#app button', { hasText: 'Try again' })).toBeVisible();
+});
+
+test('NocoDB down but every list live from D1: table layouts from a saved copy raise no "database isn\'t answering" notice', async ({ page }) => {
+  await backend(page, { metaCopy: true });
+  await page.goto(TA('packages'), { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#agencyContent')).toContainText('Malaysia Delight');
+  await page.waitForTimeout(500);
+  await expect(page.locator('#taLoadBanner')).toBeHidden();
 });

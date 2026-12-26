@@ -360,8 +360,13 @@ function fieldList(qs, cols){
   const raw=qs.get('fields');
   if(raw===null) return null;
   const list=raw.split(',').map(x=>x.trim()).filter(Boolean);
-  for(const f of list) if(!okName(f) || (cols.size && !cols.has(f))) pass('unknown field '+f);
-  return list.length?list:null;
+  for(const f of list) if(!okName(f)) pass('bad field '+f);
+  // A field the leads table doesn't have is left out of the answer (as if blank) instead of handing
+  // the whole read to NocoDB: with NocoDB down that failed the read — Catalogue asks for both
+  // ConversationID and ConversationId, and travel fields some accounts never got ("Leads couldn't
+  // be loaded", 2026-12-26).
+  const known=cols.size?list.filter(f=>cols.has(f)):list;
+  return list.length?(known.length?known:['Id']):null;
 }
 
 // ── rows in / out ────────────────────────────────────────────────────────────────────────────────

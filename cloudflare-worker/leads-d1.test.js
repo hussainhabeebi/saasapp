@@ -164,7 +164,6 @@ describe('reads from D1, with NocoDB\'s meaning', ()=>{
       '?where=(Stage,eq,new)',                                   // not scoped to one client
       '?where=(ClientId,eq,9)',                                  // a client without Fast Leads
       '?where=(ClientId,eq,7)~and(Nope,eq,1)',                   // unknown field — NocoDB errors
-      '?where=(ClientId,eq,7)&fields=Id,Nope',
       '?where=(ClientId,eq,7)~and(Total,eq,1)',                  // computed by NocoDB
       '?where=(ClientId,eq,7)~and(CreatedAt,gte,exactDate,2026-11-01)', // date filters
       '?where=(ClientId,eq,7)~and(Hot,eq,true)',                 // checkbox
@@ -174,6 +173,8 @@ describe('reads from D1, with NocoDB\'s meaning', ()=>{
       '?where=(ClientId,eq,7)&page=2',
       '?where=(ClientId,eq,7)&sort=Total',
     ]) assert.equal(await get(q), null, q);
+    // A field list naming a column the table lacks is answered without it (not left to NocoDB).
+    assert.deepEqual(Object.keys((await json(await get('?where=(ClientId,eq,7)&fields=Id,Nope&limit=1'))).list[0]), ['Id']);
   });
   test('date compares (NocoDB and ISO formats) and in-lists are answered from D1', async()=>{
     const ids=async w=>{ const r=await get(`?where=${encodeURIComponent(w)}&sort=Id&limit=50`); assert.ok(r, w); return (await json(r)).list.map(x=>x.Id); };
