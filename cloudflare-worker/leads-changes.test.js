@@ -87,3 +87,19 @@ test('too old a cursor or a bad one → the full list', async()=>{
   assert.equal((await ldChanges(env, 7, '2026-01-01T00:00:00Z')).full, true);
   assert.equal((await ldChanges(env, 7, 'nonsense')).full, true);
 });
+
+test('leads asked for by Id are looked up by the primary key (no scan of the account)', async()=>{
+  const seen=[]; const prep=env.DB.prepare; env.DB.prepare=(sql)=>{ seen.push(sql); return prep(sql); };
+  try{
+    const d=await body(await send('GET', `?where=(ClientId,eq,7)~and(Id,in,1,3)&limit=2`));
+    assert.deepEqual(d.list.map(x=>x.Id).sort(), [1, 3]);
+    const one=await body(await send('GET', `?where=(ClientId,eq,7)~and(Id,eq,2)&limit=1`));
+    assert.deepEqual(one.list.map(x=>x.Id), [2]);
+    const sqls=seen.filter(s=>/FROM leads_d1 l WHERE/.test(s)).join('\n');
+    assert.match(sqls, /l\.id IN \(\?,\?\)/); assert.match(sqls, /l\.id=\?/);
+    assert.doesNotMatch(sqls, /CAST\(l\.id AS REAL\)/);
+    const real=seen.find(s=>/l\.id IN \(\?,\?\)/.test(s) && /ORDER BY/.test(s));   // the statement D1 actually ran
+    const plan=db.prepare('EXPLAIN QUERY PLAN '+real).all(7, '7', 1, 3, 2, 0).map(r=>r.detail).join(' ');
+    assert.match(plan, /INTEGER PRIMARY KEY|USING PRIMARY KEY/);
+  }finally{ env.DB.prepare=prep; }
+});
