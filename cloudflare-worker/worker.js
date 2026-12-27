@@ -75,7 +75,7 @@ import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyO
 import {airAnswerLang,airAnswerLive,airAnswerQuestions,airAnswerSensitive,airAnswerWordings,airAnswersBlock,airCleanStyle,airLearnPrompt,airParseLearned,airParseStyle,airRankAnswers,airStylePrompt,AIR_ANSWER_LANGS,AIR_ANSWER_TTL_MS,AIR_STYLE_MIN_MESSAGES} from './airindia-learn.js';
 import {AIR_PRICE_CAP,airPackagePick,airWithoutHome,airIsQuestionLike,airWithDestinations,airHumanNote,airTripSlots,airAskNeedRows,AIR_ASK_NEED_TEXT,AIR_ASK_NEED_GAP_MS,airBuildUnderstandPrompt,airFixFlightWords,airTravelAsk,airIsKnownCode,AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airIsGreetingOnly,airChatOngoing,airGreetBack,AIR_ONGOING_MS,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,airVisaUnlistedText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airIsChatReply,AIR_BACK_REF,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
-import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltTripPlaces,ltVisaMatchRows,LT_VISA_KINDS,ltVisaKindAsk,LT_MENU_MAX_ROWS} from './live-travel-wa-menu.js';
+import {LT_PACKAGE_KINDS,ltPackageKindAsk,LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltTripPlaces,ltVisaMatchRows,LT_VISA_KINDS,ltVisaKindAsk,LT_MENU_MAX_ROWS} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
 import {leadDocsParse,leadDocsSend} from './lead-docs.js';
 import {leadEmailParse,leadEmailRun,leadEmailSniff,leadEmailKeyValid,leadEmailFileName,LEAD_EMAIL_FILE_MAX,LEAD_EMAIL_TYPES} from './lead-email.js';
@@ -33659,9 +33659,10 @@ async function airAgencyMenu(env,c,clientId){
   const sections=ltMenuSections(menu,available);
   if(!sections.some(sec=>sec.rows.length))return null;
   await airSplitVisaRows(env,c,clientId,menu,sections).catch(()=>{});
+  await airSplitPackageRows(env,c,clientId,menu,sections).catch(()=>{});
   return {menu,sections};
 }
-// The menu's 🛂 Visa Services row → two rows, 🛂 Visit Visa and 🔄 Visa Change, each listing only
+// The menu's 🛂 Visa Services row → two rows, 🛂 Visa Services (the visit visas) and 🔄 Visa Change, each listing only
 // its own visas — when the Visa Catalogue has both kinds and WhatsApp's 10 rows leave room (else
 // the one row stays, and its tap asks which of the two: airindia menu_item).
 async function airSplitVisaRows(env,c,clientId,menu,sections){
@@ -33672,8 +33673,25 @@ async function airSplitVisaRows(env,c,clientId,menu,sections){
   const kinds=airVisaKindCounts(await ltPortalListings(env,c,clientId,'visas',new Map()).catch(()=>[]));
   if(!kinds.visit||!kinds.change)return;
   const at=sec.rows.findIndex(r=>r.id===LT_MENU_VALUE_PREFIX+item.id);
-  sec.rows.splice(at,1,...['visit','change'].map(k=>({id:`${LT_MENU_VALUE_PREFIX}${item.id}~${k}`,title:engineTruncateButtonTitle(`${LT_VISA_KINDS[k].emoji} ${LT_VISA_KINDS[k].title}`,24),
+  sec.rows.splice(at,1,...['visit','change'].map(k=>({id:`${LT_MENU_VALUE_PREFIX}${item.id}~${k}`,title:k==='visit'?sec.rows[at].title:engineTruncateButtonTitle(`${LT_VISA_KINDS[k].emoji} ${LT_VISA_KINDS[k].title}`,24),
     description:`${kinds[k]} ${kinds[k]===1?'option':'options'}`})));
+}
+// The menu's 🏝️ Holiday Packages row → 🏡 Farm Stays, 🐪 Desert Safari and ⛵ Dhow Cruise rows of
+// their own, with the rest still under Holiday Packages — for the groups the agency has packages in,
+// when WhatsApp's 10 rows leave room (else the one row stays, and its tap asks which).
+async function airSplitPackageRows(env,c,clientId,menu,sections){
+  const item=ltMenuVisibleItems(menu).find(i=>i.action==='portal'&&i.source==='packages');
+  if(!item)return;
+  const id=LT_MENU_VALUE_PREFIX+item.id,sec=sections.find(x=>x.rows.some(r=>r.id===id));
+  if(!sec)return;
+  const kinds=airPackageKindCounts(await ltPortalListings(env,c,clientId,'packages',new Map()).catch(()=>[]));
+  if(!kinds.some(k=>k.kind!=='other')||sections.reduce((n,x)=>n+x.rows.length,0)-1+kinds.length>LT_MENU_MAX_ROWS)return;
+  const at=sec.rows.findIndex(r=>r.id===id);
+  sec.rows.splice(at,1,...kinds.map(({kind:k,n})=>({id:`${id}~${k}`,title:k==='other'?sec.rows[at].title:`${LT_PACKAGE_KINDS[k].emoji} ${LT_PACKAGE_KINDS[k].title}`,description:`${n} ${n===1?'option':'options'}`})));
+}
+// The package groups that have something in them, in menu order: [{kind,n}].
+function airPackageKindCounts(rows){
+  return Object.keys(LT_PACKAGE_KINDS).map(kind=>({kind,n:(rows||[]).filter(r=>(r.kind||'other')===kind).length})).filter(k=>k.n);
 }
 function airVisaKindCounts(rows){
   const n={visit:0,change:0};
@@ -34607,7 +34625,8 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   // typed: handled here, the way that row is set up.
   let menuItem=null;
   // 🛂 Visit Visa / 🔄 Visa Change: the visa row's two halves (airSplitVisaRows) → that row, one kind.
-  const visaHalf=/^(TMENU:.+)~(visit|change)$/i.exec(text);
+  // 🏡 Farm Stays / 🐪 Desert Safari … (airSplitPackageRows) work the same way.
+  const visaHalf=/^(TMENU:.+)~(visit|change|farm|safari|dhow|other)$/i.exec(text);
   const menuText=visaHalf?visaHalf[1]:text,visaKind=visaHalf?visaHalf[2].toLowerCase():'';
   if(/^TMENU:/i.test(menuText)||menuText.length<=30){
     const lm=await ltMenuLoad(env,clientId).catch(()=>null);
@@ -34706,6 +34725,14 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     const f=airPackagePick(rows.map(r=>{const p=pk.get(String(r.id))||{};return {id:r.id,title:r.title,region:taPackageRegion(p),nights:p.nights,price:Number(p.sell_price)>0?p.sell_price:p.base_price,destination:p.destination,keywords:p.keywords,row:r};}),flightText,{places});
     return {...f,rows:f.rows.map(x=>x.row)};
   };
+  const packageKindsTurn=async(all,b=base)=>{
+    const kinds=airPackageKindCounts(all);
+    if(kinds.length<2)return null;
+    await airSave(env,clientId,phone,{...keep,t:stamp});
+    const q='What are you looking for? 👇';
+    const rows=kinds.map(({kind:k,n})=>({title:`${LT_PACKAGE_KINDS[k].emoji} ${LT_PACKAGE_KINDS[k].title}`,value:`${LT_PORTAL_PREFIX}packages:kind-${k}`,...(kinds.length>3?{description:`${n} ${n===1?'option':'options'}`}:{})}));
+    return {turn:{...b,text:q,deliver:picker(q,rows)}};
+  };
   const catalogueTurn=async(source,{all:everything=false,kind='',from=0}={})=>{
     const meta=LT_PORTAL_SOURCES[source];
     if(!meta)return null;
@@ -34715,9 +34742,17 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
       // "Visa change" with none in the catalogue → the team, never ordinary visas under that name.
       else if(vkind==='change')return human?handoverTurn(airVisaUnlistedText(lang)):backTurn(airVisaUnlistedText(lang));}
     if(!all.length)return null;
-    const vk=LT_VISA_KINDS[vkind]||null;
+    const pkind=source!=='packages'?'':from&&st?.list?.source===source?st.list.kind||'':kind||(everything?'':ltPackageKindAsk(text));
+    if(pkind){
+      const only=all.filter(r=>(r.kind||'other')===pkind);
+      if(!only.length)return null;
+      // Only one in the group → its details, not a list of one.
+      if(only.length===1)return portalTurn(source,only[0].id);
+      all=only;everything=true;
+    }
+    const vk=LT_VISA_KINDS[vkind]||LT_PACKAGE_KINDS[pkind]||null;
     let rows=all,matched=true,words=[],missing='',sorted=false;
-    if(from&&st.list?.source===source){const at=new Map(all.map(r=>[r.id,r]));rows=(st.list.ids||[]).map(id=>at.get(id)).filter(Boolean);}
+    if(from&&st?.list?.source===source){const at=new Map(all.map(r=>[r.id,r]));rows=(st.list.ids||[]).map(id=>at.get(id)).filter(Boolean);}
     else if(everything){}
     else if(source==='packages'){
       const pk=await taReadRecords(env,c,clientId,'packages').catch(()=>[]);
@@ -34730,6 +34765,8 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
       if(f.rows.length){rows=f.rows;}
       else if(f.asked){rows=all;matched=false;missing=f.missing;}
       sorted=f.sorted;
+      // Just "packages" → which kind first, instead of farms, safaris and holidays in one list.
+      if(!ids.size&&!f.asked&&!f.sorted){const t=await packageKindsTurn(all);if(t)return t;}
     }else{
       ({rows,matched,words}=ltVisaMatchRows(all,airWithDestinations(text)));
     }
@@ -34742,7 +34779,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     rows=rows.length?rows:all;
     // WhatsApp lists hold 10 rows: the rest are behind "More".
     const total=rows.length,start=from<total?from:0,left=total-start;
-    const list=total>10?{source,ids:rows.map(r=>r.id)}:undefined;
+    const list=total>10?{source,kind:pkind,ids:rows.map(r=>r.id)}:undefined;
     rows=rows.slice(start,start+(left>10?9:10));
     await airSave(env,clientId,phone,{...keep,t:stamp,asked:source,askedAt:stamp,list});
     const label=source==='visas'&&matched&&words.length?words.slice(0,2).map(w=>w[0].toUpperCase()+w.slice(1)).join(' ')+' ':'';
@@ -34863,8 +34900,12 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
           return {turn:{...mBase,text:q,deliver:picker(q,rows)}};
         }
       }
+      const pk=it.source==='packages'?LT_PACKAGE_KINDS[visaKind]:null;
+      if(pk&&visaKind!=='other')mBase.historyUserText=`${pk.emoji} ${pk.title}`;
+      // 🏝️ Holiday Packages tapped as one row → which kind.
+      if(it.action==='portal'&&it.source==='packages'&&!pk){const t=await packageKindsTurn(await ltPortalListings(env,c,clientId,'packages',new Map()).catch(()=>[]),mBase);if(t)return t;}
       if(it.action==='portal'){
-        const t=await catalogueTurn(it.source,{all:true,kind:vk?visaKind:''});
+        const t=await catalogueTurn(it.source,{all:true,kind:vk||pk?visaKind:''});
         if(t){t.turn.historyUserText=mBase.historyUserText;if(mBase.serviceCategory)t.turn.serviceCategory=mBase.serviceCategory;return t;}
         return backTurn(`We have no ${String(it.title||'items').toLowerCase()} listed right now 🙏 Tell us what you're looking for and our team will help.`);
       }
@@ -34879,6 +34920,8 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
       return backTurn(it.message||`Please tell us a little more about your ${it.title} request and our team will help you 🙂`);
     }
     case 'portal':{
+      const pick=d.source==='packages'&&/^kind-(farm|safari|dhow|other)$/.exec(d.id);
+      if(pick){const t=await catalogueTurn('packages',{all:true,kind:pick[1]});if(t)return t;}
       const more=/^more-(\d+)$/.exec(d.id);
       if(more){const t=await catalogueTurn(d.source,{all:true,from:Number(more[1])});if(t)return t;}
       return portalTurn(d.source,d.id);
@@ -35033,6 +35076,9 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
       // A product question → that catalogue's list (visas share the travel menu's matcher).
       const src=ltVisaAsk(text)?'visas':airCatalogueAsk(text);
       if(src==='visas'){const t=await catalogueTurn(src);if(t)return t;}
+      // "Farm stays", "dhow cruise" → that group's own list.
+      const pkAsk=src!=='visas'&&ltPackageKindAsk(text);
+      if(pkAsk){const t=await catalogueTurn('packages',{kind:pkAsk});if(t)return t;}
       // Names (or nearly names) a package, destination or other catalogue item → that item, or
       // buttons to choose when it could be several.
       {const mt=await matchTurn().catch(e=>{reportOpsError(env,'Airindia catalogue match failed',e,{clientId}).catch(()=>{});return null;});if(mt)return mt;}

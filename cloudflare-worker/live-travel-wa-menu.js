@@ -427,6 +427,34 @@ export const LT_VISA_KINDS={
   visit:{title:'Visit Visa',emoji:'🛂',noun:'visit visa',many:'visit visas'},
   change:{title:'Visa Change',emoji:'🔄',noun:'visa change option',many:'visa change options'},
 };
+// Packages shown under their own headings instead of one long "Holiday Packages" list. A package's
+// group comes from its name / type, else its keywords ("farm", "safari", "dhow").
+export const LT_PACKAGE_KINDS={
+  farm:{title:'Farm Stays',emoji:'🏡',noun:'farm stay',many:'farm stays'},
+  safari:{title:'Desert Safari',emoji:'🐪',noun:'desert safari',many:'desert safaris'},
+  dhow:{title:'Dhow Cruise',emoji:'⛵',noun:'dhow cruise',many:'dhow cruises'},
+  other:{title:'Other Packages',emoji:'🏝️',noun:'package',many:'packages'},
+};
+export function ltPackageKind(r){
+  const long=Number(r?.nights)>=3; // "Dubai 4N with desert safari and dhow cruise" is a holiday
+  const of=v=>{
+    const t=String(v||'').toLowerCase(),hit=[];
+    if(/\bfarm(?:s|\s*(?:stays?|house))?\b/.test(t))hit.push('farm');
+    if(!long&&/\b(?:safari|dune\s*bash\w*)\b/.test(t))hit.push('safari');
+    if(!long&&/\b(?:dhow|cruise)\b/.test(t))hit.push('dhow');
+    return hit;
+  };
+  const name=of(`${r?.name||''} ${r?.type||''}`),hit=name.length?name:of(r?.keywords);
+  return hit.length===1?hit[0]:'other';
+}
+// A message that is just the group's name ("Farm stays", "dhow cruise price?") → its kind, else ''.
+export function ltPackageKindAsk(text){
+  const t=String(text||'').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu,' ').replace(/\b(?:any|the|your|show|me|pls|please|available|availability|today|price|prices|rates?|details?|list|packages?|options?|i|need|want|have|you|do)\b/g,' ').replace(/\s+/g,' ').trim();
+  if(/^farms?(?: ?(?:stays?|house|houses))?$/.test(t))return 'farm';
+  if(/^(?:desert )?safaris?$/.test(t))return 'safari';
+  if(/^(?:dhows?(?: cruises?)?|cruises?)$/.test(t))return 'dhow';
+  return t==='other'&&/\bpackages?\b/i.test(text)?'other':'';
+}
 const VISA_CHANGE_RE=/\b(?:visa\s*change|change\s*(?:of\s*)?(?:visa|status)|status\s*change|change\s*(?:by|via|through)\s*(?:bus|flight|air|road)|a2a|airport\s*to\s*airport|inside\s*(?:country\s*)?change|exit\s*(?:by|via)\s*(?:bus|flight|air|road))\b/i;
 export function ltVisaKind(r){
   const hay=[r?.visa_category,r?.category,r?.visa_country,r?.visa_type,r?.entry_type,r?.name,r?.title].filter(Boolean).join(' ');
@@ -535,7 +563,7 @@ export function ltPortalRows(source,records,{today=new Date().toISOString().slic
     }
     if(row){
       const media=ltCatalogueMedia(r,row.title);
-      rows.push({id,title:clip(row.title,60),description:clip(row.description,72),detail:row.detail,...(source==='visas'?{kind:ltVisaKind(r)}:{}),...(row.region!==undefined?{region:row.region}:{}),...(media.length?{media}:{}),terms:ltCatalogueTerms(source,r,row.title),
+      rows.push({id,title:clip(row.title,60),description:clip(row.description,72),detail:row.detail,...(source==='visas'?{kind:ltVisaKind(r)}:source==='packages'?{kind:ltPackageKind(r)}:{}),...(row.region!==undefined?{region:row.region}:{}),...(media.length?{media}:{}),terms:ltCatalogueTerms(source,r,row.title),
         ...(source==='packages'&&r.keywords?{keywords:String(r.keywords).split(/[,;\n]/).map(x=>x.replace(/\s+/g,' ').trim()).filter(Boolean)}:{})});
     }
   }

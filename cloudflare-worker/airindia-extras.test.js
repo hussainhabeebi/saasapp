@@ -1065,6 +1065,40 @@ describe('AI flight label', ()=>{
       assert.ok(!JSON.stringify(h.gemini.slice(g0)).includes('Hidden Island'));
     }finally{h.done();}
   });
+  test('menu: Farm Stays, Desert Safari and Dhow Cruise are their own rows, not one packages list', async()=>{
+    const {ltMenuLoad}=await import('./worker.js');
+    const P=[['DESERT SAFARI-35 AED','DUBAI',35],['FUJAIRAH DIBBA DHOW','DIBBA',110],['Ajman Farm Helio','Ajman',150,1],['MASAFI FARM STAY','MASAFI',150,1],['DESERT SAFARI-100 AED','DUBAI',100],['SALALAH NEW YEAR TRIP','SALALAH',999,4],['Dubai 4N with desert safari and dhow cruise','DUBAI',1500,4]]
+      .map(([name,destination,sell_price,nights],i)=>({Id:i+1,client_id:7,name,destination,sell_price,nights,currency:'AED',status:'active'}));
+    const h=await withPackages(P);
+    try{
+      await ltMenuLoad(h.env,7);
+      const save=items=>h.env.DB.prepare(`INSERT INTO live_travel_wa_menu (client_id,menu_json,updated_by,updated_at) VALUES (7,?,'t','t') ON CONFLICT(client_id) DO UPDATE SET menu_json=excluded.menu_json`).bind(JSON.stringify({enabled:true,items})).run();
+      const items=[{id:'flights',emoji:'✈️',title:'Live Flights',action:'flight_search'},{id:'packages',emoji:'🏝️',title:'Holiday Packages',action:'portal',source:'packages'},{id:'agent',emoji:'👤',title:'Talk to an Agent',action:'handover'}];
+      await save(items);
+      const rowsOf=async t=>{const m0=h.meta.length,r=await h.say(t);return {text:r.turn?.text||'',rows:h.lists(m0).flatMap(x=>x.action.sections.flatMap(q=>q.rows))};};
+      let m=await rowsOf('menu');
+      const pk=m.rows.filter(r=>r.id.startsWith('TMENU:packages'));
+      assert.deepEqual(pk.map(r=>[r.id,r.title,r.description]),[['TMENU:packages~farm','🏡 Farm Stays','2 options'],['TMENU:packages~safari','🐪 Desert Safari','2 options'],['TMENU:packages~dhow','⛵ Dhow Cruise','1 option'],['TMENU:packages~other','🏝️ Holiday Packages','2 options']]);
+      m=await rowsOf('TMENU:packages~farm');
+      assert.match(m.text,/^🏡 We have 2 farm stays/);
+      assert.deepEqual(m.rows.map(r=>r.title),['Ajman Farm Helio','MASAFI FARM STAY']);
+      assert.deepEqual((await rowsOf('TMENU:packages~safari')).rows.map(r=>r.title),['DESERT SAFARI-35 AED','DESERT SAFARI-100 AED']);
+      assert.match((await rowsOf('TMENU:packages~dhow')).text,/FUJAIRAH DIBBA DHOW/,'only one → its details');
+      // A multi-day holiday that includes a safari stays under Holiday Packages.
+      assert.deepEqual((await rowsOf('TMENU:packages~other')).rows.map(r=>r.id),['TPORTAL:packages:6','TPORTAL:packages:7']);
+      // Typed.
+      assert.match((await rowsOf('dhow cruise')).text,/FUJAIRAH DIBBA DHOW/);
+      assert.match((await rowsOf('packages')).text,/What are you looking for/);
+      // No room for three more rows (WhatsApp shows 10) → one row; its tap asks which.
+      await save([...items,...Array.from({length:6},(_,i)=>({id:`x${i}`,title:`Extra ${i}`,action:'ask'}))]);
+      m=await rowsOf('menu');
+      assert.equal(m.rows.length,9);
+      assert.ok(m.rows.some(r=>r.id==='TMENU:packages'));
+      m=await rowsOf('TMENU:packages');
+      assert.deepEqual(m.rows.map(r=>r.id),['farm','safari','dhow','other'].map(k=>`TPORTAL:packages:kind-${k}`));
+      assert.match((await rowsOf('TPORTAL:packages:kind-farm')).text,/2 farm stays/);
+    }finally{h.done();}
+  });
   test('nothing listed → "our team will connect with you", not silence and not the flight question', async()=>{
     const h=await quick({client:{lt_airindia_match_language:false}});
     try{
