@@ -43,14 +43,16 @@ test('from an empty account to a planned schedule, by hand', async ({ browser })
   const w = await world();
   try {
     const { page, errors } = await open(browser, w, 'cleaning.html', { email: OWNER });
-    await expect(page.locator('#page')).toContainText('Set up in four steps'); await shot(page, '01-empty');
-    await page.click('#nav [data-page="staff"]'); await page.click('text=Add staff'); await page.fill('#pn', 'Mina K'); await page.fill('#pp', '050 777 7777'); await page.click('[data-act="psave"]');
-    await expect(page.locator('#page')).toContainText('+971507777777');
-    await page.click('#nav [data-page="customers"]'); await page.click('text=Add a customer'); await page.fill('#cn', 'Asha <img src=x onerror=window.xss=1>'); await page.fill('#cp', '+971501234567'); await page.click('[data-act="csave"]');
-    await page.fill('#sn', 'Marina 1204'); await page.fill('#sl', '25.0805, 55.1403'); await page.click('[data-act="ssave"]'); await expect(page.locator('#page')).toContainText('Marina 1204');
-    await page.click('#nav [data-page="contracts"]'); await page.click('text=Add a contract'); await page.selectOption('#km', 'per_visit'); await expect(page.locator('label[for=lr0]')).toContainText('each visit');
-    await page.fill('#lr0', '120'); for (const d of ['Tue', 'Thu', 'Sat', 'Sun']) await page.locator('#ld0 label', { hasText: d }).click(); await page.locator('#lp0 label', { hasText: 'Mina' }).click(); await shot(page, '02-contract');
-    await page.click('[data-act="ksave"]'); await expect(page.locator('#modal')).toBeEmpty(); await expect(page.locator('#page')).toContainText('every day 09:00');
+    await expect(page.locator('#page')).toContainText('Only 3 steps'); await shot(page, '01-empty');
+    await page.click('text=Add a cleaner'); await page.fill('#pn', 'Mina K'); await page.fill('#pp', '050 777 7777'); await page.click('[data-act="psave"]'); await expect(page.locator('.step.ok')).toContainText('Add your cleaners');
+    // New customer: one question at a time; nothing is saved before the end.
+    await page.click('text=Add a customer'); await page.click('[data-act="wnext"]'); await expect(page.locator('.toast.err')).toContainText('name');
+    await page.fill('#w1', 'Asha <img src=x onerror=window.xss=1>'); await page.fill('#w2', '12'); await page.click('[data-act="wnext"]'); await expect(page.locator('.toast.err')).toContainText('full WhatsApp number'); await page.fill('#w2', '+971501234567'); await page.click('[data-act="wnext"]'); await expect(page.locator('.toast')).toHaveCount(0); await page.fill('#w4', 'Dubai Marina'); await page.click('[data-act="wnext"]');
+    for (const d of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']) await page.locator('#w6 label', { hasText: d }).click(); await page.locator('#w9 label', { hasText: 'Mina' }).click(); await shot(page, '02a-days'); await page.click('[data-act="wnext"]');
+    await expect(page.locator('#modal')).toContainText('every day at 9:00 AM. Mina K will clean.'); await page.locator('#w11 label', { hasText: 'each job' }).click(); await page.fill('#w12', '120'); await shot(page, '02b-price'); 
+    for (let n = 0; n < 3; n++) await page.click('[data-act="wback"]'); for (let n = 0; n < 3; n++) await page.click('[data-act="wnext"]'); await expect(page.locator('#w12')).toHaveValue('120');
+    await page.click('[data-act="wsave"]'); await expect(page.locator('#modal')).toBeEmpty(); const d = await w.api(OWNER, 'data'); expect([d.customers.length, d.sites.length, d.contracts.length, d.contracts[0].billing_mode, d.contracts[0].lines[0].rates[0].rate]).toEqual([1, 1, 1, 'per_visit', 120]);
+    await page.click('#nav [data-page="customers"]'); await page.click('.seg.big [data-page="contracts"]'); await expect(page.locator('#page')).toContainText('every day at 9:00 AM'); await page.locator('tr[data-act="contract"]').click(); await expect(page.locator('#lr0')).toHaveValue('120'); await shot(page, '02-plan'); await page.click('[data-act="ksave"]'); await expect(page.locator('#modal')).toBeEmpty();
     await page.click('#nav [data-page="schedule"]'); await expect(page.locator('.wd.now .job')).toContainText('Mina K'); await shot(page, '03-schedule');
     await page.click('#nav [data-page="inbox"]'); await expect(page.locator('#frames iframe.on')).toHaveAttribute('src', /chats\.html/);
     expect(await page.evaluate(() => window.xss)).toBeUndefined(); expect(errors).toEqual([]);
@@ -72,18 +74,18 @@ test('a visit from the cleaner’s phone to a paid invoice', async ({ browser })
     await s.selectOption('#lang', 'ar'); await expect(s.locator('html')).toHaveAttribute('dir', 'rtl'); await shot(s, '13-staff-ar'); expect(e1).toEqual([]);
 
     const { page: u, errors: e2 } = await open(browser, w, 'cleaning.html', { email: SUP });
-    await expect(u.locator('#nav')).not.toContainText('Invoices'); await u.click('#nav [data-page="approvals"]'); await expect(u.locator('#page')).toContainText('22 m from the site'); await shot(u, '20-approvals');
-    await u.click('#page [data-act="approve"]'); await expect(u.locator('#page')).toContainText('Everything finished is approved');
-    await u.click('#nav [data-page="extras"]'); await u.click('[data-act="extra"][data-v="1"]'); await expect(u.locator('#xu')).toHaveCount(0); await u.selectOption('#xp', 'Sofa cleaning'); await u.click('[data-act="xsave"]'); await expect(u.locator('#mtxt')).toHaveValue(/AED 150/); expect(e2).toEqual([]);
+    await expect(u.locator('#nav')).not.toContainText('Bills'); await u.click('#nav [data-page="approvals"]'); await expect(u.locator('#page')).toContainText('22 m from the site'); await shot(u, '20-approvals');
+    await u.click('#page [data-act="approve"]'); await expect(u.locator('#page')).toContainText('Nothing to check');
+    await u.click('.seg.big [data-page="extras"]'); await u.click('[data-act="extra"][data-v="1"]'); await expect(u.locator('#xu')).toHaveCount(0); await u.selectOption('#xp', 'Sofa cleaning'); await u.click('[data-act="xsave"]'); await expect(u.locator('#mtxt')).toHaveValue(/AED 150/); expect(e2).toEqual([]);
     const link = (await w.api(SUP, 'data')).extras[0].link; const { page: c } = await open(browser, w, 'cleaning-staff.html?c=7'); await c.goto(link); await shot(c, '30-customer-extra'); await c.click('text=Approve'); await expect(c.locator('main')).toContainText('You approved this work');
 
     const { page: o, errors: e3 } = await open(browser, w, 'cleaning.html', { email: OWNER });
-    await o.click('#nav [data-page="extras"]'); await o.click('[data-act="xdone"]'); await o.click('#nav [data-page="reports"]'); await expect(o.locator('#page h2').first()).toContainText('250'); await shot(o, '21-reports');
+    await o.click('#nav [data-page="approvals"]'); await o.click('.seg.big [data-page="extras"]'); await o.click('[data-act="xdone"]'); await o.click('[data-act="more"]'); await o.click('#nav [data-page="reports"]'); await expect(o.locator('#page h2').first()).toContainText('250'); await shot(o, '21-reports');
     await o.click('#nav [data-page="invoices"]'); await o.click('[data-act="mstep"][data-v="1"]'); await o.click('[data-act="drafts"]'); await o.locator('tr[data-act="invoice"]').click(); await expect(o.locator('#modal')).toContainText('262.50'); await shot(o, '22-draft');
     await o.click('[data-act="issue"]'); await expect(o.locator('#modal')).toContainText('not over'); await o.click('[data-act="issueearly"]'); await expect(o.locator('#mtxt')).toHaveValue(/CLN-0001/); await o.click('.x');
     await o.locator('tr[data-act="invoice"]').click(); await o.click('[data-act="pay"]'); await expect(o.locator('#ya')).toHaveValue('262.5'); await o.locator('#ys').uncheck(); await o.click('[data-act="ysave"]'); await expect(o.locator('tr[data-act="invoice"]')).toContainText('Paid');
     const inv = (await w.api(OWNER, 'data')).invoices[0]; await c.goto(inv.link); await expect(c.locator('main')).toContainText('Paid in full'); await shot(c, '31-customer-invoice');
-    await o.click('#nav [data-page="today"]'); await shot(o, '23-today'); await o.click('#nav [data-page="payments"]'); await shot(o, '24-payments'); await o.click('#nav [data-page="settings"]'); await shot(o, '25-settings'); await o.fill('#gp', 'Sofa cleaning = 175\nCarpet: 90'); await o.click('[data-act="gsave"]');
+    await o.click('#nav [data-page="today"]'); await shot(o, '23-today'); await o.click('#nav [data-page="invoices"]'); await o.click('.seg.big [data-page="payments"]'); await shot(o, '24-payments'); await o.click('#nav [data-page="settings"]'); await shot(o, '25-settings'); await o.fill('#gp', 'Sofa cleaning = 175\nCarpet: 90'); await o.click('[data-act="gsave"]');
     await expect.poll(async () => (await w.api(OWNER, 'data')).config.price_list.length).toBe(2); expect((await w.api(OWNER, 'data')).config.roles[SUP]).toBe('supervisor'); expect(e3).toEqual([]);
   } finally { w.stop(); }
 });
@@ -92,14 +94,14 @@ test('replacements, old bill against new bill, phone layout, and the Classic das
   const w = await world();
   try {
     await seed(w); const { page, errors } = await open(browser, w, 'cleaning.html', { email: OWNER });
-    await page.click('[data-act="absent"]'); await page.click('[data-act="absent2"]'); await expect(page.locator('#modal')).toContainText('Ravi P'); await page.click('.mf [data-act="close"]');
+    await page.locator('[data-act="absent"]').first().click(); await page.click('[data-act="absent2"]'); await expect(page.locator('#modal')).toContainText('Ravi P'); await page.click('.mf [data-act="close"]');
     await page.locator('tr[data-act="visit"]').first().click(); await page.click('[data-act="byhand"]'); await page.fill('#hf', '09:00'); await page.fill('#ht', '11:00'); await page.fill('#why', 'Phone broken'); await page.click('[data-act="byhand2"]');
-    await expect(page.locator('tr[data-act="visit"]').first()).toContainText('To approve'); await page.locator('tr[data-act="visit"]').first().click(); await expect(page.locator('#modal')).toContainText('Phone broken'); await page.click('#modal [data-act="approve"]');
-    const { today } = await w.api(OWNER, 'data'), m = today.slice(0, 7); await w.api(OWNER, 'drafts', { period: m }); await page.click('#nav [data-page="reports"]'); await page.locator(`[data-act="month"][data-v="${m}"]`).first().click(); await page.reload(); await page.locator(`[data-act="month"][data-v="${m}"]`).first().click();
+    await expect(page.locator('tr[data-act="visit"]').first()).toContainText('please check'); await page.locator('tr[data-act="visit"]').first().click(); await expect(page.locator('#modal')).toContainText('Phone broken'); await page.click('#modal [data-act="approve"]');
+    const { today } = await w.api(OWNER, 'data'), m = today.slice(0, 7); await w.api(OWNER, 'drafts', { period: m }); await page.click('[data-act="more"]'); await page.click('#nav [data-page="reports"]'); await page.locator(`[data-act="month"][data-v="${m}"]`).first().click(); await page.reload(); await page.locator(`[data-act="month"][data-v="${m}"]`).first().click();
     await page.fill('[data-old]', '80'); await page.locator('[data-old]').blur(); await expect(page.locator('#page')).toContainText('was missing from the old bills');
     await page.setViewportSize({ width: 390, height: 844 }); await page.click('#bottom [data-page="today"]'); await shot(page, '40-phone-today'); expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await page.click('#bottom [data-act="menu"]'); await expect(page.locator('#side')).toBeVisible(); await shot(page, '41-phone-menu'); await page.click('#nav [data-page="schedule"]'); await shot(page, '42-phone-schedule'); expect(errors).toEqual([]);
-    const t = await w.sign(OWNER), { page: e } = await open(browser, w, `cleaning.html?embed=1&client=7&token=${encodeURIComponent(t)}`); await expect(e.locator('#tabs')).toContainText('Invoices'); await expect(e.locator('#side')).toBeHidden(); await e.click('#tabs [data-page="staff"]'); await expect(e.locator('#page')).toContainText('Overtime'); await shot(e, '43-embed');
+    const t = await w.sign(OWNER), { page: e } = await open(browser, w, `cleaning.html?embed=1&client=7&token=${encodeURIComponent(t)}`); await expect(e.locator('#tabs')).toContainText('Bills'); await expect(e.locator('#side')).toBeHidden(); await e.click('#tabs [data-page="staff"]'); await expect(e.locator('#page')).toContainText('Overtime'); await shot(e, '43-embed');
     const { page: n } = await open(browser, w, 'cleaning.html', { email: 'other@clean.example' }); await n.click('#nav [data-page="today"]'); await expect(n.locator('#page')).toContainText('No cleaning access yet');
   } finally { w.stop(); }
 });

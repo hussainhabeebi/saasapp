@@ -101,14 +101,14 @@ test('contract → schedule → check-in → approval → invoice → payment', 
 }));
 
 test('roles: supervisor sees no money, accounts asks, only the owner approves', ()=>world(async w=>{
-  const {ok,call,O,data}=w, {k,cu,si}=await setup(w,{mode:'monthly',rate:654}); await ok(O,'config',{roles:{'sup@x.test':'supervisor','acc@x.test':'accounts'},price_list:[{name:'Sofa',price:150}]});
-  const S='sup@x.test', A='acc@x.test', s=await data(S); assert.equal(s.role,'supervisor'); assert.equal(/654|invoices|payments|rates|upi/.exec(JSON.stringify(s)),null);
+  const {ok,call,O,data}=w, {k,cu,si}=await setup(w,{mode:'monthly',rate:654.37}); await ok(O,'config',{roles:{'sup@x.test':'supervisor','acc@x.test':'accounts'},price_list:[{name:'Sofa',price:150}]});
+  const S='sup@x.test', A='acc@x.test', s=await data(S); assert.equal(s.role,'supervisor'); assert.equal(/654\.37|invoices|payments|rates|upi/.exec(JSON.stringify(s)),null);
   assert.equal((await data('other@x.test')).visits,undefined);
   for(const p of ['contract','issue','drafts','payment','config','decide','cancel','compare']) assert.equal((await call(S,p,{})).status,403,p); assert.equal((await call('other@x.test','visit',{})).status,403); assert.equal((await call(A,'issue',{})).status,403);
   // A rate change by accounts waits for the owner.
   const c=(await data()).contracts[0], body={...c,rate_from:nextMonth(month)+'-01',lines:c.lines.map(l=>({...l,rate:900}))};
   assert.equal((await ok(A,'contract',body)).pending,true); let d=await data(); assert.equal(d.contracts[0].lines[0].rates.length,1); assert.equal((await call(A,'decide',{id:d.approvals[0].id,approve:true})).status,403);
-  await ok(O,'decide',{id:d.approvals[0].id,approve:true}); d=await data(); assert.deepEqual(d.contracts[0].lines[0].rates.map(r=>r.rate),[654,900]);
+  await ok(O,'decide',{id:d.approvals[0].id,approve:true}); d=await data(); assert.deepEqual(d.contracts[0].lines[0].rates.map(r=>r.rate),[654.37,900]);
   // So does a discount; two of them don't overwrite each other.
   await ok(O,'drafts',{period:month}); const inv=(await data()).invoices[0]; await ok(A,'adjust',{id:inv.id,label:'Goodwill',amount:-50}); await ok(A,'adjust',{id:inv.id,label:'Loyalty',amount:-20});
   assert.equal((await data()).invoices[0].total,inv.total); for(const a of (await data()).approvals.filter(a=>a.status==='pending')) await ok(O,'decide',{id:a.id,approve:true}); assert.equal((await data()).invoices[0].adjustments.length,2);

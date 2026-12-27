@@ -21,7 +21,7 @@
 :root{--accent:#0E7490;--accent-ink:#0B5A70;--accent-soft:#DDF1F6;--bg:#F1F6F7;--card:#fff;--ink:#12303A;--muted:#56707A;--line:#DCE7EA;--line2:#B9CBD1;--side:#0F3843;
   --green:#15744A;--green-soft:#DDF4E7;--amber:#8F5400;--amber-soft:#FEF0D8;--red:#B3261E;--red-soft:#FBE3E1;--gray-soft:#E8EFF1;--r:12px;--body:"Figtree",system-ui,-apple-system,"Segoe UI",sans-serif}
 *{box-sizing:border-box;margin:0}html,body{height:100%}
-body{font:14px/1.5 var(--body);color:var(--ink);background:var(--bg);overflow:hidden}
+body{font:16px/1.5 var(--body);color:var(--ink);background:var(--bg);overflow:hidden}
 button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer}
 a{color:var(--accent-ink)}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .hidden{display:none!important}
@@ -32,7 +32,7 @@ aside{width:216px;flex-shrink:0;background:var(--side);color:#C5DAE0;display:fle
 .brand img,.mark{width:36px;height:36px;border-radius:9px;object-fit:cover;flex-shrink:0}.mark{background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:700}
 nav.side{flex:1;overflow-y:auto;min-height:0}
 nav.side h6{font-size:12px;font-weight:600;color:#8FB0BA;padding:14px 10px 4px}
-nav.side button{display:flex;align-items:center;width:100%;background:none;border:0;color:#C5DAE0;padding:8px 10px;border-radius:8px;text-align:left;font-weight:500}
+nav.side button{display:flex;align-items:center;gap:10px;min-height:44px;width:100%;background:none;border:0;color:#C5DAE0;padding:8px 10px;border-radius:8px;text-align:left;font-weight:500}
 nav.side button:hover{background:rgba(255,255,255,.07);color:#fff}nav.side button.active{background:#fff;color:var(--side);font-weight:600}
 .cnt{margin-left:auto;background:#F2B84B;color:#3A2600;border-radius:9px;padding:0 7px;font-size:12px;font-weight:700}
 .foot{border-top:1px solid rgba(255,255,255,.12);padding:10px 8px 0;font-size:13px}.foot b{display:block;color:#fff;overflow:hidden;text-overflow:ellipsis}.foot a,.foot button{color:#C5DAE0;background:none;border:0;padding:4px 10px 0 0;text-decoration:underline;font-size:13px}
@@ -46,8 +46,8 @@ body.embed aside,body.embed header.top,body.embed #bottom{display:none!important
 #content{flex:1;overflow:auto;padding:20px}#content.framed{padding:0;overflow:hidden}
 #page{max-width:1280px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
 #frames{position:relative;height:100%}#frames iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:none}#frames iframe.on{display:block}
-.btn{border:1px solid var(--line2);background:#fff;border-radius:9px;padding:8px 13px;font-weight:600;display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:var(--ink);white-space:nowrap}
-.btn:hover{border-color:var(--accent)}.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}.btn.sm{padding:4px 9px;font-size:13px}.btn.red{color:var(--red)}.btn:disabled{opacity:.5;cursor:default}
+.btn{border:1px solid var(--line2);background:#fff;border-radius:9px;min-height:42px;padding:8px 15px;font-weight:600;display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:var(--ink);white-space:nowrap}
+.btn:hover{border-color:var(--accent)}.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}.btn.sm{padding:4px 11px;font-size:14px;min-height:34px}.btn.red{color:var(--red)}.btn:disabled{opacity:.5;cursor:default}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px}
 .card-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}.card-h h2{font-size:16px;font-weight:700;margin-right:auto}
 .bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1}
@@ -61,6 +61,12 @@ td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top}tr:last-c
 .tag{display:inline-block;border-radius:6px;padding:1px 8px;font-size:12.5px;font-weight:600;background:var(--gray-soft);color:#3F5861;white-space:nowrap}
 .tag.green{background:var(--green-soft);color:var(--green)}.tag.amber{background:var(--amber-soft);color:var(--amber)}.tag.red{background:var(--red-soft);color:var(--red)}.tag.blue{background:var(--accent-soft);color:var(--accent-ink)}
 .item{display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}.item:last-child{border:0;padding-bottom:0}.item>div:first-child{flex:1;min-width:220px}
+.ic{width:22px;text-align:center;flex-shrink:0}.seg.big{align-self:flex-start}.seg.big button{min-height:42px}
+.bigs{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.bigs .big{background:var(--card);border:1px solid var(--line2);border-radius:var(--r);padding:16px 10px;font-weight:700;display:flex;flex-direction:column;align-items:center;gap:6px;min-height:92px}.bigs .big:hover{border-color:var(--accent)}.bigs .big span{font-size:26px;line-height:1}
+.step{display:flex;gap:14px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}.step:last-child{border:0}.step>div{flex:1;min-width:200px}.no{width:36px;height:36px;border-radius:50%;background:var(--accent-soft);color:var(--accent-ink);display:grid;place-items:center;font-weight:700}.step.ok .no{background:var(--green-soft);color:var(--green)}
+.prog{height:6px;border-radius:3px;background:var(--gray-soft);overflow:hidden;flex-shrink:0}.prog i{display:block;height:100%;background:var(--accent)}
+.pick{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.pick label{border:1.5px solid var(--line2);border-radius:10px;padding:12px;cursor:pointer;display:flex;flex-direction:column;gap:2px}.pick input{position:absolute;opacity:0}.pick label:has(:checked){border-color:var(--accent);background:var(--accent-soft)}.pick label:has(:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.adv summary{cursor:pointer;font-weight:600;color:var(--accent-ink);padding:4px 0}.adv[open] summary{margin-bottom:12px}.adv>.fd{margin-top:12px}
 .empty{color:var(--muted);padding:18px 4px}.note{background:var(--amber-soft);color:#5C3700;border-radius:9px;padding:10px 12px}.note.red{background:var(--red-soft);color:#7A1A14}.note.ok{background:var(--green-soft);color:#0E4F32}
 .seg{display:inline-flex;border:1px solid var(--line2);border-radius:9px;overflow:hidden;background:#fff}.seg button{border:0;background:none;padding:8px 13px;font-weight:600;color:var(--muted)}.seg button.active{background:var(--accent);color:#fff}
 select.f,input.f{border:1px solid var(--line2);border-radius:9px;padding:8px 10px;background:#fff}
@@ -81,8 +87,8 @@ select.f,input.f{border:1px solid var(--line2);border-radius:9px;padding:8px 10p
 #toasts{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:30;display:flex;flex-direction:column;gap:6px;align-items:center}.toast{background:var(--side);color:#fff;border-radius:9px;padding:10px 16px;max-width:92vw}.toast.err{background:var(--red)}
 #bottom{display:none}
 @media(max-width:860px){aside{display:none}aside.open{display:flex;position:fixed;inset:0 25% 0 0;width:auto;z-index:15}header.top{padding:0 14px}#content{padding:14px 12px 80px}#content.framed{padding:0 0 60px}
-  .g2,.g3{grid-template-columns:1fr}.week{grid-template-columns:1fr}.wd{min-height:0}.wd:not(.now):not(:has(.job)){display:none}
-  #bottom{display:flex;position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);z-index:10;padding:4px 4px calc(4px + env(safe-area-inset-bottom))}#bottom button{flex:1;min-height:48px;border:0;background:none;font-size:13px;font-weight:600;color:var(--muted)}#bottom button.active{color:var(--accent-ink);box-shadow:inset 0 3px var(--accent)}
+  .g2,.g3,.pick{grid-template-columns:1fr}.bigs{grid-template-columns:1fr 1fr}.week{grid-template-columns:1fr}.wd{min-height:0}.wd:not(.now):not(:has(.job)){display:none}
+  #bottom{display:flex;position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);z-index:10;padding:4px 4px calc(4px + env(safe-area-inset-bottom))}#bottom button{flex:1;min-height:48px;border:0;background:none;font-size:13px;line-height:1.3;font-weight:600;color:var(--muted)}#bottom button.active{color:var(--accent-ink);box-shadow:inset 0 3px var(--accent)}
   #toasts{bottom:76px}body.embed #content{padding-bottom:20px}table.cards thead{display:none}table.cards,table.cards tbody,table.cards tr,table.cards td{display:block;width:100%}table.cards tr{border-bottom:1px solid var(--line);padding:8px 0}table.cards td{border:0;padding:2px 4px;text-align:left;white-space:normal}table.cards td[data-l]::before{content:attr(data-l) ": ";color:var(--muted)}.kpis{grid-template-columns:1fr 1fr}.kpis button{border-bottom:1px solid var(--line)}}
 @media print{aside,header.top,#tabs,#bottom,.btn{display:none!important}body,#content{overflow:visible}}
 </style>
@@ -92,14 +98,14 @@ select.f,input.f{border:1px solid var(--line2);border-radius:9px;padding:8px 10p
 <div id="app" class="hidden">
   <aside id="side"><div class="brand" id="brand"></div><nav class="side" id="nav"></nav><div class="foot" id="foot"></div></aside>
   <div class="main">
-    <header class="top"><h1 id="title">Today</h1><input id="q" type="search" placeholder="Search customer, site, staff" aria-label="Search" autocomplete="off"></header>
+    <header class="top"><h1 id="title">Home</h1><input id="q" type="search" placeholder="Search a name" aria-label="Search" autocomplete="off"></header>
     <nav id="tabs"></nav>
     <div id="content"><div id="page"></div><div id="frames" class="hidden"></div></div>
   </div>
 </div>
-<nav id="bottom"><button data-page="today">Today</button><button data-page="schedule">Schedule</button><button data-page="approvals">Approve</button><button data-page="inbox">Inbox</button><button data-act="menu">Menu</button></nav>
+<nav id="bottom"><button data-page="today">🏠<br>Home</button><button data-page="schedule">📅<br>Jobs</button><button data-page="approvals">✅<br>Check</button><button data-page="invoices">🧾<br>Bills</button><button data-page="inbox">💬<br>Chats</button><button data-act="menu">☰<br>Menu</button></nav>
 <div id="modal"></div><div id="toasts" role="status" aria-live="polite"></div>
 <script src="dashboard-skins.js?v=5"></script>
-<script src="cleaning.js?v=1"></script>
+<script src="cleaning.js?v=2"></script>
 </body>
 </html>

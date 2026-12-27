@@ -10506,20 +10506,24 @@ For cleaning companies: what staff log becomes the bill. Two ways to use it, on 
 - **Skin:** Leadvyne Admin → Edit client → Custom dashboard → **Cleaning**, or 🎨 Dashboard skin. The
   whole app in one place, with the Inbox, Campaigns, Follow-ups, Accounting and settings inside it.
 
+**Words on the screens are plain on purpose** (owners and cleaners are not computer people): contract =
+*cleaning plan*, visit = *job*, site = *place*, draft invoice = *bill not sent yet*, approve = *Work is OK*.
+Keep them that way. *New customer* on Home asks for everything in four short steps.
+
 **Flow.** Contract (sites, visit days, rate) → visits planned to the end of next month → staff check in,
 tick the checklist, add photos, check out → customer confirms on WhatsApp → supervisor approves →
 draft invoice on the contract's billing day → owner approves → sent with a payment link, then reminders.
 
-- **Who sees what** (Cleaning settings → Who can do what): the owner and full-access roles see all;
-  *accounts* makes contracts and bills, but rate changes, discounts and cancelled bills wait for the
+- **Who sees what** (More → Settings → Who can do what): the owner and full-access roles see all;
+  *accounts* (shown as "Office") makes contracts and bills, but rate changes, discounts and cancelled bills wait for the
   owner; *supervisor* never receives rates, invoices or payments from the Worker.
 - **Cleaners** open `cleaning-staff.html?c=<client id>` and sign in with their phone number and a code
-  (WhatsApp, or read out from the Staff page). Location is read only when they press Check in / Check
-  out, after they accept the notice. `nginx.conf` allows location and camera on that page only.
+  (WhatsApp, or read out from the Staff page). Location is read only when they press Start work / Finish
+  work, after they accept the notice. `nginx.conf` allows location and camera on that page only.
 - **Charging:** fixed monthly, per visit, or per staff hour, per contract. Amounts come from
   `cloudflare-worker/cleaning-billing.js`, plain rules with tests. AI never touches an amount: it only
   checks photos, writes voice notes down and answers customers in the inbox.
-- **Trial month:** make the drafts, then Reports → *Old bill and new bill*: type what the current method
+- **Trial month:** make the drafts, then More → Am I losing money? → *Compare with your old way*: type what the current method
   billed. The difference is the money that was being missed.
 - **Setup:** payment links use the Razorpay keys in Financial Planning → Settings; without them the
   invoice shows the UPI ID and payment note. Messages outside WhatsApp's 24-hour window need approved

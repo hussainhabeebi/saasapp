@@ -109,14 +109,14 @@ export function buildDraft({contract, period, visits=[], extras=[], cfg={}, site
   for(const x of extras) if(!x.invoice_id&&x.status==='approved'&&x.done_on&&x.done_on<=end){
     extraIds.push(x.id); lines.push({kind:'extra', label:`Extra work: ${x.description} (${x.done_on})`, qty:n0(x.qty)||1, unit:'', price:r2(x.unit_price), amount:r2((n0(x.qty)||1)*n0(x.unit_price)), extra_id:x.id});
   }
-  warn('unapproved', open.filter(v=>v.status==='done'), 'done but not approved: not on this bill');
-  warn('unfinished', open.filter(v=>v.status==='in_progress'), 'started but never checked out: not on this bill');
-  warn('problem', open.filter(v=>openProblem(v)&&['done','approved'].includes(v.status)), 'with a customer problem still open: not on this bill');
-  warn('repeat', owed, 'missed and still to be repeated');
-  warn('extra', extras.filter(x=>!x.invoice_id&&['reported','sent'].includes(x.status)), 'extra work without the customer’s approval: not on this bill');
-  warn('extra_open', extras.filter(x=>!x.invoice_id&&x.status==='approved'&&!x.done_on), 'extra work approved but not marked done: not on this bill');
-  if(mode==='monthly') warn('addon', ok.filter(v=>v.kind==='addon'&&!extras.some(x=>x.visit_id===v.id&&x.status==='approved')), 'additional visit with no approved price: the monthly fee does not cover it');
-  if(mode!=='monthly') warn('zero', ok.filter(v=>!freeRepeat(v,byId)&&!visitAmount(contract,v,cfg,byId)), mode==='per_hour'?'approved with no hours recorded':'approved with no rate');
+  warn('unapproved', open.filter(v=>v.status==='done'), 'finished but not checked by you yet: not on this bill');
+  warn('unfinished', open.filter(v=>v.status==='in_progress'), 'started, but Finish work was not pressed: not on this bill');
+  warn('problem', open.filter(v=>openProblem(v)&&['done','approved'].includes(v.status)), 'with a customer problem not fixed yet: not on this bill');
+  warn('repeat', owed, 'missed, still to be done again');
+  warn('extra', extras.filter(x=>!x.invoice_id&&['reported','sent'].includes(x.status)), 'extra work the customer has not said yes to: not on this bill');
+  warn('extra_open', extras.filter(x=>!x.invoice_id&&x.status==='approved'&&!x.done_on), 'extra work not done yet: not on this bill');
+  if(mode==='monthly') warn('addon', ok.filter(v=>v.kind==='addon'&&!extras.some(x=>x.visit_id===v.id&&x.status==='approved')), 'added job with no price: the monthly price does not cover it');
+  if(mode!=='monthly') warn('zero', ok.filter(v=>!freeRepeat(v,byId)&&!visitAmount(contract,v,cfg,byId)), mode==='per_hour'?'with no hours written down':'with no price');
   return {lines, visit_ids:visitIds, extra_ids:extraIds, warnings};
 }
 export function totals(lines, adjustments, taxPct){

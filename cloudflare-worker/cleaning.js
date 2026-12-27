@@ -81,8 +81,8 @@ async function visitsWhere(env, cid, where, ...b){
   return rows;
 }
 const own=async(env,cid,table,id,what)=>{ const r=await one(env,`SELECT * FROM ${table} WHERE id=? AND client_id=?`,Number(id)||0,cid); if(!r) throw bad(`${what} not found`,404); return r; };
-const visitOf=async(env,cid,id)=>{ const [v]=await visitsWhere(env,cid,'v.id=?',Number(id)||0); if(!v) throw bad('Visit not found',404); return v; };
-const notBilled=v=>{ if(v.invoice_id) throw bad('This visit is already on an invoice. Cancel the invoice first.',409); };
+const visitOf=async(env,cid,id)=>{ const [v]=await visitsWhere(env,cid,'v.id=?',Number(id)||0); if(!v) throw bad('Job not found',404); return v; };
+const notBilled=v=>{ if(v.invoice_id) throw bad('This job is already on a bill. Cancel the bill first.',409); };
 
 /* ── Schedule: contracts → visits, up to the end of next month ── */
 export async function clnSchedule(env, cid, today, onlyContract=null){
@@ -154,8 +154,8 @@ async function saveCustomer(env, deps, v, b){
   return {ok:true,id};
 }
 async function saveSite(env, deps, v, b){
-  const name=str(b.name,140); if(!name) throw bad('Enter the site’s name'); await own(env,v.cid,'cln_customers',b.customer_id,'Customer');
-  if(b.id&&(await own(env,v.cid,'cln_sites',b.id,'Site')).customer_id!==Number(b.customer_id)) throw bad('A site can’t move to another customer');
+  const name=str(b.name,140); if(!name) throw bad('Enter the place’s name'); await own(env,v.cid,'cln_customers',b.customer_id,'Customer');
+  if(b.id&&(await own(env,v.cid,'cln_sites',b.id,'Site')).customer_id!==Number(b.customer_id)) throw bad('A place can’t move to another customer');
   const lat=coord(b.lat,90), lng=coord(b.lng,180); if((lat==null)!==(lng==null)) throw bad('Enter both parts of the map location');
   const id=await upsert(env,v.cid,'cln_sites',b.id,{customer_id:Number(b.customer_id), name, address:str(b.address,400), lat, lng, radius:Math.min(2000,Math.max(30,Math.round(num(b.radius,150)))), access_notes:str(b.access_notes,600), active:b.active===false?0:1},'Site');
   return {ok:true,id};
@@ -172,19 +172,19 @@ async function saveStaff(env, deps, v, b){
 }
 async function saveContract(env, deps, v, b){
   const {cid,today}=v, was=b.id?contractOut(await own(env,cid,'cln_contracts',b.id,'Contract')):null, cust=await own(env,cid,'cln_customers',b.customer_id,'Customer');
-  if(was&&was.customer_id!==cust.id) throw bad('A contract can’t move to another customer');
-  if(!['monthly','per_visit','per_hour'].includes(b.billing_mode)) throw bad('Pick how this contract is charged');
-  if(was&&was.billing_mode!==b.billing_mode&&await one(env,`SELECT id FROM cln_invoices WHERE contract_id=? AND status='issued' LIMIT 1`,was.id)) throw bad('This contract already has invoices. End it and make a new one to charge differently.');
+  if(was&&was.customer_id!==cust.id) throw bad('A cleaning plan can’t move to another customer');
+  if(!['monthly','per_visit','per_hour'].includes(b.billing_mode)) throw bad('Pick how this cleaning plan is charged');
+  if(was&&was.billing_mode!==b.billing_mode&&await one(env,`SELECT id FROM cln_invoices WHERE contract_id=? AND status='issued' LIMIT 1`,was.id)) throw bad('This cleaning plan already has bills. End it and make a new one to charge differently.');
   if(!isDay(b.start_date)) throw bad('Enter the start date'); if(b.end_date&&(!isDay(b.end_date)||b.end_date<b.start_date)) throw bad('Check the end date');
   const sites=new Map((await all(env,`SELECT id FROM cln_sites WHERE client_id=? AND customer_id=?`,cid,cust.id)).map(s=>[s.id,s])), team=new Set((await all(env,`SELECT id FROM cln_staff WHERE client_id=?`,cid)).map(s=>s.id));
-  if(!Array.isArray(b.lines)||!b.lines.length) throw bad('Add at least one service with its visit days'); if(b.lines.length>30) throw bad('Up to 30 services in one contract');
+  if(!Array.isArray(b.lines)||!b.lines.length) throw bad('Pick at least one cleaning day'); if(b.lines.length>30) throw bad('Up to 30 services in one cleaning plan');
   const old=new Map((was?.lines||[]).map(l=>[l.id,l])), rateFrom=isDay(b.rate_from)?b.rate_from:monthStart(nextMonth(today.slice(0,7))), changes=[], lines=[];
   for(const x of b.lines){
     const o=old.get(x.id), rate=r2(num(x.rate,-1)), site=Number(x.site_id);
-    if(!sites.has(site)) throw bad('Pick the site of every service'); if(rate<0) throw bad('Enter the rate of every service');
+    if(!sites.has(site)) throw bad('Pick the place to clean'); if(rate<0) throw bad('Enter the price');
     const days=[...new Set((Array.isArray(x.weekdays)?x.weekdays:[]).map(Number).filter(n=>n>=0&&n<=6))].sort();
-    if(!isTime(x.time)) throw bad('Enter the start time of every service');
-    const minutes=Math.round(num(x.minutes)); if(minutes<15||minutes>1440) throw bad('A visit is between 15 minutes and 24 hours');
+    if(!isTime(x.time)) throw bad('Enter the start time');
+    const minutes=Math.round(num(x.minutes)); if(minutes<15||minutes>1440) throw bad('A job is between 15 minutes and 24 hours');
     const l={id:o?.id||token().slice(0,10), site_id:site, service:str(x.service,80)||'Cleaning', weekdays:days, time:x.time, minutes, staff_ids:[...new Set((x.staff_ids||[]).map(Number))].filter(s=>team.has(s)),
       from:o?.from||(was&&was.start_date<today?today:b.start_date), to:o?.to||null, rates:o?.rates||[{from:'2000-01-01',rate}]};
     if(o&&rateAt(o,rateFrom)!==rate) changes.push({line_id:o.id, service:l.service, from:rateFrom, was:rateAt(o,rateFrom), rate});
@@ -214,11 +214,11 @@ async function ask(env, v, kind, ref, payload, summary){
 async function applyChange(env, v, a){
   const p=a.payload, cid=v.cid;
   if(a.kind==='rate'){
-    const k=contractOut(await own(env,cid,'cln_contracts',a.ref_id,'Contract')), l=k.lines.find(x=>x.id===p.line_id); if(!l) throw bad('That service is no longer in the contract',409);
+    const k=contractOut(await own(env,cid,'cln_contracts',a.ref_id,'Contract')), l=k.lines.find(x=>x.id===p.line_id); if(!l) throw bad('That service is no longer in the cleaning plan',409);
     l.rates=[...l.rates.filter(r=>r.from<p.from),{from:p.from,rate:r2(p.rate)}];
     await run(env,`UPDATE cln_contracts SET lines_json=? WHERE id=? AND client_id=?`,JSON.stringify(k.lines),k.id,cid);
   }else if(a.kind==='discount'){
-    const i=invoiceOut(await own(env,cid,'cln_invoices',a.ref_id,'Invoice')); if(i.status!=='draft') throw bad('Only a draft can be changed',409);
+    const i=invoiceOut(await own(env,cid,'cln_invoices',a.ref_id,'Invoice')); if(i.status!=='draft') throw bad('This bill was already sent. It can’t be changed.',409);
     await run(env,`UPDATE cln_invoices SET adjustments_json=? WHERE id=? AND client_id=?`,JSON.stringify(p.add?[...i.adjustments,p.add]:i.adjustments.filter(x=>x.id!==p.remove)),i.id,cid); await draft(env,v,i.contract_id,i.period);
   }else if(a.kind==='cancel'){
     const i=await own(env,cid,'cln_invoices',a.ref_id,'Invoice'); if(i.status==='cancelled') throw bad('Already cancelled',409);
@@ -256,12 +256,12 @@ async function saveVisit(env, deps, v, b){
   const x=await visitOf(env,cid,b.id); notBilled(x);
   switch(b.do){
     case 'edit':{
-      if(!['scheduled','in_progress','missed'].includes(x.status)) throw bad('This visit is finished',409);
-      const set={manual:1}; if(b.date&&b.date!==x.date){ if(!isDay(b.date)) throw bad('Enter the date'); if(x.status==='in_progress') throw bad('This visit has started'); set.date=b.date; if(x.status==='missed'&&b.date>=today){ set.status='scheduled'; set.missed_by=''; set.reason=''; } }
+      if(!['scheduled','in_progress','missed'].includes(x.status)) throw bad('This job is finished',409);
+      const set={manual:1}; if(b.date&&b.date!==x.date){ if(!isDay(b.date)) throw bad('Enter the date'); if(x.status==='in_progress') throw bad('This job has started'); set.date=b.date; if(x.status==='missed'&&b.date>=today){ set.status='scheduled'; set.missed_by=''; set.reason=''; } }
       if(b.start_time){ if(!isTime(b.start_time)) throw bad('Enter the time'); set.start_time=b.start_time; } if('note' in b) set.note=str(b.note,500);
       await setVisit(env,cid,x.id,set); if(b.staff_ids) await assign(env,v,x,b.staff_ids); break; }
     case 'done':{                                                  // the phone was forgotten: the supervisor gives the times
-      if(!['scheduled','in_progress','missed'].includes(x.status)) throw bad('This visit is already finished',409); if(x.date>today) throw bad('This visit is in the future');
+      if(!['scheduled','in_progress','missed'].includes(x.status)) throw bad('This job is already finished',409); if(x.date>today) throw bad('This job is in the future');
       const reason=str(b.reason,300); if(!reason) throw bad('Say why the times are entered by hand'); if(!isTime(b.from)||!isTime(b.to)) throw bad('Enter the start and end time');
       const ids=b.staff_ids?.length?b.staff_ids.map(Number):x.staff.map(s=>s.staff_id); if(!ids.length) throw bad('Pick who did the work'); await assign(env,v,x,ids);
       const tz=tzOf(v.c), a=utcOf(tz,x.date,b.from), z=utcOf(tz,b.to<=b.from?addDays(x.date,1):x.date,b.to);
@@ -270,15 +270,15 @@ async function saveVisit(env, deps, v, b){
       await setVisit(env,cid,x.id,{status:'done',missed_by:'',reason}); await audit(env,cid,v.me,'Times entered by hand',x.id,`${x.date} ${b.from}–${b.to}: ${reason}`);
       if(v.cfg.auto_confirm&&!x.sent_at&&!x.confirm_state) deps.later(visitOf(env,cid,x.id).then(y=>askConfirm(env,deps,v.c,cid,y)).catch(e=>deps.report(env,'cleaning confirmation',e,{clientId:cid}))); break; }
     case 'approve':{
-      if(x.status!=='done') throw bad('Only a finished visit can be approved',409); if(x.confirm_state==='problem'&&!x.problem_fixed_at) throw bad('The customer reported a problem. Close it first.',409);
+      if(x.status!=='done') throw bad('This job is not finished yet',409); if(x.confirm_state==='problem'&&!x.problem_fixed_at) throw bad('The customer reported a problem. Close it first.',409);
       let m=null; if(b.billed_minutes!=null&&b.billed_minutes!==''){ m=Math.round(num(b.billed_minutes,-1)); if(m<0||m>10080) throw bad('Check the hours'); await audit(env,cid,v.me,'Hours corrected',x.id,`${workedMinutes(x)} min recorded, ${m} min approved`); }
       await setVisit(env,cid,x.id,{status:'approved',approved_by:v.me,approved_at:now(),billed_minutes:m}); break; }
-    case 'unapprove': if(x.status!=='approved') throw bad('This visit is not approved',409); await setVisit(env,cid,x.id,{status:'done',approved_by:null,approved_at:null,billed_minutes:null}); await audit(env,cid,v.me,'Approval taken back',x.id); break;
-    case 'missed': if(x.status!=='scheduled'&&x.status!=='missed') throw bad('This visit has started',409); await setVisit(env,cid,x.id,{status:'missed',missed_by:b.by==='customer'?'customer':'company',reason:str(b.reason,300)}); break;
-    case 'cancel': if(x.status!=='scheduled') throw bad('This visit has started',409); await setVisit(env,cid,x.id,{status:'cancelled',reason:str(b.reason,300),manual:1}); await audit(env,cid,v.me,'Visit cancelled',x.id,b.reason); break;
+    case 'unapprove': if(x.status!=='approved') throw bad('This job was not marked OK',409); await setVisit(env,cid,x.id,{status:'done',approved_by:null,approved_at:null,billed_minutes:null}); await audit(env,cid,v.me,'Approval taken back',x.id); break;
+    case 'missed': if(x.status!=='scheduled'&&x.status!=='missed') throw bad('This job has started',409); await setVisit(env,cid,x.id,{status:'missed',missed_by:b.by==='customer'?'customer':'company',reason:str(b.reason,300)}); break;
+    case 'cancel': if(x.status!=='scheduled') throw bad('This job has started',409); await setVisit(env,cid,x.id,{status:'cancelled',reason:str(b.reason,300),manual:1}); await audit(env,cid,v.me,'Visit cancelled',x.id,b.reason); break;
     case 'repeat':{
-      if(x.status!=='missed'&&x.confirm_state!=='problem') throw bad('A repeat is for a missed visit or a reported problem'); if(!isDay(b.date)||b.date<today) throw bad('Pick a date from today');
-      if(await one(env,`SELECT id FROM cln_visits WHERE repeat_of=? AND status<>'cancelled'`,x.id)) throw bad('A repeat visit is already planned',409);
+      if(x.status!=='missed'&&x.confirm_state!=='problem') throw bad('Only a missed job, or one with a problem, can be done again'); if(!isDay(b.date)||b.date<today) throw bad('Pick a date from today');
+      if(await one(env,`SELECT id FROM cln_visits WHERE repeat_of=? AND status<>'cancelled'`,x.id)) throw bad('It is already planned to be done again',409);
       const id=await upsert(env,cid,'cln_visits',null,{contract_id:x.contract_id,line_id:x.line_id,customer_id:x.customer_id,site_id:x.site_id,kind:'repeat',repeat_of:x.id,plan_date:b.date,date:b.date,start_time:isTime(b.start_time)?b.start_time:x.start_time,minutes:x.minutes,manual:1,note:x.problem?`Repeat: ${x.problem}`.slice(0,500):'Repeat of a missed visit',token:token()},'Visit');
       await assign(env,v,await visitOf(env,cid,id),b.staff_ids||[]); return {ok:true,id}; }
     default: throw bad('Unknown action');
@@ -291,7 +291,7 @@ async function closeProblem(env, deps, v, b){
   await setVisit(env,v.cid,x.id,{problem_fixed_at:now(),problem_note:note}); return {ok:true};
 }
 async function siteFromVisit(env, deps, v, b){
-  const x=await visitOf(env,v.cid,b.id), s=x.staff.find(s=>s.in_lat!=null); if(!s) throw bad('No location was recorded on this visit');
+  const x=await visitOf(env,v.cid,b.id), s=x.staff.find(s=>s.in_lat!=null); if(!s) throw bad('No location was recorded on this job');
   await run(env,`UPDATE cln_sites SET lat=?, lng=? WHERE id=? AND client_id=?`,s.in_lat,s.in_lng,x.site_id,v.cid); await audit(env,v.cid,v.me,'Site location set from a check-in',x.site_id); return {ok:true};
 }
 async function day(env, v, date){
@@ -313,7 +313,7 @@ async function absent(env, deps, v, b){
 }
 async function sendVisit(env, deps, v, b){ return {ok:true, send:await askConfirm(env,deps,v.c,v.cid,await visitOf(env,v.cid,b.id))}; }
 async function askConfirm(env, deps, c, cid, x){
-  if(!['done','approved'].includes(x.status)) throw bad('The visit is not finished yet',409);
+  if(!['done','approved'].includes(x.status)) throw bad('The job is not finished yet',409);
   const cu=await one(env,`SELECT name, phone FROM cln_customers WHERE id=?`,x.customer_id), si=await one(env,`SELECT name FROM cln_sites WHERE id=?`,x.site_id);
   const s=await clnSend(env,deps.wa,{c,kind:'visit',phone:cu?.phone,params:[(cu?.name||'').split(/\s+/)[0]||'there',si?.name,nice(x.date),`${deps.workerBase(env)}/cleaning/c/v/${x.token}`]});
   await run(env,`UPDATE cln_visits SET sent_at=CASE WHEN ? THEN ? ELSE sent_at END, sent_via=?, confirm_state=CASE WHEN confirm_state='' AND ? THEN '' ELSE confirm_state END WHERE id=?`,s.ok?1:0,now(),s.via,s.ok?1:0,x.id);
@@ -324,11 +324,11 @@ async function askConfirm(env, deps, c, cid, x){
 async function saveExtra(env, deps, v, b){
   const {cid}=v;
   if(!b.id){
-    const k=await own(env,cid,'cln_contracts',b.contract_id,'Contract'), site=await own(env,cid,'cln_sites',b.site_id,'Site'); if(site.customer_id!==k.customer_id) throw bad('That site is another customer’s');
+    const k=await own(env,cid,'cln_contracts',b.contract_id,'Contract'), site=await own(env,cid,'cln_sites',b.site_id,'Site'); if(site.customer_id!==k.customer_id) throw bad('That place is another customer’s');
     const d=str(b.description,200); if(!d) throw bad('Describe the work');
     b.id=await upsert(env,cid,'cln_extras',null,{customer_id:k.customer_id,contract_id:k.id,site_id:site.id,visit_id:null,description:d,token:token(),created_at:now()},'Extra work');
   }
-  const x=await own(env,cid,'cln_extras',b.id,'Extra work'); if(x.invoice_id) throw bad('Already on an invoice',409);
+  const x=await own(env,cid,'cln_extras',b.id,'Extra work'); if(x.invoice_id) throw bad('Already on an bill',409);
   if(b.do==='cancel'){ if(x.status==='approved'&&x.done_on) throw bad('This work was approved and done',409); await run(env,`UPDATE cln_extras SET status='cancelled' WHERE id=?`,x.id); await audit(env,cid,v.me,'Extra work withdrawn',x.id,x.description); return {ok:true}; }
   if(b.do==='finish'){ if(x.status!=='approved') throw bad('The customer has not approved this work',409); const d=isDay(b.date)?b.date:v.today; if(d>v.today) throw bad('That date is in the future'); await run(env,`UPDATE cln_extras SET done_on=? WHERE id=?`,d,x.id); return {ok:true}; }
   if(!['reported','sent'].includes(x.status)) throw bad('The customer has already answered',409);
@@ -367,17 +367,17 @@ async function makeDrafts(env, deps, v, b){
   return {ok:true,made,empty,issued};
 }
 async function adjust(env, deps, v, b){
-  const i=invoiceOut(await own(env,v.cid,'cln_invoices',b.id,'Invoice')); if(i.status!=='draft') throw bad('Only a draft can be changed',409);
+  const i=invoiceOut(await own(env,v.cid,'cln_invoices',b.id,'Invoice')); if(i.status!=='draft') throw bad('This bill was already sent. It can’t be changed.',409);
   if(b.remove){ const x=i.adjustments.find(x=>x.id===b.remove); if(!x) throw bad('Already taken off',409); return ask(env,v,'discount',i.id,{remove:x.id},`Taken off the ${monthName(i.period)} draft: ${x.label}, ${money(x.amount,i.currency)}`); }
   const label=str(b.label,120), amount=r2(b.amount); if(!label||!amount) throw bad('Enter what it is for and the amount');
   return ask(env,v,'discount',i.id,{add:{id:token().slice(0,8),kind:'adjust',label,amount}},`${label}: ${money(amount,i.currency)} on the ${monthName(i.period)} draft`);
 }
 async function issue(env, deps, v, b){
-  const i=invoiceOut(await own(env,v.cid,'cln_invoices',b.id,'Invoice')); if(i.status!=='draft') throw bad('This invoice was already approved',409);
-  if(i.period===v.today.slice(0,7)&&!b.early) throw bad('This month is not over yet. Approve it anyway?',409,'EARLY');
+  const i=invoiceOut(await own(env,v.cid,'cln_invoices',b.id,'Invoice')); if(i.status!=='draft') throw bad('This bill was already sent',409);
+  if(i.period===v.today.slice(0,7)&&!b.early) throw bad('This month is not over yet. Send the bill anyway?',409,'EARLY');
   const d=await draft(env,v,i.contract_id,i.period);
-  if(r2(b.total)!==d.total) throw bad(`The draft has changed: it is now ${money(d.total,i.currency)}. Check it and approve again.`,409,'CHANGED');
-  if(!(d.total>0)) throw bad('There is nothing to bill on this draft');
+  if(r2(b.total)!==d.total) throw bad(`The bill has changed: it is now ${money(d.total,i.currency)}. Look at it and send again.`,409,'CHANGED');
+  if(!(d.total>0)) throw bad('There is nothing to charge on this bill');
   const k=d.contract, stamp=(t,ids)=>{ const o=[]; for(let n=0;n<ids.length;n+=80){ const p=ids.slice(n,n+80); o.push(env.DB.prepare(`UPDATE ${t} SET invoice_id=? WHERE client_id=? AND invoice_id IS NULL AND id IN (${p.map(()=>'?').join(',')})`).bind(i.id,v.cid,...p)); } return o; };
   for(let n=0;;n++){
     const seq=((await one(env,`SELECT MAX(seq) AS n FROM cln_invoices WHERE client_id=?`,v.cid))?.n||0)+1;
@@ -406,9 +406,9 @@ async function payLink(env, deps, c, inv, balance){
   }catch(e){ await deps.report(env,'cleaning payment link',e,{clientId:c.Id}); return ''; }
 }
 async function sendInvoice(env, deps, v, id, kind='invoice'){
-  const i=await own(env,v.cid,'cln_invoices',id,'Invoice'); if(i.status!=='issued') throw bad('Approve the invoice first',409);
+  const i=await own(env,v.cid,'cln_invoices',id,'Invoice'); if(i.status!=='issued') throw bad('The owner must OK this bill first',409);
   const cu=await own(env,v.cid,'cln_customers',i.customer_id,'Customer'), {balance}=await balanceOf(env,v.cid,i), link=`${deps.workerBase(env)}/cleaning/c/i/${i.token}`, first=cu.name.split(/\s+/)[0];
-  if(kind==='reminder'&&balance<=0) throw bad('This invoice is paid');
+  if(kind==='reminder'&&balance<=0) throw bad('This bill is paid');
   await payLink(env,deps,v.c,i,balance);
   const s=await clnSend(env,deps.wa,{c:v.c,kind,phone:cu.phone,params:kind==='invoice'?[first,i.number,money(i.total,i.currency),link]:[first,i.number,money(balance,i.currency),nice(i.due_date),link]});
   if(kind==='invoice') await run(env,`UPDATE cln_invoices SET sent_at=CASE WHEN ? THEN ? ELSE sent_at END, sent_via=? WHERE id=?`,s.ok?1:0,now(),s.via,i.id); else if(s.ok) await run(env,`UPDATE cln_invoices SET reminded_at=? WHERE id=?`,now(),i.id);
@@ -418,7 +418,7 @@ async function sendInvoice(env, deps, v, id, kind='invoice'){
 /* ── Payments ── */
 async function addPayment(env, deps, {c,cid,cfg,by,staffId=null,today}, b){
   const cu=await own(env,cid,'cln_customers',b.customer_id,'Customer'), amount=r2(b.amount); if(!(amount>0&&amount<1e9)) throw bad('Enter the amount');
-  let inv=null; if(b.invoice_id){ inv=await own(env,cid,'cln_invoices',b.invoice_id,'Invoice'); if(inv.customer_id!==cu.id||inv.status!=='issued') throw bad('That invoice can’t take this payment'); }
+  let inv=null; if(b.invoice_id){ inv=await own(env,cid,'cln_invoices',b.invoice_id,'Invoice'); if(inv.customer_id!==cu.id||inv.status!=='issued') throw bad('That bill can’t take this payment'); }
   const paidOn=isDay(b.paid_on)?b.paid_on:today; if(paidOn>today) throw bad('That date is in the future');
   const tk=token(), id=await upsert(env,cid,'cln_payments',null,{customer_id:cu.id,invoice_id:inv?.id||null,amount,method:['cash','bank','upi','card','cheque'].includes(b.method)?b.method:'cash',ref:str(b.ref,80),paid_on:paidOn,staff_id:staffId,token:tk,created_by:by,created_at:now()},'Payment');
   const cur=curOf(c), [is,ps]=await Promise.all([all(env,`SELECT * FROM cln_invoices WHERE client_id=? AND customer_id=?`,cid,cu.id),all(env,`SELECT * FROM cln_payments WHERE client_id=? AND customer_id=? ORDER BY paid_on, id`,cid,cu.id)]), al=allocate(is,ps);
@@ -429,8 +429,8 @@ async function addPayment(env, deps, {c,cid,cfg,by,staffId=null,today}, b){
 const receiptNo=id=>'R-'+String(id).padStart(5,'0');
 async function payment(env, deps, v, b){
   if(!b.id) return addPayment(env,deps,{c:v.c,cid:v.cid,cfg:v.cfg,by:v.me,today:v.today},b);
-  const p=await own(env,v.cid,'cln_payments',b.id,'Payment'); if(p.reversed_at) throw bad('Already reversed',409);
-  if(b.do==='handover'){ if(!p.staff_id||p.handed_over_at) throw bad('Nothing to hand over',409); await run(env,`UPDATE cln_payments SET handed_over_at=?, handed_over_by=? WHERE id=?`,now(),v.me,p.id); await audit(env,v.cid,v.me,'Cash handed over',p.id,money(p.amount,curOf(v.c))); return {ok:true}; }
+  const p=await own(env,v.cid,'cln_payments',b.id,'Payment'); if(p.reversed_at) throw bad('This payment was already undone',409);
+  if(b.do==='handover'){ if(!p.staff_id||p.handed_over_at) throw bad('This cash was already received',409); await run(env,`UPDATE cln_payments SET handed_over_at=?, handed_over_by=? WHERE id=?`,now(),v.me,p.id); await audit(env,v.cid,v.me,'Cash handed over',p.id,money(p.amount,curOf(v.c))); return {ok:true}; }
   if(b.do==='reverse'){ const r=str(b.reason,300); if(!r) throw bad('Say why'); await run(env,`UPDATE cln_payments SET reversed_at=?, reverse_reason=? WHERE id=?`,now(),r,p.id); await audit(env,v.cid,v.me,'Payment reversed',p.id,`${money(p.amount,curOf(v.c))}: ${r}`); return {ok:true}; }
   throw bad('Unknown action');
 }
@@ -510,9 +510,9 @@ const STAFF={
   async consent(env,deps,S){ await run(env,`UPDATE cln_staff SET consent_at=COALESCE(consent_at,?) WHERE id=?`,now(),S.s.id); return {ok:true}; },
   async language(env,deps,S,b){ if(!LANGS.includes(b.language)) throw bad('Unknown language'); await run(env,`UPDATE cln_staff SET language=? WHERE id=?`,b.language,S.s.id); return {ok:true}; },
   async checkin(env,deps,S,b){
-    if(!S.s.consent_at) throw bad('Read and accept the location notice first',409,'CONSENT');
+    if(!S.s.consent_at) throw bad('Read the location notice first',409,'CONSENT');
     const {v,me}=await myVisit(env,S,b.id); if(me.in_at) return {ok:true}; const night=v.date===addDays(S.today,-1)&&startMin(v)+v.minutes>1440; if(v.date!==S.today&&!night) throw bad('This job is not today',409); if(!['scheduled','in_progress','done'].includes(v.status)||v.invoice_id) throw bad('This job is closed',409);
-    if(await one(env,`SELECT v.id FROM cln_visit_staff s JOIN cln_visits v ON v.id=s.visit_id WHERE s.staff_id=? AND s.in_at IS NOT NULL AND s.out_at IS NULL AND v.date=? AND v.status='in_progress'`,S.s.id,S.today)) throw bad('Check out of your other job first',409,'OTHER');
+    if(await one(env,`SELECT v.id FROM cln_visit_staff s JOIN cln_visits v ON v.id=s.visit_id WHERE s.staff_id=? AND s.in_at IS NOT NULL AND s.out_at IS NULL AND v.date=? AND v.status='in_progress'`,S.s.id,S.today)) throw bad('Finish your other job first',409,'OTHER');
     const f=await fix(env,v,b), reason=str(b.reason,200), away=f.dist!=null&&f.dist>(f.site.radius||150)+Math.min(100,Math.max(0,num(b.accuracy))), none=f.lat==null;
     if((away||none)&&!reason) throw bad(none?'Your location is off':'You are not at the site',409,none?'NO_LOCATION':'AWAY');
     const l=clnLocal(tzOf(S.c)), late=l.minutes+(night?1440:0)>startMin(v)+S.cfg.grace_minutes?1:0;
@@ -520,7 +520,7 @@ const STAFF={
     await run(env,`UPDATE cln_visits SET status='in_progress' WHERE id=? AND status IN ('scheduled','done')`,v.id); return {ok:true};
   },
   async checkout(env,deps,S,b){
-    const {v,me}=await myVisit(env,S,b.id); if(!me.in_at) throw bad('Check in first',409); if(me.out_at) return {ok:true};
+    const {v,me}=await myVisit(env,S,b.id); if(!me.in_at) throw bad('Press Start work first',409); if(me.out_at) return {ok:true};
     if(S.cfg.require_photo&&deps.bucket(env)&&!await one(env,`SELECT id FROM cln_photos WHERE visit_id=? LIMIT 1`,v.id)) throw bad('Add at least one photo first',409,'PHOTO');
     const f=await fix(env,v,b), ticks=(Array.isArray(b.checklist)?b.checklist:[]).map(x=>str(x,120)).slice(0,40), report=str(b.report,1500);
     await run(env,`UPDATE cln_visit_staff SET out_at=?, out_dist=?, checklist_json=? WHERE visit_id=? AND staff_id=? AND out_at IS NULL`,now(),f.dist,JSON.stringify(ticks),v.id,S.s.id);
@@ -532,15 +532,15 @@ const STAFF={
   },
   async extra(env,deps,S,b){
     if(b.done_id){ const x=await own(env,S.cid,'cln_extras',b.done_id,'Extra work'); if(x.status!=='approved'||x.invoice_id) throw bad('The customer has not approved this work',409);
-      if(!await one(env,`SELECT 1 AS ok FROM cln_visit_staff s JOIN cln_visits v ON v.id=s.visit_id WHERE s.staff_id=? AND v.site_id=? AND v.date>=?`,S.s.id,x.site_id,addDays(S.today,-31))) throw bad('This work is not at one of your sites',403);
+      if(!await one(env,`SELECT 1 AS ok FROM cln_visit_staff s JOIN cln_visits v ON v.id=s.visit_id WHERE s.staff_id=? AND v.site_id=? AND v.date>=?`,S.s.id,x.site_id,addDays(S.today,-31))) throw bad('This work is not at one of your places',403);
       await run(env,`UPDATE cln_extras SET done_on=? WHERE id=? AND done_on IS NULL`,S.today,x.id); return {ok:true}; }
-    const {v,me}=await myVisit(env,S,b.id); if(!me.in_at) throw bad('Check in first',409); const d=str(b.description,200), qty=num(b.qty,1); if(!d) throw bad('Describe the work'); if(!(qty>0&&qty<=10000)) throw bad('Check the quantity');
+    const {v,me}=await myVisit(env,S,b.id); if(!me.in_at) throw bad('Press Start work first',409); const d=str(b.description,200), qty=num(b.qty,1); if(!d) throw bad('Describe the work'); if(!(qty>0&&qty<=10000)) throw bad('Check the quantity');
     await upsert(env,S.cid,'cln_extras',null,{customer_id:v.customer_id,contract_id:v.contract_id,site_id:v.site_id,visit_id:v.id,staff_id:S.s.id,description:d,qty,token:token(),created_at:now()},'Extra work'); return {ok:true};
   },
-  async cash(env,deps,S,b){ const {v,me}=await myVisit(env,S,b.id); if(!me.in_at) throw bad('Check in first',409); const r=await addPayment(env,deps,{c:S.c,cid:S.cid,cfg:S.cfg,by:'staff:'+S.s.name,staffId:S.s.id,today:S.today},{customer_id:v.customer_id,amount:b.amount,method:'cash'}); return {ok:true,receipt:r.receipt,sent:!!r.send?.ok}; },   // no balance goes back
+  async cash(env,deps,S,b){ const {v,me}=await myVisit(env,S,b.id); if(!me.in_at) throw bad('Press Start work first',409); const r=await addPayment(env,deps,{c:S.c,cid:S.cid,cfg:S.cfg,by:'staff:'+S.s.name,staffId:S.s.id,today:S.today},{customer_id:v.customer_id,amount:b.amount,method:'cash'}); return {ok:true,receipt:r.receipt,sent:!!r.send?.ok}; },   // no balance goes back
   async leave(env,deps,S,b){ if(!isDay(b.from)||!isDay(b.to)||b.to<b.from||b.from<S.today) throw bad('Check the dates'); if(b.to>addDays(b.from,90)) throw bad('Up to 90 days at a time'); await upsert(env,S.cid,'cln_leave',null,{staff_id:S.s.id,from_date:b.from,to_date:b.to,reason:str(b.reason,300),created_at:now()},'Leave'); return {ok:true}; },
   async photo(env,deps,S,b,form){
-    const {v,me}=await myVisit(env,S,form.get('id')); if(!me.in_at) throw bad('Check in first',409); if(me.out_at) throw bad('You already checked out of this job',409);
+    const {v,me}=await myVisit(env,S,form.get('id')); if(!me.in_at) throw bad('Press Start work first',409); if(me.out_at) throw bad('You already finished this job',409);
     const file=form.get('file'), mime=String(file?.type||'').split(';')[0]; if(!file?.arrayBuffer||!['image/jpeg','image/png','image/webp'].includes(mime)) throw bad('Send a photo'); if(file.size>6e6) throw bad('The photo is too large'); if((await one(env,`SELECT COUNT(*) AS n FROM cln_photos WHERE visit_id=?`,v.id)).n>=30) throw bad('This job has 30 photos already');
     const store=deps.bucket(env); if(!store) throw bad('Photo storage is not set up',503);
     const buf=await file.arrayBuffer(), key=`cln/${S.cid}/${token()}.${mime.split('/')[1]}`; await store.put(key,buf,{httpMetadata:{contentType:mime}});
@@ -548,7 +548,7 @@ const STAFF={
     if(S.cfg.ai_photos) deps.later(checkPhoto(env,deps,S.c,id,buf,mime).catch(e=>deps.report(env,'cleaning photo check',e,{clientId:S.cid}))); return {ok:true,id};
   },
   async voice(env,deps,S,b,form){
-    const {me}=await myVisit(env,S,form.get('id')); if(!me.in_at||me.out_at) throw bad('Check in first',409); const file=form.get('file'); if(!file?.arrayBuffer||file.size>8e6||!/^(audio|video)\//.test(file.type||'')) throw bad('Send a voice note under 5 minutes');
+    const {me}=await myVisit(env,S,form.get('id')); if(!me.in_at||me.out_at) throw bad('Press Start work first',409); const file=form.get('file'); if(!file?.arrayBuffer||file.size>8e6||!/^(audio|video)\//.test(file.type||'')) throw bad('Send a voice note under 5 minutes');
     if(!await deps.limit(env,'cln-voice',S.s.id,30,3600)) throw bad('Too many voice notes. Type the report instead.',429);
     const t=await deps.voiceReport(env,S.c,await file.arrayBuffer(),file.type); if(!t) throw bad('Could not understand the voice note. Try again, or type it.',502); return {ok:true,text:str(t,1500)};
   },
