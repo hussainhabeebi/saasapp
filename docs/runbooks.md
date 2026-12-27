@@ -220,3 +220,18 @@ in `leads_d1.changed_at` (indexed per account) and each delete in `leads_d1_remo
 The full read still runs at first open, every 30 minutes, and when the Worker answers `{full:true}`
 (over 1,500 changes, cursor older than ~a week, account not on D1, D1-only mode off). A busy server
 (5xx / timeout) leaves the list as it is until the next refresh — never a full reload.
+
+## D1 speed-ups (Admin → Tools → D1 load → "Speed-ups")
+
+From D1 Queries, 2026-12-27 (top 7 ≈ a third of rows read):
+- **Leads account index** `idx_leads_d1(client_id)`: "this account's leads in Id order" (reports,
+  recruitment backfill, re-processing a new lead, unsorted lists) sorted every lead of the account
+  for each page (26 rows read per row returned). Built only 01:00–05:00 UAE by the every-minute cron
+  (D1 is briefly busy while it builds); switching it off drops it at once. Plans of the other lead
+  queries (by date, phone, chat, stage, owner, changed-since, Home summary) are unchanged.
+- **Chats counters**: one pass over the open chats for every sidebar breakdown (was six queries),
+  reused per account + view until a counted field changes — `conv_counts_ver`, bumped by triggers
+  on `conversations`, so every write path counts. Off → the earlier six queries, nothing reused.
+- **Leads by Id** (`(Id,in,…)` / `(Id,eq,N)`) compare the primary key plainly (no CAST), so the
+  light refresh looks leads up directly instead of checking every lead of the account.
+Switches live in KV `d1tune` (read every 30 s per server).

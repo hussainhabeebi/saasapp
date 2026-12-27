@@ -869,11 +869,23 @@ function renderD1Load(body, d) {
       <span><b>${n(t.over)}</b> refused as overloaded</span><span><b>${n(b.retries)}</b> retried today</span><span><b>${n(b.gaveUp)}</b> still failed today</span>
     </div>
     <p class="muted small">D1 refuses work past a limit per 10 seconds. The queries reading the most rows are usually the cause — fixing the top few of the first list makes "overloaded" go away. Counts come from ${n(d.isolates)} server(s); a new server's counts appear within a minute.</p>
+    ${d.tune ? `<div class="modal-section-label">Speed-ups (switch off if anything looks wrong)</div>
+    <div id="d1-tune" class="small" style="display:grid;gap:.4rem;margin-bottom:.6rem">
+      <label><input type="checkbox" data-k="chats_fast" ${d.tune.chats_fast ? 'checked' : ''}> <b>Chats counters</b> — one pass, reused until a chat changes</label>
+      <label><input type="checkbox" data-k="leads_client_idx" ${d.tune.leads_client_idx ? 'checked' : ''}> <b>Leads account index</b> —
+        <span class="muted">${d.tune.leads_client_idx_built ? `built${d.tune.leads_client_idx_built_at ? ' ' + escHtml(new Date(d.tune.leads_client_idx_built_at).toLocaleString('en-GB')) : ''}` : d.tune.leads_client_idx ? 'waiting for tonight (01:00–05:00 UAE)' : 'off'}</span></label>
+    </div>` : ''}
     ${d.by_overload?.length ? `<div class="modal-section-label">Refused as overloaded</div>${table(d.by_overload, 'd1-over')}` : ''}
     <div class="modal-section-label">Most rows read</div>${table(d.by_rows_read, 'd1-rr')}
     <div class="modal-section-label">Most time</div>${table(d.by_time, 'd1-time')}
     <div class="modal-section-label">Run most often</div>${table(d.by_count, 'd1-count')}
     <div class="filter-bar" style="margin-top:.6rem"><button class="btn-mini" id="d1-copy">${icon('copy')}Copy as text</button></div>`;
+  document.querySelectorAll('#d1-tune input[data-k]').forEach((el) => el.addEventListener('change', async () => {
+    el.disabled = true;
+    try { await adminApi('/admin/d1-tune', { method: 'POST', body: { [el.dataset.k]: el.checked } }); showToast(el.checked ? 'Switched on' : 'Switched off', 'success'); toolOpen('d1load', { force: true }); }
+    catch (e) { el.checked = !el.checked; showToast('Could not change it: ' + e.message, 'error'); }
+    finally { el.disabled = false; }
+  }));
   document.getElementById('d1-copy').addEventListener('click', () => {
     const line = (r) => `${r.n} runs · ${r.rr} rows read · ${r.rw} written · ${(r.ms / 1000).toFixed(1)} s · avg ${r.avg_ms} ms · refused ${r.over} — ${r.sql}`;
     const txt = [`D1 load, last ${d.hours} h: ${t.n} queries, ${t.rr} rows read, ${t.over} refused; today retried ${b.retries || 0}, failed ${b.gaveUp || 0}`,
