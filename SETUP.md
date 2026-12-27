@@ -10496,3 +10496,36 @@ not affected, and switching back to Classic loses nothing.
   delivery day is the day the order row last changed when it is first seen as delivered; it can be
   corrected on the order. Leave it off for stores that also invoice these orders in Accounting.
 - Recording a return does not change product stock.
+
+## 🧹 Cleaning management (`cleaning.html`, `cleaning-staff.html`)
+
+For cleaning companies: what staff log becomes the bill. Two ways to use it, on the same data:
+
+- **Module:** Settings → Modules → Cleaning Management (or choose the industry *Cleaning Management*).
+  Adds a Cleaning tab to the Classic dashboard. Column `cleaning_enabled` on CLIENTS, made on first use.
+- **Skin:** Leadvyne Admin → Edit client → Custom dashboard → **Cleaning**, or 🎨 Dashboard skin. The
+  whole app in one place, with the Inbox, Campaigns, Follow-ups, Accounting and settings inside it.
+
+**Flow.** Contract (sites, visit days, rate) → visits planned to the end of next month → staff check in,
+tick the checklist, add photos, check out → customer confirms on WhatsApp → supervisor approves →
+draft invoice on the contract's billing day → owner approves → sent with a payment link, then reminders.
+
+- **Who sees what** (Cleaning settings → Who can do what): the owner and full-access roles see all;
+  *accounts* makes contracts and bills, but rate changes, discounts and cancelled bills wait for the
+  owner; *supervisor* never receives rates, invoices or payments from the Worker.
+- **Cleaners** open `cleaning-staff.html?c=<client id>` and sign in with their phone number and a code
+  (WhatsApp, or read out from the Staff page). Location is read only when they press Check in / Check
+  out, after they accept the notice. `nginx.conf` allows location and camera on that page only.
+- **Charging:** fixed monthly, per visit, or per staff hour, per contract. Amounts come from
+  `cloudflare-worker/cleaning-billing.js`, plain rules with tests. AI never touches an amount: it only
+  checks photos, writes voice notes down and answers customers in the inbox.
+- **Trial month:** make the drafts, then Reports → *Old bill and new bill*: type what the current method
+  billed. The difference is the money that was being missed.
+- **Setup:** payment links use the Razorpay keys in Financial Planning → Settings; without them the
+  invoice shows the UPI ID and payment note. Messages outside WhatsApp's 24-hour window need approved
+  templates; when one cannot be sent, the page shows the text to send by hand.
+- **Not posted to the Accounting books.** Paying an invoice another way does not cancel an open Razorpay
+  link; money paid twice is kept as the customer's credit.
+- Server: `cloudflare-worker/cleaning*.js`, tables `cln_*` (`migrations/0160_cleaning.sql`; also created
+  on first use), route `/cleaning/*`, and the 15-minute cron. Tests: `cleaning*.test.js` and
+  `frontend/tests/cleaning.spec.js`, which runs the pages against the real Worker.

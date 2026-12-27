@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<!-- The cleaners' phone page (Cleaning module). Opened from the link the company sends:
+     cleaning-staff.html?c=<account>. Sign in with phone number + code. Script: cleaning-staff.js.
+     No prices or bills are ever sent here. nginx.conf lets this page (only) ask for the location
+     and the camera. -->
+<title>My jobs</title>
+<meta name="theme-color" content="#0E7490">
+<meta name="robots" content="noindex">
+<style>
+:root{--a:#0E7490;--ink:#12303A;--mut:#4B6670;--line:#D5E2E6;--bg:#F1F6F7}
+*{box-sizing:border-box;margin:0}body{font:17px/1.45 system-ui,-apple-system,"Segoe UI","Noto Sans",sans-serif;color:var(--ink);background:var(--bg)}
+button,input,textarea,select{font:inherit;color:inherit}.hidden{display:none!important}:focus-visible{outline:3px solid #F2B84B;outline-offset:2px}
+header{background:var(--a);color:#fff;padding:calc(12px + env(safe-area-inset-top)) 16px 12px;display:flex;align-items:center;gap:10px}header b{flex:1;font-size:18px}header select{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.6);border-radius:8px;padding:8px;max-width:130px}header option{color:#000}
+main{max-width:560px;margin:0 auto;padding:16px 14px 100px}h1{font-size:22px;margin:4px 0 12px}h2{font-size:17px;margin:20px 0 8px}
+.c{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}.c.now{border:2px solid var(--a)}.m{color:var(--mut);font-size:15px}
+.t{font-size:22px;font-weight:700}.st{display:inline-block;border-radius:8px;padding:2px 10px;font-size:14px;font-weight:600;background:#E8EFF1}.st.ok{background:#DDF4E7;color:#0E5C38}.st.on{background:#FEF0D8;color:#7A4600}
+.b{display:flex;align-items:center;justify-content:center;width:100%;min-height:54px;border:0;border-radius:12px;background:var(--a);color:#fff;font-weight:700;font-size:18px;margin-top:12px;text-decoration:none;text-align:center;padding:10px 14px;cursor:pointer}.b.o{background:#fff;color:var(--ink);border:1.5px solid #A9C0C8;font-size:16px;font-weight:600;min-height:48px}.b:disabled{opacity:.55}
+.r{display:grid;grid-template-columns:1fr 1fr;gap:10px}.r .b{margin-top:0}label.f{display:block;font-weight:600;margin-top:14px}label.f input,label.f textarea{display:block;width:100%;border:1.5px solid #A9C0C8;border-radius:12px;padding:13px;margin-top:6px;background:#fff;font-weight:400}textarea{min-height:90px}
+.k{display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}.k input{width:26px;height:26px;flex-shrink:0;accent-color:var(--a)}
+nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom)}nav button{flex:1;min-height:60px;border:0;background:none;font-weight:600;color:var(--mut)}nav button.on{color:var(--a);box-shadow:inset 0 4px var(--a)}
+.msg{border-radius:12px;padding:13px;background:#FBE3E1;color:#7A1A14;margin:12px 0}.msg.ok{background:#DDF4E7;color:#0E4F32}
+</style>
+</head>
+<body>
+<header><b id="biz">…</b><select id="lang" aria-label="Language"></select></header>
+<main id="main" aria-live="polite"></main>
+<nav id="nav" class="hidden"></nav>
+<script src="cleaning-staff.js?v=1"></script>
+</body>
+</html>
