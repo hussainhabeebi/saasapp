@@ -85,7 +85,7 @@ export async function waInvoiceTemplateState(env,cid,creds,{create=false,force=f
     if(!create) return row?out(row):{...base,status:'NONE',reason:''};
     const r=await fetchFn(`${GRAPH}/${creds.waba_id}/message_templates`,{method:'POST',headers:{...auth,'Content-Type':'application/json'},
       body:JSON.stringify({name:T.name,category:T.category,language:T.language,allow_category_change:true,
-        components:[{type:'BODY',text:T.body,example:{body_text:[T.example]}}]})}).catch(()=>null);
+        components:T.components||[{type:'BODY',text:T.body,example:{body_text:[T.example]}}]})}).catch(()=>null);
     const d=r?await r.json().catch(()=>({})):{};
     if(!r?.ok){
       const msg=d?.error?.error_user_msg||d?.error?.message||'HTTP '+(r?.status||'?');
