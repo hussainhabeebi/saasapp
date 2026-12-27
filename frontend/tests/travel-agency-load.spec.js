@@ -103,3 +103,17 @@ test('NocoDB down but every list live from D1: table layouts from a saved copy r
   await page.waitForTimeout(500);
   await expect(page.locator('#taLoadBanner')).toBeHidden();
 });
+
+test('group fares: a blank seats box is saved as "not set", never 0; a 0 is flagged', async ({ page }) => {
+  await backend(page);
+  await page.goto(TA('groupfares'));
+  await expect(page.locator('#groupFareList')).toBeVisible();
+  const saved = await page.evaluate(async () => {
+    let sent; window.taCreate = async (k, v) => { sent = v; }; window.taEnsureColumns = async () => {};
+    openGroupFareModal();
+    document.getElementById('gfSector').value = 'CCJ-DXB';
+    await saveGroupFare();
+    return { sent: sent?.available_seats, labels: [null, 0, 9].map(n => taFareSeats({ available_seats: n, status: 'available' }).replace(/<[^>]+>/g, '')) };
+  });
+  expect(saved).toEqual({ sent: null, labels: ['seats not set', '⚠ 0 seats — hidden from customers', '9 seats'] });
+});

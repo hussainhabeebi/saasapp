@@ -197,3 +197,9 @@ test('visa packages show their Services Included, not included and notes', () =>
   // an older visa with no services keeps its old layout
   assert.doesNotMatch(ltPortalRows('visas', [{ Id: 8, visa_country: 'UAE', adult_price: 100 }])[0].detail, /Services included/);
 });
+
+test('group / special fare route: from its cities, else its sector', async () => {
+  const { ltFareRoute } = await import('./live-travel-wa-menu.js');
+  for (const x of ['CCJ-DXB', 'CCJ → DXB', 'CCJ to DXB', 'CCJ/DXB']) assert.deepEqual(ltFareRoute({ sector: x }), { from: 'CCJ', to: 'DXB' });
+  assert.deepEqual(ltFareRoute({ sector: 'Offer', from_city: 'Abu Dhabi', to_city: 'Kochi' }), { from: 'Abu Dhabi', to: 'Kochi' });
+});

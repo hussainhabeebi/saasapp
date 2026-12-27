@@ -414,6 +414,16 @@ export function airFlightsText(offers, f, {showFares=true, money=(n,cur)=>`${cur
   const head=`${list.length===1?'1 flight':`${list.length} flights`} for ${airShortDate(f.date)}, ${f.origin} → ${f.destination} 👇`;
   return `${head}\n\n${list.map((o,i)=>flightLine(o,i,{showFares,money})).join('\n')}\n\n${AIR_SELECT_TEXT}`;
 }
+// The agency's own group / special fares for a trip (airOwnFares rows: {source,title,description,fare}).
+export function airOwnFaresLabel(rows){
+  const n=(rows||[]).length,g=rows.some(r=>r.source==='group_fares'),x=rows.some(r=>r.source==='special_fares');
+  return `${g&&x?'group & special':g?'group':'special'} fare${n===1?'':'s'}`;
+}
+export function airOwnFaresText(rows, {f=null, also=false}={}){
+  const near=f?.date&&!rows.some(r=>!r.fare?.date||r.fare.date===f.date);
+  const lines=rows.slice(0,5).map(r=>`• ${r.title}${r.description?` · ${r.description}`:''}`).join('\n');
+  return `${rows.some(r=>r.source==='group_fares')?'👥':'🔥'} We ${also?'also ':''}have ${rows.length} ${airOwnFaresLabel(rows)}${f?` for ${f.origin} → ${f.destination}${near?` close to ${airShortDate(f.date)}`:''}`:''} 👇\n\n${lines}\n\nTap *View list* for details.`;
+}
 export const AIR_SELECT_TEXT='Which one should I book?';
 // The list rows, in the same order as the cards (non-stop first) — value AIR:fare:<index>.
 export function airFlightOrder(offers){
@@ -691,8 +701,8 @@ export function airCatalogueAsk(text){
   if(/\bumrah?\b|\bumra\b|ഉംറ|عمرة/.test(t)) return 'umrah';
   if(/\battest(?:ation|ed)?\b|\bapostille\b/.test(t)) return 'attestation';
   if(/\b(?:rent(?:al)?\s*(?:a\s*)?cars?|cars?\s*(?:on\s*)?rent(?:al)?|cars?\s+hire|hire\s+(?:a\s+)?car)\b|^\W*(?:(?:any|need|want|i\s+(?:need|want))\s+)?(?:a\s+)?cars?(?:\s+(?:available|price|prices|rates?|list|details))?\W*$/.test(t)) return 'cars';
-  if(/\b(?:group\s*fares?|group\s*tickets?)\b/.test(t)) return 'group_fares';
-  if(/\b(?:special\s*fares?|offer\s*fares?|fare\s*offers?)\b/.test(t)) return 'special_fares';
+  if(/\b(?:group\s*fares?|group\s*(?:tickets?|seats?))\b/.test(t)) return 'group_fares';
+  if(/\b(?:special\s*(?:fares?|tickets?)|series\s*(?:fares?|tickets?|seats?)|offer\s*(?:fares?|tickets?)|(?:fare|ticket|flight)\s*offers?)\b/.test(t)) return 'special_fares';
   if(/\b(?:packages?|holidays?|honeymoon|tour\s*packages?)\b/.test(t)) return 'packages';
   return '';
 }

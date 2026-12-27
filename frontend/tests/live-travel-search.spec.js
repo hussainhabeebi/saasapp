@@ -21,12 +21,12 @@ const bootstrap = {
   currency_settings: { default_currency: 'AED', allow_currency_override: 1 }, supported_currencies: [],
 };
 
-async function openSearch(page, onSearch) {
+async function openSearch(page, onSearch, result = { offers: [] }) {
   await page.route('**/*', async (route) => {
     const url = route.request().url();
     if (url.startsWith('file://')) return route.continue();
     if (url.endsWith('/live-travel/bootstrap')) return route.fulfill({ json: bootstrap });
-    if (url.endsWith('/live-travel/search')) { onSearch?.(JSON.parse(route.request().postData() || '{}')); return route.fulfill({ json: { offers: [] } }); }
+    if (url.endsWith('/live-travel/search')) { onSearch?.(JSON.parse(route.request().postData() || '{}')); return route.fulfill({ json: result }); }
     return route.abort();
   });
   await page.goto(pageUrl);
@@ -103,4 +103,18 @@ test('repeat last search refills the route but drops a past date', async ({ page
   await expect(page.locator('#adults')).toHaveValue('2');
   await expect(page.locator('#departure')).toHaveValue('');
   await expect(page.locator('#searchErr')).toContainText('date that has passed');
+});
+
+test('the agency\'s own group and special fares show above the supplier fares', async ({ page }) => {
+  await openSearch(page, null, { offers: [], own_fares: [
+    { source: 'group_fares', id: '1', title: 'CCJ-DXB 1 Nov', description: 'IX 343 · AED 450 · 9 seats' },
+    { source: 'special_fares', id: '7', title: 'Kochi → Dubai', description: 'AED 399' },
+  ] });
+  await page.locator('#destination').fill('kochi');
+  await page.locator('#tripType').selectOption('one_way');
+  await page.locator('#departure').fill(iso(4));
+  await page.getByRole('button', { name: '🔎 Search live fares' }).click();
+  await expect(page.locator('.own-fare')).toHaveCount(2);
+  await expect(page.locator('.own-fare').first()).toContainText('Group Fare');
+  await expect(page.locator('.own-fare').first()).toContainText('IX 343 · AED 450 · 9 seats');
 });

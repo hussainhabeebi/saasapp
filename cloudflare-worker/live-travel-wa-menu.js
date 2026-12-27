@@ -497,6 +497,11 @@ export function ltCatalogueMedia(r,name=''){
   }
   return out;
 }
+// Where a group / special fare flies: its From / To, else its sector ("CCJ-DXB", "Kochi → Dubai").
+export function ltFareRoute(r){
+  const side=String(r?.sector||'').split(/\s*(?:→|➡️?|⇒|>|–|—|-|\/|\bto\b)\s*/i).map(x=>x.trim()).filter(Boolean);
+  return {from:String(r?.from_city||'').trim()||side[0]||'',to:String(r?.to_city||'').trim()||side[1]||''};
+}
 export function ltPortalRows(source,records,{today=new Date().toISOString().slice(0,10),outCarIds=new Set()}={}){
   const rows=[];
   for(const r of records||[]){
@@ -555,7 +560,7 @@ export function ltPortalRows(source,records,{today=new Date().toISOString().slic
       if(r.fare_valid_until&&String(r.fare_valid_until).slice(0,10)<today)continue;
       if(r.available_seats!=null&&r.available_seats!==''&&Number(r.available_seats)<=0)continue;
       const sector=r.sector||join(r.from_city,r.to_city).replace(' · ',' → '),price=money(r.fare_price,r.currency);
-      row={title:`${sector}${date?` ${shortDate(date)}`:''}`,description:join(join(r.airline,r.flight_number).replace(' · ',' '),price,r.available_seats?`${r.available_seats} seats`:''),
+      row={fare:{...ltFareRoute(r),date,seats:Number(r.available_seats)||0},title:`${sector}${date?` ${shortDate(date)}`:''}`,description:join(join(r.airline,r.flight_number).replace(' · ',' '),price,r.available_seats?`${r.available_seats} seats`:''),
         detail:[`${source==='group_fares'?'👥':'🔥'} *${sector}*`,join(r.airline,r.flight_number).replace(' · ',' '),
           date?`🛫 ${shortDate(date)}${r.departure_time?` ${r.departure_time}`:''}${r.arrival_time?` → ${r.arrival_time}`:''}${r.return_date?` · return ${shortDate(r.return_date)}`:''}`:'',
           join(r.cabin_class,r.fare_type),r.baggage_allowance?`🧳 ${r.baggage_allowance}`:'',r.available_seats?`💺 ${r.available_seats} seats left`:'',
@@ -563,7 +568,7 @@ export function ltPortalRows(source,records,{today=new Date().toISOString().slic
     }
     if(row){
       const media=ltCatalogueMedia(r,row.title);
-      rows.push({id,title:clip(row.title,60),description:clip(row.description,72),detail:row.detail,...(source==='visas'?{kind:ltVisaKind(r)}:source==='packages'?{kind:ltPackageKind(r)}:{}),...(row.region!==undefined?{region:row.region}:{}),...(media.length?{media}:{}),terms:ltCatalogueTerms(source,r,row.title),
+      rows.push({id,title:clip(row.title,60),description:clip(row.description,72),detail:row.detail,...(source==='visas'?{kind:ltVisaKind(r)}:source==='packages'?{kind:ltPackageKind(r)}:{}),...(row.fare?{fare:row.fare}:{}),...(row.region!==undefined?{region:row.region}:{}),...(media.length?{media}:{}),terms:ltCatalogueTerms(source,r,row.title),
         ...(source==='packages'&&r.keywords?{keywords:String(r.keywords).split(/[,;\n]/).map(x=>x.replace(/\s+/g,' ').trim()).filter(Boolean)}:{})});
     }
   }
