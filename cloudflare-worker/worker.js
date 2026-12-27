@@ -51,7 +51,7 @@ import {shopifySyncHandleRoute,shopifySyncOnWebhook,SHOPIFY_SYNC_WEBHOOK_TOPICS,
 import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNumber,shopFlowIsPurchaseIntent,shopFlowInStock,shopFlowMoney,shopFlowMenuItems,shopFlowFindCategory,shopFlowCategoryProducts,shopFlowFindProduct,shopFlowProductHandle,shopFlowSizeOptions,shopFlowMatchOption,shopFlowCartLink,shopFlowProductCaption,shopFlowPhoneKey,shopFlowOrderSummary,shopFlowCustomerOrders,shopFlowProductId} from './shopify-flow.js';
 import {waShopProcessWebhook,waShopHandleRoute,waShopMaybeSendCatalog,waShopDailySync,waShopLoadClient,waShopOnInbound,WA_SHOP_CONFIG_FIELD,waShopConfig,waShopCheckoutGet,waShopCheckoutSave,waShopGuidedSend,waShopGuidedExplore,waShopGuidedConfirm,waShopGuidedCancel,waShopGuidedShipped,waShopButtonsPayload,WA_SHOP_TAKEN_BY} from './wa-commerce.js';
 import {BSHOP_BUTTONS,babyShopDecide,babyShopText,babyShopStepPrompt,babyShopIsOpen,babyShopItemLines,babyShopMoney} from './ecom-babyshop.js';
-import {chatsV2FillIdentity,chatsV2MarkRecovered,chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd,chatsV2Preview,insertEvent as chatsV2InsertEvent} from './chats-v2.js';
+import {chatsV2CountsTune,chatsV2FillIdentity,chatsV2MarkRecovered,chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd,chatsV2Preview,insertEvent as chatsV2InsertEvent} from './chats-v2.js';
 import {wagHoldEchoes,wagHoldMedia,wagRun,wagWake} from './wa-message-guard.js';
 import {ipKeepMedia,ipReplayDelivery,ipPushToEmails,ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipIsDirectMsgId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor,ipNoteSendHealth,ipSendAlert,ipCredsStale} from './inbox-pro.js';
 import {waExplain,waSendError,waErrorJson,waStatusErrorText} from './wa-errors.js';
@@ -61448,8 +61448,65 @@ async function handleAdminD1Load(request, env, url){
   const sum=rows.reduce((a, r)=>({n:a.n+r.n, rr:a.rr+r.rr, rw:a.rw+r.rw, ms:a.ms+r.ms, over:a.over+r.over}), {n:0, rr:0, rw:0, ms:0, over:0});
   const top=(f)=>rows.slice().sort((a, b)=>b[f]-a[f]).slice(0, 15);
   const busy=JSON.parse(await env.MATRI_CACHE.get(`d1busy:${new Date(Date.now()+4*3600e3).toISOString().slice(0, 10)}`).catch(()=>null)||'{}');
-  return json({ok:true, hours, isolates, total:sum, busy_today:busy, by_rows_read:top('rr'), by_time:top('ms'), by_count:top('n'), by_overload:top('over').filter(r=>r.over)});
+  const tune=await d1TuneStatus(env).catch(()=>null);
+  return json({ok:true, hours, isolates, total:sum, busy_today:busy, tune, by_rows_read:top('rr'), by_time:top('ms'), by_count:top('n'), by_overload:top('over').filter(r=>r.over)});
 }
+/* ── D1 tuning switches (Admin → Tools → D1 load) ──
+   chats_fast: Chats sidebar counters in one pass, reused until a chat changes (chats-v2.js).
+   leads_client_idx: index leads_d1(client_id) — gives "this account's leads in Id order" without
+   sorting every lead of the account (the heaviest D1 query, 2026-12-27). Created only in the night
+   window (01:00–05:00 UAE, D1 is briefly busy while it builds); switched off → dropped at once.
+   Kept in KV (d1tune), read at most every 30 s per server. */
+const D1_TUNE_DEFAULTS={chats_fast:true, leads_client_idx:true};
+let _d1Tune=null, _d1TuneAt=0;
+async function d1TuneGet(env){
+  if(_d1Tune && Date.now()-_d1TuneAt<30000) return _d1Tune;
+  let o={}; try{ o=JSON.parse(await env.MATRI_CACHE?.get('d1tune')||'{}')||{}; }catch(e){}
+  _d1Tune={...D1_TUNE_DEFAULTS, ...o}; _d1TuneAt=Date.now();
+  chatsV2CountsTune({fast:_d1Tune.chats_fast!==false});
+  return _d1Tune;
+}
+export function _resetD1Tune(){ _d1Tune=null; _d1TuneAt=0; }
+const D1_IDX_CLIENT_SQL=`CREATE INDEX IF NOT EXISTS idx_leads_d1_client ON leads_d1(client_id)`;
+async function d1IdxClientState(env){
+  const r=await env.DB.prepare(`SELECT name FROM sqlite_master WHERE type='index' AND name='idx_leads_d1_client'`).first().catch(()=>null);
+  return !!r;
+}
+const uaeHour=(ms=Date.now())=>new Date(ms+4*3600e3).getUTCHours();
+// Every minute: build the index in the night window when it's wanted and missing.
+async function d1TuneNightly(env, now=Date.now()){
+  if(!env?.DB) return {skipped:'no D1'};
+  const t=await d1TuneGet(env);
+  if(!t.leads_client_idx) return {skipped:'off'};
+  const h=uaeHour(now); if(h<1 || h>=5) return {skipped:'outside the night window'};
+  if(await d1IdxClientState(env)) return {skipped:'exists'};
+  const t0=Date.now();
+  await env.DB.prepare(D1_IDX_CLIENT_SQL).run();
+  await env.MATRI_CACHE?.put('d1tune:idx_client_at', new Date().toISOString()).catch(()=>{});
+  console.log('[d1-tune] leads client index built in', Date.now()-t0, 'ms');
+  return {built:true, ms:Date.now()-t0};
+}
+export {d1TuneNightly as _d1TuneNightly};
+async function d1TuneStatus(env){
+  const t=await d1TuneGet(env);
+  const idx=env.DB?await d1IdxClientState(env):false;
+  const at=await env.MATRI_CACHE?.get('d1tune:idx_client_at').catch(()=>null);
+  return {...t, leads_client_idx_built:idx, leads_client_idx_built_at:at||null};
+}
+// POST /admin/d1-tune {chats_fast?, leads_client_idx?} — switch either off (or on again).
+async function handleAdminD1Tune(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  if(!env.MATRI_CACHE) return json({error:'KV (MATRI_CACHE) is not bound'}, 500);
+  const b=await request.json().catch(()=>({}));
+  const cur=await d1TuneGet(env);
+  const next={chats_fast:cur.chats_fast, leads_client_idx:cur.leads_client_idx};
+  for(const k of Object.keys(D1_TUNE_DEFAULTS)) if(typeof b[k]==='boolean') next[k]=b[k];
+  await env.MATRI_CACHE.put('d1tune', JSON.stringify(next));
+  _d1Tune=null;
+  if(next.leads_client_idx===false && env.DB) await env.DB.prepare(`DROP INDEX IF EXISTS idx_leads_d1_client`).run().catch(()=>{});
+  return json({ok:true, tune:await d1TuneStatus(env)});
+}
+
 // A request that stayed refused after the retries: counted at once (the next flush sends it).
 d1GuardOnGiveUp(()=>{ _d1FlushedAt=0; if(_d1Env) d1GuardFlush(_d1Env); });
 // The 08:00 ops report line: yesterday's and today's D1 busy counts (UAE days).
@@ -61472,6 +61529,7 @@ export default {
     const cors=corsHeaders(origin, env);
 
     if(request.method==='OPTIONS') return new Response(null, {status:204, headers:cors});
+    if(url.pathname.startsWith('/chats/v2/')) await d1TuneGet(env).catch(()=>{});
     // Meta's webhook URL check for Inbox Pro numbers has a 6 s limit — answer before anything else.
     if(request.method==='GET'&&url.pathname.startsWith('/inbox-pro/wa/webhook/')) return ipHandleRoute(request, env, IP_DEPS, url, ctx);
 
@@ -62027,6 +62085,7 @@ export default {
       else if(url.pathname==='/admin/leads/duplicates' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminLeadDuplicates(request, env); }
       else if(url.pathname==='/admin/nc-copy' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminNcCopy(request, env); }
       else if(url.pathname==='/admin/d1-load' && request.method==='GET'){ res=await handleAdminD1Load(request, env, url); }
+      else if(url.pathname==='/admin/d1-tune' && request.method==='POST'){ res=await handleAdminD1Tune(request, env); }
       else if((url.pathname==='/admin/backups' && (request.method==='GET'||request.method==='POST')) || (url.pathname==='/admin/backups/download' && request.method==='GET') || (url.pathname==='/admin/backups/restore' && request.method==='POST')){ res=await handleAdminBackups(request, env, url); }
       else if(url.pathname==='/admin/clients/delete' && request.method==='POST'){ res=await handleAdminClientDelete(request, env); }
       else if(url.pathname==='/admin/whatsapp/shared-accounts' && request.method==='GET'){ res=await handleAdminWaSharedAccounts(request, env); }
@@ -62597,6 +62656,7 @@ export default {
     // 5-minute break between batches needs finer than the 15-minute tick. Cheap when idle: one
     // indexed D1 query.
     else if(event.cron==='* * * * *'){ ctx.waitUntil(bcjRunDue(env, bcjDeps(env)).catch(e=>reportOpsError(env, 'broadcast jobs', e)));
+      ctx.waitUntil(d1TuneNightly(env).catch(e=>reportOpsError(env, 'D1 tuning', e)));
       // Ecommerce accounts' Google Sheets: Orders sheet in, leads sheet out — ecom-sheet-auto.js.
       ctx.waitUntil(esaRunCron(env, ECOM_SHEET_DEPS).catch(e=>reportOpsError(env, 'ecom sheets', e)));
       // Inbox Pro: queued reply echoes, auto-assign for chats handed over mid-turn, push cleanup.

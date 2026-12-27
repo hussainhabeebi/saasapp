@@ -150,6 +150,17 @@ export const CHATS_V2_CONV_COLUMNS=[
 // Indexes on the additive columns above — only valid once those columns exist.
 export const CHATS_V2_COLUMN_INDEXES=[
   `CREATE INDEX IF NOT EXISTS ix_lm_cw ON lead_messages(client_id, cw_id) WHERE cw_id IS NOT NULL`,
+  // The inbox counters' change marker (chatsV2Counts): bumped by the database itself whenever a
+  // chat's counted fields change, whichever of the many write paths made the change — so counts
+  // reused between refreshes are never stale.
+  `CREATE TABLE IF NOT EXISTS conv_counts_ver (client_id INTEGER PRIMARY KEY, v INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TRIGGER IF NOT EXISTS trg_conv_counts_ins AFTER INSERT ON conversations BEGIN
+    INSERT INTO conv_counts_ver (client_id, v) VALUES (NEW.client_id, 1) ON CONFLICT(client_id) DO UPDATE SET v=v+1; END`,
+  `CREATE TRIGGER IF NOT EXISTS trg_conv_counts_del AFTER DELETE ON conversations BEGIN
+    INSERT INTO conv_counts_ver (client_id, v) VALUES (OLD.client_id, 1) ON CONFLICT(client_id) DO UPDATE SET v=v+1; END`,
+  `CREATE TRIGGER IF NOT EXISTS trg_conv_counts_upd AFTER UPDATE OF client_id, channel, status, handover, assignee_email, shared_with, unread_count, service_category, created_via, stage, travel_status, inbox_id ON conversations BEGIN
+    INSERT INTO conv_counts_ver (client_id, v) VALUES (NEW.client_id, 1) ON CONFLICT(client_id) DO UPDATE SET v=v+1;
+    INSERT INTO conv_counts_ver (client_id, v) SELECT OLD.client_id, 1 WHERE OLD.client_id<>NEW.client_id ON CONFLICT(client_id) DO UPDATE SET v=v+1; END`,
 ];
 // A lead's origin for the inbox: its CreatedVia, else (an older lead) 'chatwoot' when it has a
 // Chatwoot conversation — which every chat lead has.
@@ -956,7 +967,71 @@ export async function chatsV2List(env, cid, acc, q){
   return {rows:page, cursor:more&&last?encCursor(last[key], last.lead_id):null};
 }
 
+// ── Inbox counters (Chats sidebar numbers) ──
+// Fast (default): one pass over the open chats for every breakdown (category, source, stage, inbox,
+// assignee) instead of one query each, and the result reused for this account + view until a chat's
+// counted fields change (conv_counts_ver, bumped by triggers) — at most COUNTS_MAX_AGE_MS. Off
+// (Admin → Tools → D1 load): the earlier one-query-per-breakdown, nothing reused.
+const COUNTS_MAX_AGE_MS=60000, COUNTS_CACHE_MAX=500;
+let _countsFast=true;
+let _countsCache=new WeakMap();   // per D1 binding → Map(view key → {ver, at, data})
+export function chatsV2CountsTune({fast}={}){ if(typeof fast==='boolean' && fast!==_countsFast){ _countsFast=fast; _countsCache=new WeakMap(); } return {fast:_countsFast}; }
+export function _resetChatsCounts(){ _countsFast=true; _countsCache=new WeakMap(); }
 export async function chatsV2Counts(env, cid, acc){
+  if(!_countsFast) return countsEach(env, cid, acc);
+  const s=scopeSql(acc), bs=boardSql(acc?.board);
+  const key=JSON.stringify([Number(cid), s.sql, s.vals, mineVals(acc), bs.sql, bs.vals]);
+  let ver=null;
+  try{ ver=Number((await env.DB.prepare(`SELECT v FROM conv_counts_ver WHERE client_id=?`).bind(Number(cid)).first())?.v||0); }catch(e){}
+  let mem=_countsCache.get(env.DB); if(!mem){ mem=new Map(); _countsCache.set(env.DB, mem); }
+  const hit=mem.get(key);
+  if(ver!==null && hit && hit.ver===ver && Date.now()-hit.at<COUNTS_MAX_AGE_MS) return hit.data;
+  const data=await countsOnePass(env, cid, acc, s, bs);
+  if(ver!==null){
+    if(mem.size>=COUNTS_CACHE_MAX) mem.delete(mem.keys().next().value);
+    mem.set(key, {ver, at:Date.now(), data});
+  }
+  return data;
+}
+async function countsSummary(env, cid, acc, s){
+  return env.DB.prepare(`SELECT
+      SUM(CASE WHEN status<>'snoozed' THEN 1 ELSE 0 END) AS all_n,
+      SUM(CASE WHEN unread_count>0 AND status<>'snoozed' THEN 1 ELSE 0 END) AS unread,
+      SUM(CASE WHEN handover='Yes' AND status NOT IN ('resolved','snoozed') THEN 1 ELSE 0 END) AS needs,
+      SUM(CASE WHEN ${MINE_SQL} AND status<>'snoozed' THEN 1 ELSE 0 END) AS mine,
+      SUM(CASE WHEN assignee_email='' AND status NOT IN ('resolved','snoozed') THEN 1 ELSE 0 END) AS unassigned,
+      SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS pending,
+      SUM(CASE WHEN status='snoozed' THEN 1 ELSE 0 END) AS snoozed,
+      SUM(CASE WHEN status='resolved' THEN 1 ELSE 0 END) AS resolved,
+      SUM(CASE WHEN channel='whatsapp' AND unread_count>0 AND status<>'snoozed' THEN 1 ELSE 0 END) AS unread_whatsapp,
+      SUM(CASE WHEN channel='instagram' AND unread_count>0 AND status<>'snoozed' THEN 1 ELSE 0 END) AS unread_instagram
+    FROM conversations WHERE client_id=?${s.sql}`).bind(...mineVals(acc), Number(cid), ...s.vals).first();
+}
+function countsShape(row, groups){
+  const n=k=>Number(row?.[k])||0;
+  const add=(m, k, r)=>{ m[k]=m[k]||{whatsapp:0, instagram:0}; m[k][r.channel==='instagram'?'instagram':'whatsapp']+=Number(r.n)||0; };
+  const by_category={}, by_source={}, by_stage={}, by_inbox={}, by_assignee={};
+  for(const r of groups.cat) add(by_category, String(r.cat||''), r);
+  for(const r of groups.src) add(by_source, String(r.src||''), r);
+  for(const r of groups.st) add(by_stage, String(r.st||''), r);
+  for(const r of groups.ib) add(by_inbox, String(r.ib||''), r);
+  for(const r of groups.a) add(by_assignee, lc(r.a), r);
+  // Businesses that never set a category / stage get no chips.
+  if(Object.keys(by_category).every(k=>k==='')) for(const k of Object.keys(by_category)) delete by_category[k];
+  if(Object.keys(by_stage).every(k=>k==='')) for(const k of Object.keys(by_stage)) delete by_stage[k];
+  return {all:n('all_n'), unread:n('unread'), needs:n('needs'), mine:n('mine'), unassigned:n('unassigned'),
+    pending:n('pending'), snoozed:n('snoozed'), resolved:n('resolved'),
+    unread_by_channel:{whatsapp:n('unread_whatsapp'), instagram:n('unread_instagram')}, by_category, by_source, by_stage, by_inbox, by_assignee};
+}
+async function countsOnePass(env, cid, acc, s, bs){
+  const row=await countsSummary(env, cid, acc, s);
+  const {results}=await env.DB.prepare(`SELECT service_category AS cat, created_via AS src, ${bs.sql} AS st, inbox_id AS ib, assignee_email AS a, channel, COUNT(*) AS n
+    FROM conversations WHERE client_id=? AND status NOT IN ('resolved','snoozed')${s.sql} GROUP BY cat, src, st, ib, a, channel`).bind(...bs.vals, Number(cid), ...s.vals).all();
+  const g=results||[];
+  return countsShape(row, {cat:g, src:g, st:g, ib:g, a:g});
+}
+// The earlier way (one query per breakdown) — used when the fast counters are switched off.
+export async function countsEach(env, cid, acc){
   const s=scopeSql(acc);
   const row=await env.DB.prepare(`SELECT
       SUM(CASE WHEN status<>'snoozed' THEN 1 ELSE 0 END) AS all_n,

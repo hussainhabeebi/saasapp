@@ -293,6 +293,9 @@ function leafSql(n, cols, big, params){
     const vals=String(v).split(',').map(x=>x.trim()).filter(Boolean);
     if(!vals.length || vals.length>500) pass('in list');
     if(isDate) pass('date in');
+    // Id is the table's primary key: compared plainly (no CAST) so D1 looks each lead up directly
+    // instead of checking every lead of the account — the dashboard's light refresh asks by Id.
+    if(x.sql==='l.id'){ if(!vals.every(x=>/^\d+$/.test(x))) pass('id in'); params.push(...vals.map(Number)); return `l.id IN (${vals.map(()=>'?').join(',')})`; }
     if(isNum){ if(!vals.every(x=>NUM.test(x))) pass('num'); params.push(...vals.map(Number)); return `CAST(${x.sql} AS REAL) IN (${vals.map(()=>'?').join(',')})`; }
     params.push(...vals); return `${x.text} IN (${vals.map(()=>'?').join(',')})`;
   }
@@ -307,6 +310,7 @@ function leafSql(n, cols, big, params){
   }
   switch(op){
     case 'eq':
+      if(x.sql==='l.id' && /^\d+$/.test(String(v))){ params.push(Number(v)); return `l.id=?`; }
       if(isNum){ if(!NUM.test(v)) pass('num'); params.push(Number(v)); return `CAST(${x.sql} AS REAL)=?`; }
       params.push(v); return `${x.text}=?`;
     case 'neq':
