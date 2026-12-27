@@ -176,6 +176,7 @@ const FV3_PIPELINE_DEFAULTS={
   business_services:[['contacted','Contacted'],['documents_pending','Documents Pending'],['processing','Processing']],
   matrimonial:[['contacted','Contacted'],['profile_sent','Profile Sent'],['meeting','Meeting Arranged']],
   ev_charging:[['contacted','Contacted'],['site_survey','Site Survey'],['quote_sent','Quote Sent'],['installation','Installation']],
+  cleaning:[['contacted','Contacted'],['site_visit','Site Visit'],['quote_sent','Quote Sent'],['contract_signed','Contract Signed']],
 };
 const FV3_NO_DEFAULT_PIPELINE=new Set(['travel','general']);
 // Stages that never get a re-engage of their own: new (generic), handover and closed/booked ones.
@@ -790,7 +791,7 @@ export function fv3FailureHint(code, message=''){
 // rejects that), and each ends with a STOP line the engine already understands (ENGINE_OPT_OUT_WORDS).
 const INTEREST_FALLBACK={ecommerce:'the products you looked at', fashion:'the products you looked at', real_estate:'the property you asked about',
   travel:'your trip plans', hospitality:'your stay', education:'the course you asked about', higher_education:'the course you asked about',
-  healthcare:'your appointment', ev_charging:'your EV charging enquiry'};
+  healthcare:'your appointment', ev_charging:'your EV charging enquiry', cleaning:'your cleaning enquiry'};
 export function fv3InterestFallback(industry){ return INTEREST_FALLBACK[industry]||'your enquiry'; }
 export const FV3_TEMPLATE_KINDS=['s3', 's4', 's5', 'reengage'];
 const TEMPLATE_BODIES={

@@ -26,7 +26,7 @@ export const PC_PROPOSAL_MAX_ITEMS=20;
 // Industries with their own catalogue modules. Every other account — 'general', no industry, or a
 // free-text industry the dashboard doesn't know — is a General account and gets this one.
 const PC_OWN_CATALOGUE_INDUSTRIES=new Set(['insurance','real_estate','healthcare','education','automotive','travel','ecommerce','consultancy',
-  'b2b','hospitality','saas_digital_marketing','business_services','matrimonial','ev_charging']);
+  'b2b','hospitality','saas_digital_marketing','business_services','matrimonial','ev_charging','cleaning']);
 export function pcIsOn(c){
   if(!c) return false;
   return !PC_OWN_CATALOGUE_INDUSTRIES.has(String(c.industry||'').trim().toLowerCase());

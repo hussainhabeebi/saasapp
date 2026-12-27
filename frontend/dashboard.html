@@ -1598,6 +1598,8 @@ const INDUSTRIES = {
     theme:{accent:'#BE185D',accentInk:'#9D174D',accentSoft:'#FCE7F3',bg:'#FDF2F8',line:'#FBCFE8'} },
   ev_charging: { label:'EV Charging Stations', booked:'Units Sold', active:'Active Inquiries', tags:['Hot Lead','Quote Sent','Site Survey','Installation Booked','Not Interested'],
     theme:{accent:'#16A34A',accentInk:'#166534',accentSoft:'#DCFCE7',bg:'#F0FDF4',line:'#BBF7D0'} },
+  cleaning: { label:'Cleaning Management', booked:'Contracts Signed', active:'Active Enquiries', tags:['Hot Lead','Site Visit','Quote Sent','Contract Signed','Not Interested'],
+    theme:{accent:'#0E7490',accentInk:'#0B5A70',accentSoft:'#DDF1F6',bg:'#F1F6F7',line:'#C9DFE5'} },
 };
 const TERMINAL = new Set(['consultation_booked','human_handover','visit_booked','appt_booked']);
 const TODAY = new Date().toISOString().slice(0,10);
@@ -1679,6 +1681,11 @@ const CROSS_SELL_DEFAULTS = {
     {trigger:'home charging, home charger, residential', suggestion:'Annual service plan', message:'We offer an annual service plan that covers inspection, firmware updates, and priority support — want me to share the details?'},
     {trigger:'fleet, commercial, office, workplace', suggestion:'Multi-point installation', message:'For commercial setups we have multi-point charger packages with load management built in — want me to put together a quote based on the number of charging points you need?'},
   ],
+  cleaning: [
+    {trigger:'moving, shifting, new house, new flat, handover', suggestion:'Move-in deep cleaning', message:'Moving soon? We can do a full deep clean before you move in, so the place is ready on day one. Shall I arrange a visit to look at it?'},
+    {trigger:'sofa, carpet, mattress, curtain', suggestion:'Regular cleaning contract', message:'We can also keep the whole place clean on fixed days every week, with the same team. Would you like a quotation?'},
+    {trigger:'office, shop, building, warehouse', suggestion:'Site visit and quotation', message:'For offices and shops we first visit the place, then send a quotation with fixed days and a clear list of what is included. Which day suits you?'},
+  ],
 };
 
 // Travel leads are separated into these service-line categories (a *what are they buying*
@@ -1744,6 +1751,7 @@ const MODULE_PERMISSIONS = [
   {key:'healthcare', label:'🏥 Healthcare'},
   {key:'matrimonial', label:'💍 Matrimonial'},
   {key:'evcharging', label:'⚡ EV Charging'},
+  {key:'cleaning', label:'🧹 Cleaning'},
   {key:'broadcast', label:'📢 Campaigns'},
   {key:'settings', label:'⚙️ Settings'},
 ];
@@ -1908,6 +1916,7 @@ const ROLES = {
     <button class="dnTab" data-page="healthcare" id="dnHealthcareTab" style="display:none">🏥 Healthcare</button>
     <button class="dnTab" data-page="matrimonial" id="dnMatrimonialTab" style="display:none">💍 Matrimonial</button>
     <button class="dnTab" data-page="evcharging" id="dnEvChargingTab" style="display:none">⚡ EV Charging</button>
+    <button class="dnTab" data-page="cleaning" id="dnCleaningTab" style="display:none">🧹 Cleaning</button>
     <button class="dnTab industry-tab" data-industry="education" style="display:none" data-page="education">🎓 Education</button>
     <button class="dnTab industry-tab" data-industry="business_services" style="display:none" data-page="businessservices">🏢 Business Services</button>
     <button class="dnTab" id="dnProductsTab" style="display:none" data-page="productsservices">📦 Products &amp; Services</button>
@@ -2592,6 +2601,11 @@ const ROLES = {
     <!-- EV CHARGING MODULE — session-token-gated so the iframe can hit /ev/* Worker routes -->
     <div class="page hidden" id="pageEvcharging">
       <iframe id="evChargingFrame" style="width:100%;height:100%;border:none;display:block"></iframe>
+    </div>
+
+    <!-- CLEANING MODULE — cleaning.html as a tab (also its own skin); session-token-gated /cleaning/* Worker routes -->
+    <div class="page hidden" id="pageCleaning">
+      <iframe id="cleaningFrame" title="Cleaning" allow="clipboard-write" style="width:100%;height:100%;border:none;display:block"></iframe>
     </div>
 
     <!-- EDUCATION MODULE (same iframe-embed pattern as Ecommerce above — education.html is its own
@@ -5296,6 +5310,14 @@ const ROLES = {
               <span id="evChargingModuleStatusBadge" style="font-size:12px;font-weight:700;padding:4px 12px;border-radius:20px;font-family:var(--disp)"></span>
             </div>
 
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line)">
+              <div style="flex:1;min-width:180px"><b>🧹 Cleaning Management</b><div class="s-note" style="margin:2px 0 0">Contracts and visit days, staff check-in with photos on their phone, customer confirmation on WhatsApp, and monthly invoices made from approved work. Also a full dashboard skin: profile menu → Dashboard skin → Cleaning.</div></div>
+              <select class="form-input" id="cfgCleaningEnabled" style="max-width:160px"><option value="No">Disabled</option><option value="Yes">Enabled</option></select>
+              <button class="save-btn" id="saveCleaningEnabled">Save</button>
+              <span class="save-msg" id="saveCleaningEnabledMsg"></span>
+              <span id="cleaningModuleStatusBadge" style="font-size:12px;font-weight:700;padding:4px 12px;border-radius:20px;font-family:var(--disp)"></span>
+            </div>
+
           </div>
         </div>
         <div class="card">
@@ -5685,6 +5707,7 @@ const ROLES = {
       <button class="more-item" data-page="healthcare" id="moreHealthcareTab" style="display:none"><span class="bnIcon">🏥</span><span class="bnLabel">Healthcare</span></button>
       <button class="more-item" data-page="matrimonial" id="moreMatrimonialTab" style="display:none"><span class="bnIcon">💍</span><span class="bnLabel">Matrimonial</span></button>
       <button class="more-item" data-page="evcharging" id="moreEvChargingTab" style="display:none"><span class="bnIcon">⚡</span><span class="bnLabel">EV Charging</span></button>
+      <button class="more-item" data-page="cleaning" id="moreCleaningTab" style="display:none"><span class="bnIcon">🧹</span><span class="bnLabel">Cleaning</span></button>
       <button class="more-item industry-tab" data-industry="education" style="display:none" data-page="education"><span class="bnIcon">🎓</span><span class="bnLabel">Education</span></button>
       <button class="more-item industry-tab" data-industry="business_services" style="display:none" data-page="businessservices"><span class="bnIcon">🏢</span><span class="bnLabel">Business Services</span></button>
       <button class="more-item" id="mbProductsTab" style="display:none" data-page="productsservices"><span class="bnIcon">📦</span><span class="bnLabel">Products &amp; Services</span></button>
@@ -7402,7 +7425,7 @@ const PAGE_HOST={followups:'broadcast'};
 /* ── PHONE APP SHELL (html.lv-app) ── */
 const APP_TITLES={home:'Dashboard',leads:'Pipeline & leads',humandeals:'Deals',quotation:'Quotation',broadcast:'Campaigns',followups:'Follow-ups',bizai:'AI Assistant',tasks:'Tasks',
   team:'Team',reports:'Reports',metaads:'Meta Ads',knowledgebase:'Knowledge Base',accounting:'Accounting',billing:'Billing',ecommerce:'Store',cvorders:'Orders',cvforms:'Forms',saasops:'SaaS Ops',b2b:'B2B',agency:'Travel agency',
-  recruit:'Recruit',appointments:'Appointments',hospitality:'Hospitality',realestate:'Real Estate',healthcare:'Healthcare',matrimonial:'Matrimonial',evcharging:'EV Charging',education:'Education',
+  recruit:'Recruit',appointments:'Appointments',hospitality:'Hospitality',realestate:'Real Estate',healthcare:'Healthcare',matrimonial:'Matrimonial',evcharging:'EV Charging',cleaning:'Cleaning',education:'Education',
   businessservices:'Business Services',productsservices:'Products & Services',proposals:'Proposals',profiles:'Profiles',meetingscalendar:'Meetings',settings:'Settings',chats:'Chats',
   travelhome:'Today',tvstatus:'Status Board',tvtrips:'Trips',departures:'Departures',tvquotes:'Quotes',tvpackages:'Packages',tvpkgpro:'Travel Packages Pro',tvvisa:'Visa & Docs',tvumrah:'Umrah',
   tvumrahops:'Umrah & Visa Ops',tvlive:'Live Flights',tvmodules:'Travel Modules',tvfinance:'Reports & P&L',tvaccounts:'Trip Accounts',tvumrahfin:'Umrah Finance'};
@@ -7496,6 +7519,7 @@ function navigate(page){
   if(page==='healthcare') renderHealthcare();
   if(page==='matrimonial') renderMatrimonial();
   if(page==='evcharging') renderEvCharging();
+  if(page==='cleaning') renderCleaning();
   if(page==='education') renderEducation();
   if(page==='businessservices') renderBusinessServices();
   if(page==='productsservices') renderProductsServices();
@@ -7562,7 +7586,7 @@ function taMergeLocal(){const loc=taLoadLocal();if(loc.ta_enabled&&!clientRecord
 
 // Leadvyne Admin → Edit client → "Custom dashboard": this client works in a separate page.
 // ?classic=1 (its menu's "Full dashboard" link) stays here.
-const CUSTOM_DASHBOARDS={'flight-crm':'flight-crm.html','scallops':'scallops.html','kmc':'kmc.html','ecom-crm':'ecom-crm.html'};
+const CUSTOM_DASHBOARDS={'flight-crm':'flight-crm.html','scallops':'scallops.html','kmc':'kmc.html','ecom-crm':'ecom-crm.html','cleaning':'cleaning.html'};
 function customDashboardUrl(){
   const page=CUSTOM_DASHBOARDS[String(clientRecord?.custom_dashboard||'').trim()];
   if(!page||new URLSearchParams(location.search).get('classic')==='1') return '';
@@ -8890,6 +8914,7 @@ const DEFAULT_PIPELINE_STAGES={
   business_services: _PL(['contacted','Contacted'],['documents_pending','Documents Pending'],['processing','Processing'],['won','Completed'],['lost','Lost']),
   matrimonial:   _PL(['contacted','Contacted'],['profile_sent','Profile Sent'],['meeting','Meeting Arranged'],['won','Match Confirmed'],['lost','Lost']),
   ev_charging:   _PL(['contacted','Contacted'],['site_survey','Site Survey'],['quote_sent','Quote Sent'],['installation','Installation'],['won','Won'],['lost','Lost']),
+  cleaning:      _PL(['contacted','Contacted'],['site_visit','Site Visit'],['quote_sent','Quote Sent'],['contract_signed','Contract Signed'],['won','Won'],['lost','Lost']),
 };
 function pipelineUsesStatusBoard(){ return clientRecord?.industry==='travel'; }
 function defaultPipelineStages(){
@@ -9236,6 +9261,10 @@ function renderMatrimonial(){
   if(frame && !frame.getAttribute('src')) frame.src=`matrimonial.html?client=${clientId}&token=${encodeURIComponent(sessionToken)}&embed=1`;
 }
 
+function renderCleaning(){
+  const frame=$id('cleaningFrame');
+  if(frame && !frame.getAttribute('src')) frame.src=`cleaning.html?client=${clientId}&token=${encodeURIComponent(sessionToken)}&embed=1`;
+}
 function renderEvCharging(){
   const frame=$id('evChargingFrame');
   if(frame && !frame.getAttribute('src')) frame.src=`ev-charging.html?client=${clientId}&token=${encodeURIComponent(sessionToken)}&embed=1`;
@@ -16195,6 +16224,7 @@ async function applyIndustryChange(ind, extraPatch){
   else{patch.healthcare_enabled='No';clientRecord.healthcare_enabled='No';}
   if(ind==='matrimonial'){patch.matrimonial_enabled='Yes';clientRecord.matrimonial_enabled='Yes';}
   else{patch.matrimonial_enabled='No';clientRecord.matrimonial_enabled='No';}
+  if(ind==='cleaning'&&clientRecord.cleaning_enabled!=='Yes'){await ensureCleaningEnabledColumn();patch.cleaning_enabled='Yes';clientRecord.cleaning_enabled='Yes';}
   // ecom_enabled is a cross-industry module flag — auto-enable for the ecommerce industry,
   // but never auto-disable when switching to another industry (e.g. healthcare clients may have
   // it manually enabled). Use Settings → Modules → Ecommerce to explicitly disable it.
@@ -16514,6 +16544,7 @@ $id('saveGeneral').addEventListener('click',async()=>{
     else{patch.healthcare_enabled='No';clientRecord.healthcare_enabled='No';}
     if(ind==='matrimonial'){patch.matrimonial_enabled='Yes';clientRecord.matrimonial_enabled='Yes';}
     else{patch.matrimonial_enabled='No';clientRecord.matrimonial_enabled='No';}
+    if(ind==='cleaning'&&clientRecord.cleaning_enabled!=='Yes'){await ensureCleaningEnabledColumn();patch.cleaning_enabled='Yes';clientRecord.cleaning_enabled='Yes';}
     if(ind==='ecommerce' && clientRecord.ecom_enabled!=='Yes'){patch.ecom_enabled='Yes';clientRecord.ecom_enabled='Yes';}
     await ensureHospitalityEnabledColumn();
     await ensureRealEstateEnabledColumn();
@@ -26076,6 +26107,7 @@ function populateModulesPage(){
   initHealthcareSettings();
   initMatrimonialSettings();
   initEvChargingSettings();
+  initCleaningSettings();
   initEcomSettings();
   updateFeatureTabVisibility();
 }
@@ -27394,6 +27426,39 @@ $id('saveEvChargingEnabled').addEventListener('click',async()=>{
   finally{btn.disabled=false;setTimeout(()=>msg.textContent='',3000);}
 });
 
+function updateCleaningTabVisibility(){
+  const enabled=(clientRecord.cleaning_enabled==='Yes');
+  [$id('dnCleaningTab'),$id('moreCleaningTab')].forEach(el=>{if(el)el.style.display=enabled?'':'none';});
+}
+
+async function ensureCleaningEnabledColumn(){
+  try{
+    const info=await ncGet(`${CONFIG.NOCODB_BASE}/api/v2/meta/tables/${CONFIG.CLIENTS_TABLE_ID}`);
+    const cols=(info.columns||[]).map(c=>c.title);
+    if(!cols.includes('cleaning_enabled')) await ncPost(`${CONFIG.NOCODB_BASE}/api/v2/meta/tables/${CONFIG.CLIENTS_TABLE_ID}/columns`,{column_name:'cleaning_enabled',title:'cleaning_enabled',uidt:'SingleLineText'}).catch(()=>{});
+  }catch(e){}
+}
+
+function initCleaningSettings(){
+  const sel=$id('cfgCleaningEnabled'); if(sel) sel.value=(clientRecord.cleaning_enabled==='Yes')?'Yes':'No';
+  _renderModuleBadge('cleaningModuleStatusBadge',clientRecord.cleaning_enabled==='Yes');
+  updateCleaningTabVisibility();
+}
+
+$id('saveCleaningEnabled').addEventListener('click',async()=>{
+  const btn=$id('saveCleaningEnabled'),msg=$id('saveCleaningEnabledMsg');
+  btn.disabled=true;msg.textContent='';msg.className='save-msg';
+  const val=$id('cfgCleaningEnabled').value;
+  try{
+    await ensureCleaningEnabledColumn();
+    await patchClient({cleaning_enabled:val});
+    updateCleaningTabVisibility();
+    _renderModuleBadge('cleaningModuleStatusBadge',val==='Yes');
+    msg.textContent='✓ Saved';
+  }catch(e){msg.textContent='Error: '+e.message;msg.className='save-msg err';}
+  finally{btn.disabled=false;setTimeout(()=>msg.textContent='',3000);}
+});
+
 function updateEcomTabVisibility(){
   const enabled=(clientRecord.ecom_enabled==='Yes');
   const el=$id('dnEcomTab'); if(el) el.style.display=enabled?'':'none';
@@ -28608,7 +28673,7 @@ async function deleteHospBooking(id){
    not a behavior change. See chats.js's own header comment for what it depends on from this
    file. ── */
 </script>
-<script src="dashboard-skins.js?v=4" defer></script>
+<script src="dashboard-skins.js?v=5" defer></script>
 <script src="chats.js?v=8"></script>
 <script src="hospitality-pro.js?v=1"></script>
 <script src="hospitality-import.js?v=1"></script>

@@ -24,6 +24,9 @@
     {key:'ecom-crm', name:'Ecom CRM — Orders, Customers & Profit', page:'ecom-crm.html', tag:'Online stores · WhatsApp shop',
      desc:'For stores selling on WhatsApp: today\'s orders and money, the commerce Inbox, customers with their orders and baby details, profit per order, cash on delivery to collect, returns, expenses and reorder reminders. Your chat flow and Ecom settings stay as they are.',
      prev:'ecomcrm'},
+    {key:'cleaning', name:'Cleaning — Visits, Staff & Bills', page:'cleaning.html', tag:'Cleaning companies · Field staff',
+     desc:'For cleaning companies: contracts plan the visits, staff check in on their phone with photos, customers confirm on WhatsApp, and approved work becomes the month\'s invoice. Owner, accounts and supervisor each see their own part, with the Inbox and Campaigns inside it. Needs the Cleaning module.',
+     prev:'cleaning'},
   ];
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const CSS=`
@@ -78,6 +81,7 @@
 .lvsk-pv.kmc .p{flex:1;display:flex;gap:3px}.lvsk-pv.kmc .p i{flex:1;border-radius:4px;background:#fff;border:1px solid #E3EAF2;border-top:4px solid #E8A33D}
 .lvsk-pv.kmc .p i:nth-child(2){border-top-color:#1F5B47}.lvsk-pv.kmc .p i:nth-child(3){border-top-color:#6B8F71}
 .lvsk-pv.crm.ecomcrm .s{background:#1E1637}.lvsk-pv.crm.ecomcrm .s i:nth-child(2),.lvsk-pv.crm.ecomcrm .k i:first-child{background:#7C3AED}
+.lvsk-pv.crm.clean .s{background:#0F3843}.lvsk-pv.crm.clean .s i:nth-child(2){background:#fff}.lvsk-pv.crm.clean .k i:first-child{background:#0E7490}
 .lvsk-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:16px;flex-wrap:wrap}
 .lvsk-note{font-size:12px;color:#5B7089;flex:1;min-width:200px}
 .lvsk-btn{border:1px solid #D5DFEA;background:#fff;border-radius:10px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer;color:#0B2540}
@@ -90,6 +94,7 @@ body.dark .lvsk-btn,html.dark .lvsk-btn{background:#1c2938;color:#E6EDF5;border-
   function prev(kind){
     if(kind==='kmc') return '<div class="lvsk-pv kmc"><div class="t"></div><div class="w"><div class="s"><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="m"><div class="k"><i></i><i></i><i></i><i></i></div><div class="p"><i></i><i></i><i></i><i></i></div></div></div></div>';
     if(kind==='scallops') return '<div class="lvsk-pv scallops"><div class="t"></div><div class="w"><div class="s"><i></i><i></i><i></i><i></i><i></i></div><div class="m"><div class="k"><i></i><i></i><i></i><i></i></div><div class="r"></div><div class="r"></div><div class="d"></div></div></div></div>';
+    if(kind==='cleaning') return prev('crm').replace('lvsk-pv crm','lvsk-pv crm clean');
     if(kind==='ecomcrm') return prev('crm').replace('lvsk-pv crm','lvsk-pv crm ecomcrm');
     return kind==='crm'
       ? '<div class="lvsk-pv crm"><div class="s"><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="m"><div class="k"><i></i><i></i><i></i></div><div class="r"></div><div class="r"></div><div class="r"></div><div class="r"></div></div></div>'
