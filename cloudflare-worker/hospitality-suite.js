@@ -264,10 +264,10 @@ export function hsMoneyOf(b, pays, extras){
   const cur=b.currency||'INR';
   const extrasTotal=(extras||[]).reduce((s,x)=>s+(Number(x.amount)||0), 0);
   const paid=(pays||[]).filter(p=>p.status==='paid' && p.kind!=='refund').reduce((s,p)=>s+(Number(p.amount)||0), 0);
-  const refunded=(pays||[]).filter(p=>p.kind==='refund' && p.status!=='pending').reduce((s,p)=>s+(Number(p.amount)||0), 0);
+  const refunded=(pays||[]).filter(p=>p.kind==='refund' && p.status!=='pending' && p.status!=='void').reduce((s,p)=>s+(Number(p.amount)||0), 0);
   // A deposit taken through Hospitality Pro is already on the booking row; a ledger 'deposit' line
   // replaces it rather than counting twice.
-  const ledgerDeposit=(pays||[]).some(p=>p.kind==='deposit');
+  const ledgerDeposit=(pays||[]).some(p=>p.kind==='deposit' && p.status!=='void');
   const received=hpRound(paid+(ledgerDeposit?0:Number(b.deposit_amount)||0), cur);
   const total=hpRound((Number(b.total_amount)||0)+extrasTotal, cur);
   return {total, extras:hpRound(extrasTotal, cur), received, refunded:hpRound(refunded, cur), balance:hpRound(Math.max(0, total-received), cur), currency:cur};

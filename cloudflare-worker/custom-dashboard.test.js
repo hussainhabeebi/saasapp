@@ -142,3 +142,15 @@ test('KMC picked as the dashboard: the server knows the account is KMC, and the 
     assert.equal((await call('/chats/v2/bootstrap', {token:tok})).data.board_stages, null);
   });
 });
+
+test('the Hospitality Skin switches a hospitality account to the Hillora chat flow, and no other account', async ()=>{
+  await run({221:{Id:221, client_name:'Hill Stays', industry:'hospitality', hospitality_enabled:'Yes', hospitality_style:'hotel', authentik_email:'boss@x.com'}, 222:{Id:222, client_name:'Zamra Travels', industry:'travel', authentik_email:'boss@x.com'}}, async ({env, db, nc, call, admin})=>{
+    const pick=async cid=>call('/dashboard-skin', {method:'POST', token:await sign(env.SESSION_SIGNING_KEY, {cid, email:'boss@x.com'}), body:{skin:'hospitality'}});
+    const travel=await pick(222);
+    assert.deepEqual([travel.status, travel.data.chat_flow, nc.writes], [200, undefined, 0]);
+    const hosp=await pick(221);
+    assert.equal(hosp.status, 200); assert.equal(hosp.data.chat_flow, 'hillora', JSON.stringify(hosp.data));
+    assert.equal(db.prepare(`SELECT custom_dashboard FROM client_dashboards WHERE client_id=221`).get().custom_dashboard, 'hospitality');
+    assert.equal((await call('/admin/custom-dashboard', {method:'POST', token:admin, body:{client_id:221, custom_dashboard:'hospitality'}})).data.chat_flow, 'hillora');
+  });
+});
