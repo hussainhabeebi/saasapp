@@ -235,3 +235,16 @@ From D1 Queries, 2026-12-27 (top 7 ≈ a third of rows read):
 - **Leads by Id** (`(Id,in,…)` / `(Id,eq,N)`) compare the primary key plainly (no CAST), so the
   light refresh looks leads up directly instead of checking every lead of the account.
 Switches live in KV `d1tune` (read every 30 s per server).
+
+## Catalogue / module saves hitting NocoDB ("database is locked", "NocoDB did not answer")
+
+A module table (Catalogue ta_*, orders, Appointments, Email) is on NocoDB until its copy to D1
+finishes ("backfilling"), so saves made meanwhile go to NocoDB. Since 2026-12-28:
+- An account with nothing of that table in NocoDB (every new / trial account) switches to D1 the
+  moment the copy starts (Catalogue opening runs it) — no two passes, no cron wait.
+- The 15-minute Catalogue sweep works per table, so tables added to an account later (Visas, Cars,
+  fares) move to D1 too.
+- Every Worker request to NocoDB retries "database is locked" / SQLITE_BUSY three times (0.4 s,
+  1.2 s, 2.5 s) before the error is shown.
+An account that already has rows in NocoDB still needs NocoDB answering for its copy to finish —
+Admin → Tools → Module tables shows its state and last error.

@@ -64,6 +64,6 @@ describe('the Fast Ecom switch', ()=>{
     assert.equal((await call('/ecom/fast-ecom', {method:'POST', body:{client_id:'20'}, as:'staff@x.com'})).status, 403);
     const r=await call('/ecom/fast-ecom', {method:'POST', body:{client_id:'20'}, as:'owner@x.com'});
     assert.equal(r.status, 200);
-    assert.equal(r.data.status.orders.state, 'backfilling', 'copying first; switches over on a later cron run, after the 2-minute wait');
+    assert.equal(r.data.status.orders.state, 'on', 'nothing of this account in NocoDB to copy: D1 at once');
   });
 });
