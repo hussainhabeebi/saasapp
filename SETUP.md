@@ -10465,6 +10465,36 @@ n8n any more.**
   `leadvyne-ecom-sync` and `leadvyne-ecom-wa-templates` workflows. The `clientRecord.n8n_base`
   field is no longer read.
 
+## 🌿 Hospitality Skin (`hospitality-skin.html`)
+
+A hill-stay dashboard modelled on the KMC skin, working on the **Hillora chat flow**. Switched on per
+account: Leadvyne Admin → Edit client → **Custom dashboard → Hospitality Skin**, or 🎨 Dashboard skin
+(owner / admin). Not `hospitality.html`, the front desk page, which this skin opens inside itself.
+
+- **Picking it also switches the chat flow** (`hospitality_style='hillora'`) when the account is
+  already in hospitality (industry, or Hospitality on). Any other account keeps its bot; the owner can
+  switch with the button in Hospitality Settings. Going back to another skin does not change the flow
+  back: use Settings → Modules → Hospitality → Sub-style.
+- **Its own pages** (`hospitality-skin.js`): Dashboard, Enquiries, Follow-ups & Dues, Find a Stay,
+  Bookings & Payments, Message Library, Reports, Hospitality Settings.
+- **Opened inside it as they are:** Inbox, the front desk's calendar, stays, guests, Direct Sales
+  (Pro) and settings, Campaigns, Follow-ups, Accounting, General Settings.
+- **Enquiries** use the normal hospitality stages in `Stage`, so the Inbox shows the same stage. The
+  bot's handover (`human_handover`) is shown as "Details received".
+- **Find a Stay** uses the chat flow's own availability, prices and wording. Staff copy the options
+  into the chat; nothing is sent by itself.
+- **Inbox** (`chats.html?skin=hospitality`, `chats-hospitality.js`): the 4-column inbox of the store and
+  travel skins, around the stay. Folders by stage (counted by the server) and by stay (arriving, staying,
+  balance due, on hold, left this week), the booking on each chat, a stay strip with ready replies, and a
+  guest column with stay details, bookings and **Find a stay**. Replies open in the review box; nothing is
+  sent until staff press Send. Booking, payment and stay-detail forms are the skin's own. Without the
+  Hospitality module the inbox works, without bookings. The classic dashboard's Chats is unchanged.
+- **Payments** (`/hospitality/skin/*`, `cloudflare-worker/hospitality-skin.js`) go to
+  `hosp_suite_payments`, so the front desk shows the same balance. No migration. The owner or an admin
+  can cancel a wrong entry: it stays listed as `void` and stops counting.
+- **Who sees what:** staff see their own and unassigned enquiries. Reports, Accounting and settings are
+  for the owner and full-access roles; bookings need the Hospitality module.
+
 ## 🛍️ Ecom CRM skin (`ecom-crm.html`)
 
 A separate dashboard for online stores, switched on per account: Leadvyne Admin → Edit client →

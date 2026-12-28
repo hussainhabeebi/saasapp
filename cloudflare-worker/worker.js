@@ -27,6 +27,7 @@ import {bhConfig,bhPromptBlock,bhHumanize,bhDropRepeated,bhAnalyzeRows,bhCountKi
 import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply,trRecentChat,TR_SORRY,trSlotButtons} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
+import {HOSPITALITY_SKIN,handleHospitalitySkin,hilloraFlowApplies,hilloraUseFlow} from './hospitality-skin.js';
 import {HILLORA_CONFIRM_TEXT,hilloraTwoStep,HILLORA_CHAT_BUTTON,HILLORA_UNITS_PROMPT,HILLORA_WAITING,HILLORA_LISTED,HILLORA_PAYING,HILLORA_OPTIONS_HEADER,HILLORA_SELECT_PROMPT,HILLORA_MAX_OPTIONS,HILLORA_PAID_TEXT,hilloraIsStyle,hilloraDecide,hilloraUnitPage,hilloraUnitDetailsText,hilloraPhotoUrls,hilloraIntroText,hilloraUnitQuestionsText,hilloraAskMissingText,hilloraMissing,hilloraHasDetails,hilloraThanksText,hilloraStaffLink,hilloraCleanDetails,hilloraParseDetails,hilloraIsDetailsReply,hilloraMergeDetails,hilloraDetailsFromQual,hilloraQual,hilloraSummaryLines,hilloraHandoverLiftable,hilloraReleasePatch,hilloraParty,hilloraFits,hilloraQuote,hilloraOrderOptions,hilloraOptionText,hilloraOptionRows,hilloraNoOptionsText,hilloraGuestsText,hilloraBookingDetailsText,hilloraConfirmedText,hilloraBookingRef,hilloraVoucherName,hilloraVoucherNotes,hilloraBuildVoucherPdf,hilloraAiContextText} from './hospitality-hillora.js';
 import {wsHandleRoute,wsRunDue} from './website-sync.js';
 import {hcPhoneKey,hcPatientProfile,hcMemoryLine,hcRecallAudience,hcDashboard,hcGroupByPatient,hcApptValue,HC_ATTRIBUTION_DAYS,hcLastWeek,hcDigestLines} from './healthcare-growth.js';
@@ -2359,7 +2360,7 @@ export function safeClient(rec){
 // refused by NocoDB, and the choice was then silently lost. A client with no D1 row keeps any
 // value the old NocoDB column still has.
 const CLIENT_DASHBOARDS_DDL=`CREATE TABLE IF NOT EXISTS client_dashboards (client_id INTEGER PRIMARY KEY, custom_dashboard TEXT NOT NULL DEFAULT '', updated_at TEXT, updated_by TEXT)`;
-const CUSTOM_DASHBOARD_VALUES=new Set(['', 'flight-crm', 'scallops', 'kmc', 'ecom-crm', 'cleaning']);
+const CUSTOM_DASHBOARD_VALUES=new Set(['', 'flight-crm', 'scallops', 'kmc', 'hospitality', 'ecom-crm', 'cleaning']);
 const _clientDashboardsReady=new WeakMap();
 function ensureClientDashboards(env){
   const p=onceForKey(_clientDashboardsReady, env.DB, ()=>env.DB.prepare(CLIENT_DASHBOARDS_DDL).run().catch(e=>{ _clientDashboardsReady.delete(env.DB); throw e; }));
@@ -2383,7 +2384,15 @@ async function safeClientWithDashboard(env, rec){
   }
   return out;
 }
-// POST /admin/custom-dashboard {client_id, custom_dashboard: '' | 'flight-crm' | 'scallops' | 'kmc' | 'ecom-crm' | 'cleaning'}
+// The Hospitality Skin works on the Hillora chat flow: picking it also switches a hospitality account to
+// that flow (Settings → Modules → Hospitality → Sub-style). Other accounts keep their bot as it is.
+// → {chat_flow:'hillora'} | {chat_flow_error} | {}; the skin itself is saved either way.
+async function hilloraFlowForSkin(env, skin, c, clientId){
+  if(skin!==HOSPITALITY_SKIN || !hilloraFlowApplies(c)) return {};
+  try{ await hilloraUseFlow(env, HOSP_SKIN_DEPS, c, clientId); return {chat_flow:'hillora'}; }
+  catch(e){ await reportOpsError(env, 'Hospitality Skin — chat flow not switched', e, {clientId}).catch(()=>{}); return {chat_flow_error:'The dashboard is saved, but the Hillora chat flow could not be switched on. Switch it on in Hospitality Settings.'}; }
+}
+// POST /admin/custom-dashboard {client_id, custom_dashboard: '' | 'flight-crm' | 'scallops' | 'kmc' | 'hospitality' | 'ecom-crm' | 'cleaning'}
 async function handleAdminCustomDashboardSet(request, env){
   if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
   const {client_id, custom_dashboard}=await request.json().catch(()=>({}));
@@ -2395,9 +2404,10 @@ async function handleAdminCustomDashboardSet(request, env){
   await env.DB.prepare(`INSERT INTO client_dashboards (client_id, custom_dashboard, updated_at, updated_by) VALUES (?,?,?,'admin')
     ON CONFLICT(client_id) DO UPDATE SET custom_dashboard=excluded.custom_dashboard, updated_at=excluded.updated_at, updated_by=excluded.updated_by`).bind(cid, val, new Date().toISOString()).run();
   await kvDelClient(env, cid).catch(()=>{});
-  return json({ok:true, client_id:cid, custom_dashboard:val});
+  const flow=val===HOSPITALITY_SKIN?await hilloraFlowForSkin(env, val, await getClientById(env, cid).catch(()=>null), cid):{};
+  return json({ok:true, client_id:cid, custom_dashboard:val, ...flow});
 }
-// POST /dashboard-skin {skin: '' | 'flight-crm' | 'scallops' | 'kmc' | 'ecom-crm' | 'cleaning'} — the account owner / admin / general manager picks
+// POST /dashboard-skin {skin: '' | 'flight-crm' | 'scallops' | 'kmc' | 'hospitality' | 'ecom-crm' | 'cleaning'} — the account owner / admin / general manager picks
 // the account's dashboard skin from the app itself (dashboard.html profile menu, Flight CRM settings).
 // Same D1 row as Leadvyne Admin's "Custom dashboard"; everyone on the account opens that skin.
 async function handleDashboardSkinSet(request, env){
@@ -2414,7 +2424,7 @@ async function handleDashboardSkinSet(request, env){
   await env.DB.prepare(`INSERT INTO client_dashboards (client_id, custom_dashboard, updated_at, updated_by) VALUES (?,?,?,?)
     ON CONFLICT(client_id) DO UPDATE SET custom_dashboard=excluded.custom_dashboard, updated_at=excluded.updated_at, updated_by=excluded.updated_by`).bind(Number(payload.cid), val, new Date().toISOString(), String(payload.email||'owner')).run();
   await kvDelClient(env, Number(payload.cid)).catch(()=>{});
-  return json({ok:true, skin:val});
+  return json({ok:true, skin:val, ...await hilloraFlowForSkin(env, val, c, payload.cid)});
 }
 // GET /admin/custom-dashboard — every client's saved choice (Admin's client list and edit form).
 async function handleAdminCustomDashboardList(request, env){
@@ -54322,6 +54332,13 @@ const HS_DEPS={
   razorpayLink:hpRazorpayLink,
 };
 
+// ── Hospitality Skin glue (hospitality-skin.js) ── the stays offered are the chat flow's own: same
+// availability, live holds and prices (hospHilloraOptions).
+const HOSP_SKIN_DEPS={
+  json, requireSession, getClientById, seesAll:seesAllChannelLeads, ensureClientColumns, patchClientFields,
+  options:async(env, cid, f, leadId)=>{ const {properties, units}=await hospHilloraLoadData(env, cid); return hospHilloraOptions(env, cid, units, properties, f, {leadId}); },
+};
+
 // ── Hospitality → API Import glue (hospitality-import.js) ── API keys are encrypted the same way
 // AI provider keys are (AI_KEY_ENC_SECRET, "v1:…"). Where that secret isn't configured, they're
 // encrypted with a key derived from SESSION_SIGNING_KEY instead ("s1:…", always set — login needs
@@ -62359,6 +62376,7 @@ export default {
       else if(url.pathname.startsWith('/hospitality/pro/')){ res=await hpHandleRoute(request, env, HP_DEPS, url); }
       // Hospitality desktop workspace (frontend/hospitality.html) + Pro Suite modules (hospitality-suite.js):
       // /hospitality/desk/* needs Hospitality on; /hospitality/suite/* needs Pro and 403s per feature switch.
+      else if(url.pathname.startsWith('/hospitality/skin/')){ res=await handleHospitalitySkin(request, env, HOSP_SKIN_DEPS, url); }
       else if(url.pathname.startsWith('/hospitality/desk/') || url.pathname.startsWith('/hospitality/suite/')){ res=await hsHandleRoute(request, env, HS_DEPS, url); }
       // Hospitality → API Import (properties + units pulled from another system's API, kept in sync).
       else if(url.pathname.startsWith('/hospitality/import/')){ res=await hiHandleRoute(request, env, HI_DEPS, url); }

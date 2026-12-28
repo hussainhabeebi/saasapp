@@ -1,12 +1,16 @@
 // WhatsApp menu → guided flight search on the live API → flight details → Proceed → booking form →
 // booking-site link, end to end on an in-memory D1 with POOMAS, Meta and Chatwoot stubbed.
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import { FLYINDO_DEFAULT_DESTINATIONS as FLY_DEFAULTS } from './flyindo-flow.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker, { engineHandleTravelMenu, engineHandleLiveTicketingChat, engineHandleLiveTicketCheckoutChat, ltChatFlightIntent, ltChatFlightAsk, ltTravelFlowOn } from './worker.js';
 import { ltMenuDateRows } from './live-travel-wa-menu.js';
+
+// The tests use fixed travel dates (Dec 2026 – Feb 2027), so "today" is fixed too: a date without a
+// year, like "27 Dec", would otherwise roll to the next year once it has passed.
+mock.timers.enable({apis:['Date'],now:new Date('2026-11-01T08:00:00Z')});
 
 class D1Statement {
   constructor(db,sql,args=[]){this.db=db;this.sql=sql;this.args=args;}

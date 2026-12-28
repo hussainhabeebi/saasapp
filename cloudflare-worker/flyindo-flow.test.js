@@ -1,5 +1,6 @@
 // Flyindo chat style (Travel Settings → 🧭 Chat Style): the pure step machine, date validation,
 // and the worker handler end to end on an in-memory D1 with Meta/Chatwoot stubbed.
+import './fixed-clock.js';
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

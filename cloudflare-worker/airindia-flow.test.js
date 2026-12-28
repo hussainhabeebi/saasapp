@@ -1,5 +1,6 @@
 // Airindia chat style (Travel Settings → 🧭 Chat Style): greeting + Menu → Booking → Travel Details
 // form → checkout link on the portal; AI side answers (2 lines, prompt/KB only) or silence.
+import './fixed-clock.js';
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

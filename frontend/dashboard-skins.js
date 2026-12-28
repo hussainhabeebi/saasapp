@@ -21,6 +21,9 @@
     {key:'kmc', name:'KMC — Treks, Batches & Payments', page:'kmc.html', tag:'Adventure club · Trip accounts',
      desc:'Built for Kerala Mountaineering Club: the 11-stage enquiry pipeline with bilingual drips, trips with departure batches, passenger instalments (Advance → Final), expenses, A4 receipts and reports — with the Travel Inbox, Campaigns, Drip Builder and Travel Agency modules inside it.',
      prev:'kmc'},
+    {key:'hospitality', name:'Hospitality Skin', page:'hospitality-skin.html', tag:'Resorts & homestays · Hillora chat flow',
+     desc:'For hill stays, resorts and homestays: enquiries with the stay details the bot collected, free stays for the guest\'s dates, bookings with advance and balance, arrivals, reports, and the Inbox, General Settings and Hospitality Settings inside it. Choosing it switches a hospitality account to the Hillora chat flow.',
+     prev:'hosp'},
     {key:'ecom-crm', name:'Ecom CRM — Orders, Customers & Profit', page:'ecom-crm.html', tag:'Online stores · WhatsApp shop',
      desc:'For stores selling on WhatsApp: today\'s orders and money, the commerce Inbox, customers with their orders and baby details, profit per order, cash on delivery to collect, returns, expenses and reorder reminders. Your chat flow and Ecom settings stay as they are.',
      prev:'ecomcrm'},
@@ -80,6 +83,8 @@
 .lvsk-pv.kmc .k i:first-child{background:#1F5B47;border:0}
 .lvsk-pv.kmc .p{flex:1;display:flex;gap:3px}.lvsk-pv.kmc .p i{flex:1;border-radius:4px;background:#fff;border:1px solid #E3EAF2;border-top:4px solid #E8A33D}
 .lvsk-pv.kmc .p i:nth-child(2){border-top-color:#1F5B47}.lvsk-pv.kmc .p i:nth-child(3){border-top-color:#6B8F71}
+.lvsk-pv.kmc.hosp .t{background:#FFFDF8;border-bottom:1px solid #E9E1D3}.lvsk-pv.kmc.hosp .s{background:#FFFDF8}.lvsk-pv.kmc.hosp .s i{background:#E4DAC7}.lvsk-pv.kmc.hosp .s i:nth-child(2){background:#1F6F4A}
+.lvsk-pv.kmc.hosp .m{background:#F8F4EC}.lvsk-pv.kmc.hosp .k i:first-child{background:#1F6F4A}.lvsk-pv.kmc.hosp .p i{border-top-color:#B9803A}
 .lvsk-pv.crm.ecomcrm .s{background:#1E1637}.lvsk-pv.crm.ecomcrm .s i:nth-child(2),.lvsk-pv.crm.ecomcrm .k i:first-child{background:#7C3AED}
 .lvsk-pv.crm.clean .s{background:#0F3843}.lvsk-pv.crm.clean .s i:nth-child(2){background:#fff}.lvsk-pv.crm.clean .k i:first-child{background:#0E7490}
 .lvsk-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:16px;flex-wrap:wrap}
@@ -93,6 +98,7 @@ body.dark .lvsk-card,html.dark .lvsk-card{background:#1c2938;border-color:#2b3b4
 body.dark .lvsk-btn,html.dark .lvsk-btn{background:#1c2938;color:#E6EDF5;border-color:#2b3b4e}`;
   function prev(kind){
     if(kind==='kmc') return '<div class="lvsk-pv kmc"><div class="t"></div><div class="w"><div class="s"><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="m"><div class="k"><i></i><i></i><i></i><i></i></div><div class="p"><i></i><i></i><i></i><i></i></div></div></div></div>';
+    if(kind==='hosp') return prev('kmc').replace('lvsk-pv kmc','lvsk-pv kmc hosp');
     if(kind==='scallops') return '<div class="lvsk-pv scallops"><div class="t"></div><div class="w"><div class="s"><i></i><i></i><i></i><i></i><i></i></div><div class="m"><div class="k"><i></i><i></i><i></i><i></i></div><div class="r"></div><div class="r"></div><div class="d"></div></div></div></div>';
     if(kind==='cleaning') return prev('crm').replace('lvsk-pv crm','lvsk-pv crm clean');
     if(kind==='ecomcrm') return prev('crm').replace('lvsk-pv crm','lvsk-pv crm ecomcrm');
@@ -128,7 +134,7 @@ body.dark .lvsk-btn,html.dark .lvsk-btn{background:#1c2938;color:#E6EDF5;border-
         const r=await fetch(WORKER+'/dashboard-skin',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({skin:pick})});
         const d=await r.json().catch(()=>({}));
         if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
-        close(); onSaved&&onSaved(pick, url(pick));
+        close(); if(d.chat_flow_error) alert(d.chat_flow_error); onSaved&&onSaved(pick, url(pick));
       }catch(e){ err.textContent='Could not save: '+e.message; err.hidden=false; save.disabled=false; save.textContent='Use this skin'; }
     };
   }

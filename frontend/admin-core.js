@@ -1325,7 +1325,7 @@ function openEditModal(clientId) {
   if (accNote) accNote.style.display = accPlan ? 'block' : 'none';
   document.getElementById('e-dashboard-notice').value = NOTICE_LABELS[c.dashboard_notice] ? c.dashboard_notice : '';
   document.getElementById('e-dashboard-notice-text').value = c.dashboard_notice_text || '';
-  document.getElementById('e-custom-dashboard').value = ['flight-crm', 'scallops', 'kmc', 'ecom-crm', 'cleaning'].includes(c.custom_dashboard) ? c.custom_dashboard : '';
+  document.getElementById('e-custom-dashboard').value = ['flight-crm', 'scallops', 'kmc', 'hospitality', 'ecom-crm', 'cleaning'].includes(c.custom_dashboard) ? c.custom_dashboard : '';
 
   const status = document.getElementById('save-status');
   status.style.display = 'none';
@@ -1455,6 +1455,7 @@ document.getElementById('btn-save-modal').addEventListener('click', async () => 
       if (!res.ok) throw new Error('Custom dashboard: ' + (data.error || `HTTP ${res.status}`));
       const c = allClients.find(x => x.Id == editingId);
       if (c) { c.custom_dashboard = customDash; c._dash_saved = customDash; }
+      if (data.chat_flow_error) alert(data.chat_flow_error);
     }
     await apiPatch(`${cfg.base}/api/v2/tables/${cfg.clients}/records`, cfg.token, patch);
     // CEO Bot flag goes through its own admin route (creates the column on first use) and only
