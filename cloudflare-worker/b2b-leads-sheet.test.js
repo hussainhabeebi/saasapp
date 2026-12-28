@@ -1,6 +1,7 @@
 // B2B Leads → Google Sheet: one row per customer (by WhatsApp number), written after every answer,
 // so a customer who stops halfway is still in the sheet. Pure helpers, then the worker handler on
 // an in-memory D1 with Google (token + Sheets API) and Chatwoot stubbed.
+import './fixed-clock.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

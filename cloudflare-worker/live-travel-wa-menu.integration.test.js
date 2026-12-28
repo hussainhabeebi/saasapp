@@ -1,5 +1,6 @@
 // WhatsApp menu → guided flight search on the live API → flight details → Proceed → booking form →
 // booking-site link, end to end on an in-memory D1 with POOMAS, Meta and Chatwoot stubbed.
+import './fixed-clock.js';
 import { test } from 'node:test';
 import { FLYINDO_DEFAULT_DESTINATIONS as FLY_DEFAULTS } from './flyindo-flow.js';
 import assert from 'node:assert/strict';
