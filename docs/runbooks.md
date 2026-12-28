@@ -252,3 +252,18 @@ finishes ("backfilling"), so saves made meanwhile go to NocoDB. Since 2026-12-28
   insert only: rows D1 has (same id, or a NocoDB copy of a D1 row via nocodb_id / fast_ecom_id)
   are skipped, nothing is overwritten or deleted. Until then, older items of such an account don't
   show. Admin → Tools → Module tables shows state and last error.
+
+## Phase 6B-1: no live NocoDB for layouts and column adds; "Still using NocoDB" count
+
+- **Count**: every request reaching NocoDB passes ncHttp and is counted (nc-usage.js) by source
+  (`page:<file>` from the /nocodb passthrough, `server:…` / `server` for the Worker's own jobs),
+  method, path kind (ids blanked; leads / clients tables named) and outcome (ok, http_<n>, timeout,
+  fast_fail = breaker open). KV `ncuse:<hour>:<isolate>`, flushed once a minute; Admin → Tools →
+  "Still using NocoDB" (GET /admin/nc-usage?hours=24). Goal: no `page:` rows.
+- **Table layouts** (passthrough GET meta/tables/:id, meta/bases/:b/tables): answered from D1
+  `nc_meta_copy`, refreshed behind the answer when older than 10 min and NocoDB is healthy. First
+  read of a path goes to NocoDB once and is kept.
+- **Column adds** (passthrough POST meta/tables/:id/columns|fields): already known → OK; NocoDB tried
+  for ≤ 5 s; a real 4xx refusal is shown as before; NocoDB down / locked / timing out → kept in D1
+  `nc_pending_columns`, shown in the layout copy (`pending:true`) and accepted by the D1 lead store,
+  then sent by the 15-minute run (ncColumnsFlush; "already exists" counts as sent).

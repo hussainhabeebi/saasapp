@@ -105,6 +105,7 @@ import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBui
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
 import {ldSavedColumns,ldClientReady,ldRecent,ldDuplicatePhones,ldCopyQueue,ldSetMode,ldMode,ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor,ldFallbackList, ldIsRefusal, ldQueueRefused, ldReviveFailed, ldClearMisses, ldFindByPhoneTail, ldRemoveLead, ldChanges} from './leads-d1.js';
 import {plPark,plParkMessage,plDrain,plPendingCount,plPeek} from './pending-leads.js';
+import {ncUseNote,ncUseTake,ncUseSize,ncUseMerge,ncUseSummary} from './nc-usage.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
 import {handleTravelAccounts,tfRunDaily,tfSetupBooks,tfInvoicePublic} from './travel-accounts-routes.js';
@@ -1221,11 +1222,22 @@ async function ncSharedDownCheck(env){
 const ncFastFail=()=>new Response(JSON.stringify({msg:'NocoDB is not answering right now (circuit open) — try again shortly'}), {status:503, headers:{'Content-Type':'application/json'}});
 export const _ncHttpForTest=(...a)=>ncHttp(...a);
 const NC_LOCKED_RETRY_MS=[400, 1200, 2500];
-async function ncHttp(url, init={}, timeoutMs, env=null){
+const ncUseNames=()=>({[DEFAULT_LEADS_TABLE]:'leads', [CLIENTS_TABLE]:'clients'});
+// init.lvSrc: who is asking ('page:<file>' from the /nocodb passthrough; default the Worker itself)
+// — counted for Admin → Tools → "Still using NocoDB" (nc-usage.js), never sent to NocoDB.
+async function ncHttp(url, initIn={}, timeoutMs, env=null){
+  const {lvSrc='server', ...init}=initIn||{};
+  const t0=Date.now();
+  const note=(outcome)=>{ try{ ncUseNote(lvSrc, init.method, url, outcome, Date.now()-t0, ncUseNames()); }catch(e){} };
+  const r=await ncHttpInner(url, init, timeoutMs, env).catch(e=>{ note('error'); throw e; });
+  note(r.headers.get('x-nc-fast-fail')?'fast_fail':r.ok?'ok':r.status===504?'timeout':`http_${r.status}`);
+  return r;
+}
+async function ncHttpInner(url, init={}, timeoutMs, env=null){
   await ncSharedDownCheck(env);
   const wasOpen=ncIsUnhealthy();
   if(wasOpen){
-    if(Date.now()-_ncLastProbe<NC_PROBE_MS) return ncFastFail();
+    if(Date.now()-_ncLastProbe<NC_PROBE_MS){ const f=ncFastFail(); try{ f.headers.set('x-nc-fast-fail', '1'); }catch(e){} return f; }
     _ncLastProbe=Date.now();   // this call is the probe
   }
   const method=String(init.method||'GET');
@@ -4445,6 +4457,123 @@ async function leadsListWhenDown(env, cid, upstream){
   return new Response(JSON.stringify(fb), {status:200, headers:{'Content-Type':'application/json', 'x-leads-store':'d1-partial'}});
 }
 
+/* ── Table layouts and column adds without NocoDB (Phase 6B) ──
+   Pages ask NocoDB "which columns does this table have" when they open (Catalogue, Leads, Umrah,
+   Accounts, Settings) and add a missing column now and then. Both used to fail the page when NocoDB
+   was slow, locked or down. Now:
+   - a layout read (meta/tables/:id, meta/bases/:b/tables) is answered from D1's copy (nc_meta_copy),
+     refreshed in the background at most every NC_META_REFRESH_MS while NocoDB answers;
+   - a column add is tried on NocoDB for a few seconds; if that fails it is kept in D1
+     (nc_pending_columns), shown in the layout copy at once and sent to NocoDB by the 15-minute run.
+     Leads (leads-d1.js) and module tables (ecom-d1.js) keep any field in D1, so saves don't need it. */
+const NC_META_SCHEMA=[
+  `CREATE TABLE IF NOT EXISTS nc_meta_copy (path TEXT PRIMARY KEY, json TEXT NOT NULL, saved_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS nc_pending_columns (id INTEGER PRIMARY KEY AUTOINCREMENT, table_id TEXT NOT NULL, title TEXT NOT NULL, body_json TEXT NOT NULL, created_at TEXT NOT NULL, sent_at TEXT, tries INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '', UNIQUE(table_id, title))`,
+];
+const NC_META_REFRESH_MS=10*60*1000, NC_COLUMN_TRY_MS=5000;
+const _ncMetaReady=new WeakMap();
+async function ncMetaEnsure(env){
+  if(!env?.DB) return false;
+  if(_ncMetaReady.get(env.DB)) return true;
+  for(const q of NC_META_SCHEMA) await env.DB.prepare(q).run();
+  _ncMetaReady.set(env.DB, true);
+  return true;
+}
+const NC_META_READ=/^api\/v2\/meta\/(tables\/[A-Za-z0-9_]+|bases\/[A-Za-z0-9_]+\/tables)$/;
+const NC_COLUMN_ADD=/^api\/v2\/meta\/tables\/([A-Za-z0-9_]+)\/(columns|fields)$/;
+const ncJson=(o, extra={})=>new Response(JSON.stringify(o), {status:200, headers:{'Content-Type':'application/json', ...extra}});
+// A table's layout as D1 knows it: NocoDB's last answer plus columns added but not yet sent.
+async function ncMetaWithPending(env, path, json){
+  const m=path.match(/^api\/v2\/meta\/tables\/([A-Za-z0-9_]+)$/);
+  if(!m) return json;
+  const {results}=await env.DB.prepare(`SELECT title, body_json FROM nc_pending_columns WHERE table_id=? AND sent_at IS NULL`).bind(m[1]).all().catch(()=>({results:[]}));
+  if(!results?.length) return json;
+  let o; try{ o=JSON.parse(json); }catch(e){ return json; }
+  const have=new Set((o.columns||[]).map(c=>c.title));
+  o.columns=[...(o.columns||[])];
+  for(const r of results){ if(have.has(r.title)) continue; let b={}; try{ b=JSON.parse(r.body_json); }catch(e){} o.columns.push({...b, title:r.title, column_name:b.column_name||r.title, id:`pending_${r.title}`, pending:true}); }
+  return JSON.stringify(o);
+}
+async function ncMetaRefresh(env, path){
+  const r=await ncHttp(`${env.NOCODB_BASE}/${path}`, {method:'GET', headers:{'xc-token':env.NOCODB_TOKEN}, lvSrc:'server:layout-refresh'}, 15000, env);
+  if(!r.ok) return null;
+  const txt=await r.text();
+  await env.DB.prepare(`INSERT INTO nc_meta_copy (path, json, saved_at) VALUES (?,?,?) ON CONFLICT(path) DO UPDATE SET json=excluded.json, saved_at=excluded.saved_at`).bind(path, txt, Date.now()).run();
+  return txt;
+}
+async function ncMetaServe(env, request, upstreamPath, method, body, ctx){
+  if(!env.DB) return null;
+  const m=String(method).toUpperCase();
+  if(m==='GET' && NC_META_READ.test(upstreamPath)){
+    await ncMetaEnsure(env);
+    const row=await env.DB.prepare(`SELECT json, saved_at FROM nc_meta_copy WHERE path=?`).bind(upstreamPath).first();
+    if(row){
+      if(Date.now()-Number(row.saved_at)>NC_META_REFRESH_MS && !ncIsUnhealthy()){
+        const job=ncMetaRefresh(env, upstreamPath).catch(()=>null);
+        if(ctx?.waitUntil) ctx.waitUntil(job);
+      }
+      return ncJson(JSON.parse(await ncMetaWithPending(env, upstreamPath, row.json)), {'x-store':'d1-layout'});
+    }
+    // Not seen yet: NocoDB once, then kept.
+    const txt=await ncMetaRefresh(env, upstreamPath).catch(()=>null);
+    if(txt) return ncJson(JSON.parse(await ncMetaWithPending(env, upstreamPath, txt)), {'x-store':'nocodb-layout'});
+    return null;   // NocoDB couldn't answer and nothing kept: the usual passthrough (saved copy / error)
+  }
+  const add=upstreamPath.match(NC_COLUMN_ADD);
+  if(m==='POST' && add){
+    await ncMetaEnsure(env);
+    let b={}; try{ b=JSON.parse(body||'{}')||{}; }catch(e){}
+    const title=String(b.title||b.column_name||'').trim();
+    if(!title || title.length>120) return null;
+    const tableId=add[1];
+    // Already known (NocoDB has it, or it's waiting to be sent): nothing to do.
+    const copy=await env.DB.prepare(`SELECT json FROM nc_meta_copy WHERE path=?`).bind(`api/v2/meta/tables/${tableId}`).first();
+    const known=copy && (()=>{ try{ return (JSON.parse(copy.json).columns||[]).some(c=>c.title===title); }catch(e){ return false; } })();
+    const queued=await env.DB.prepare(`SELECT id FROM nc_pending_columns WHERE table_id=? AND title=? AND sent_at IS NULL`).bind(tableId, title).first();
+    if(known || queued) return ncJson({id:`pending_${title}`, title, column_name:b.column_name||title, uidt:b.uidt||'', already:true});
+    if(!ncIsUnhealthy()){
+      const r=await ncHttp(`${env.NOCODB_BASE}/${upstreamPath}`, {method:'POST', headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'}, body, lvSrc:ncPageSrc(request)}, NC_COLUMN_TRY_MS, env).catch(()=>null);
+      if(r?.ok){ const job=ncMetaRefresh(env, `api/v2/meta/tables/${tableId}`).catch(()=>null); if(ctx?.waitUntil) ctx.waitUntil(job); return r; }
+      const why=r?await r.clone().text().catch(()=>''):'';
+      if(r && r.status===400 && /already exist|duplicate/i.test(why)) return ncJson({title, already:true});
+      if(r && r.status>=400 && r.status<500 && !/locked|SQLITE_BUSY/i.test(why)) return r;   // a real refusal (bad type…)
+    }
+    await env.DB.prepare(`INSERT INTO nc_pending_columns (table_id, title, body_json, created_at) VALUES (?,?,?,?) ON CONFLICT(table_id, title) DO UPDATE SET body_json=excluded.body_json, sent_at=NULL`)
+      .bind(tableId, title, JSON.stringify(b), new Date().toISOString()).run();
+    return ncJson({id:`pending_${title}`, title, column_name:b.column_name||title, uidt:b.uidt||'', pending:true}, {'x-store':'d1-pending'});
+  }
+  return null;
+}
+// Columns kept in D1 → NocoDB (15-minute run, while NocoDB answers). "Already exists" counts as sent.
+async function ncColumnsFlush(env, {limit=20}={}){
+  if(!env.DB || ncIsUnhealthy()) return {skipped:true};
+  await ncMetaEnsure(env);
+  const {results}=await env.DB.prepare(`SELECT * FROM nc_pending_columns WHERE sent_at IS NULL ORDER BY id LIMIT ?`).bind(limit).all();
+  let sent=0;
+  for(const row of results||[]){
+    let ok=false, err='';
+    for(const kind of ['columns', 'fields']){
+      const b=JSON.parse(row.body_json||'{}');
+      const body=kind==='columns'?{column_name:b.column_name||row.title, ...b, title:row.title}:{title:row.title, uidt:b.uidt||'SingleLineText'};
+      const r=await ncHttp(`${env.NOCODB_BASE}/api/v2/meta/tables/${row.table_id}/${kind}`, {method:'POST', headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'}, body:JSON.stringify(body), lvSrc:'server:column-copy'}, 20000, env).catch(()=>null);
+      const txt=r?await r.clone().text().catch(()=>''):'';
+      if(r?.ok || /already exist|duplicate/i.test(txt)){ ok=true; break; }
+      err=`HTTP ${r?.status||0} ${txt.slice(0, 160)}`;
+      if(!r || r.status>=500) break;
+    }
+    if(ok){ sent++; await env.DB.prepare(`UPDATE nc_pending_columns SET sent_at=?, last_error='' WHERE id=?`).bind(new Date().toISOString(), row.id).run(); await ncMetaRefresh(env, `api/v2/meta/tables/${row.table_id}`).catch(()=>null); }
+    else await env.DB.prepare(`UPDATE nc_pending_columns SET tries=tries+1, last_error=? WHERE id=?`).bind(err, row.id).run();
+  }
+  return {sent, waiting:(results||[]).length-sent};
+}
+export {ncMetaServe as _ncMetaServe, ncColumnsFlush as _ncColumnsFlush};
+
+// The page a passthrough request came from ('page:travel-agency.html'), for the NocoDB call count.
+function ncPageSrc(request){
+  let f='';
+  try{ f=new URL(request.headers.get('Referer')||'').pathname.split('/').pop()||''; }catch(e){}
+  return 'page:'+(/^[\w.-]{1,60}$/.test(f)?f:'unknown');
+}
 async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
@@ -4477,6 +4606,10 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   const hasBody=!['GET','HEAD'].includes(method);
   let body=hasBody?await request.text():undefined;
   let unstampedBody=null;
+
+  // 6B: table layouts and column adds never wait on NocoDB (ncMetaServe below).
+  const metaRes=await ncMetaServe(env, request, upstreamPath, method, body, ctx).catch(e=>{ console.error('[nc-meta]', e?.message||e); return null; });
+  if(metaRes) return metaRes;
 
   // Per-user access control (User Management → module/lead-category permissions — see
   // renderUserProfileModal in dashboard.html). Every teammate sharing a client account writes
@@ -4725,7 +4858,7 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
     r=ldHit||await ncHttp(`${env.NOCODB_BASE}/${upstream}`, {
       method,
       headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
-      body
+      body, lvSrc:ncPageSrc(request)
     }, undefined, env);
   }catch(e){
     if(!copyable) throw e;
@@ -4758,7 +4891,7 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   // created on this base) → save the row as the dashboard sent it.
   if(!r.ok && unstampedBody!==null){
     body=unstampedBody;
-    r=await ncHttp(`${env.NOCODB_BASE}/${upstream}`, {method, headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'}, body}, undefined, env);
+    r=await ncHttp(`${env.NOCODB_BASE}/${upstream}`, {method, headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'}, body, lvSrc:ncPageSrc(request)}, undefined, env);
   }
   // NocoDB refused a lead edit with a server or database error — reads worked, writes failed with its
   // ERR_DATABASE_OP_FAILED on Edit Lead (2026-12-09). The edit is kept (D1 + the outbox that sends it
@@ -61624,7 +61757,38 @@ function d1GuardInstall(env){
   d1GuardFlush(env);
 }
 const _d1Isolate=Math.random().toString(36).slice(2, 10);
+let _ncUseFlushedAt=0;
+function ncUseFlush(env){
+  if(!ncUseSize() || !env?.MATRI_CACHE || Date.now()-_ncUseFlushedAt<60000) return;
+  _ncUseFlushedAt=Date.now();
+  const rows=ncUseTake(), key=`ncuse:${d1HourKey()}:${_d1Isolate}`;
+  (async()=>{
+    const cur=JSON.parse(await env.MATRI_CACHE.get(key).catch(()=>null)||'{}');
+    await env.MATRI_CACHE.put(key, JSON.stringify(ncUseMerge(cur, rows)), {expirationTtl:3*86400});
+  })().catch(()=>{});
+}
+// GET /admin/nc-usage?hours=24 — every kind of request still reaching NocoDB, all servers.
+async function handleAdminNcUsage(request, env, url){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  if(!env.MATRI_CACHE) return json({error:'KV (MATRI_CACHE) is not bound'}, 500);
+  _ncUseFlushedAt=0; ncUseFlush(env);
+  const hours=Math.max(1, Math.min(48, Number(url.searchParams.get('hours'))||24));
+  const maps=[];
+  for(let h=0; h<hours; h++){
+    const prefix=`ncuse:${d1HourKey(Date.now()-h*3600e3)}:`;
+    let cursor;
+    do{
+      const l=await env.MATRI_CACHE.list({prefix, cursor});
+      const vals=await Promise.all(l.keys.map(k=>env.MATRI_CACHE.get(k.name).catch(()=>null)));
+      for(const v of vals){ if(!v) continue; try{ maps.push(JSON.parse(v)); }catch(e){} }
+      cursor=l.list_complete?undefined:l.cursor;
+    }while(cursor);
+  }
+  const sum=ncUseSummary(maps);
+  return json({ok:true, hours, ...sum, rows:sum.rows.slice(0, 80)});
+}
 function d1GuardFlush(env){
+  ncUseFlush(env);
   const st=d1GuardStats();
   const add={retries:st.retries-_d1Sent.retries, gaveUp:st.gaveUp-_d1Sent.gaveUp};
   if((!add.retries && !add.gaveUp && !d1LoadSize()) || !env?.MATRI_CACHE || Date.now()-_d1FlushedAt<60000) return;
@@ -62325,6 +62489,7 @@ export default {
       else if(url.pathname==='/admin/nc-copy' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminNcCopy(request, env); }
       else if(url.pathname==='/admin/d1-load' && request.method==='GET'){ res=await handleAdminD1Load(request, env, url); }
       else if(url.pathname==='/admin/d1-tune' && request.method==='POST'){ res=await handleAdminD1Tune(request, env); }
+      else if(url.pathname==='/admin/nc-usage' && request.method==='GET'){ res=await handleAdminNcUsage(request, env, url); }
       else if((url.pathname==='/admin/backups' && (request.method==='GET'||request.method==='POST')) || (url.pathname==='/admin/backups/download' && request.method==='GET') || (url.pathname==='/admin/backups/restore' && request.method==='POST')){ res=await handleAdminBackups(request, env, url); }
       else if(url.pathname==='/admin/clients/delete' && request.method==='POST'){ res=await handleAdminClientDelete(request, env); }
       else if(url.pathname==='/admin/whatsapp/shared-accounts' && request.method==='GET'){ res=await handleAdminWaSharedAccounts(request, env); }
@@ -62812,6 +62977,8 @@ export default {
       ctx.waitUntil(airRunDueJobs(env).catch(e=>reportOpsError(env, 'airindia jobs', e)));
       // ⚡ Fast Ecom — copy steps for clients switching on, and D1 → NocoDB backup (ecom-d1.js).
       // 📦 Catalogue accounts not on D1 yet are switched on first, then copied by the same run.
+      // 6B: columns added while NocoDB couldn't take them → NocoDB, now it answers.
+      ctx.waitUntil(ncColumnsFlush(env).catch(e=>reportOpsError(env, 'column copy', e)));
       ctx.waitUntil(catalogueD1Sweep(env).catch(e=>reportOpsError(env, 'catalogue d1 sweep', e))
         .then(()=>moduleD1Sweep(env)).catch(e=>reportOpsError(env, 'module tables d1 sweep', e))
         .then(()=>ecRunCron(env, EC_DEPS)).catch(e=>reportOpsError(env, 'fast ecom cron', e)));

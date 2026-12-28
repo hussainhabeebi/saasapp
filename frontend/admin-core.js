@@ -894,6 +894,23 @@ function renderD1Load(body, d) {
   });
 }
 document.getElementById('cl-d1load').addEventListener('click', () => toolOpen('d1load'));
+// ── Still using NocoDB (Phase 6B) — every kind of request that still reaches NocoDB (worker
+// nc-usage.js), page or server, with how it ended. The aim is no page requests at all.
+toolDefine('ncusage', { title: 'Still using NocoDB', path: '/admin/nc-usage?hours=24', render: renderNcUsage,
+  stat: d => d.total && { level: d.total.page ? 'warn' : 'ok',
+    text: d.total.n ? `${Number(d.total.n).toLocaleString('en-GB')} in 24 h · ${Number(d.total.page).toLocaleString('en-GB')} from pages · ${Number(d.total.failed).toLocaleString('en-GB')} failed` : 'None in 24 h' } });
+function renderNcUsage(body, d) {
+  const n = (v) => Number(v || 0).toLocaleString('en-GB');
+  const t = d.total || {};
+  const rows = d.rows || [];
+  body.innerHTML = `
+    <div class="health-sum" id="ncu-summary"><span><b>${n(t.n)}</b> requests (24 h)</span><span><b>${n(t.page)}</b> from pages</span><span><b>${n(t.failed)}</b> failed</span></div>
+    <p class="muted small">"page:…" rows are what a client's screen still needs NocoDB for — those are the ones to move to D1. "server:…" rows are the Worker's own jobs (the nightly copy, backups, column copies).</p>
+    ${rows.length ? `<div style="overflow:auto"><table class="small" id="ncu-table" style="width:100%;border-collapse:collapse">
+      <thead><tr style="text-align:left"><th>From</th><th>Request</th><th style="text-align:right">Count</th><th style="text-align:right">Failed</th><th style="text-align:right">Avg ms</th><th>Last failure</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr style="border-top:1px solid var(--line,#e5e7eb)"><td>${escHtml(r.src)}</td><td style="font-family:monospace;font-size:11px;word-break:break-word">${escHtml(r.call)}</td><td style="text-align:right">${n(r.n)}</td><td style="text-align:right">${n(r.failed)}</td><td style="text-align:right">${n(r.avg_ms)}</td><td class="muted">${escHtml(r.last || '')}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nothing reached NocoDB in the last 24 hours.</p>'}`;
+}
+document.getElementById('cl-ncusage').addEventListener('click', () => toolOpen('ncusage'));
 toolDefine('backups', { title: 'Backups — leads to private storage (R2)', path: '/admin/backups', render: renderBackups,
   stat: d => d.settings && { level: !d.configured ? 'warn' : ({ ok: 'ok', warn: 'warn', fail: 'fail' })[d.health?.status] || '', text: !d.configured ? 'Storage not set up yet' : (d.runs || []).some(r => r.status === 'running') ? 'Backing up now…' : `${d.settings.auto ? 'Auto ' + d.settings.time + ' UAE' : 'Auto backup off'}${d.runs?.[0] ? ' · last ' + d.runs[0].day : ''}` } });
 function openBackupsModal(opts) { clearTimeout(_bkTimer); return toolOpen('backups', opts); }
