@@ -38,7 +38,7 @@ const TV_NAV=[
   {page:'travelhome', label:'Today', icon:'home'},
   'sep',
   {group:'Sales', icon:'target', items:[
-    ['leads','Inquiries'],['tvstatus','Status Board'],['tvquotes','Quotes & Itineraries'],
+    ['leads','Inquiries'],['tvstatus','Status Board'],['tvintel','Travel Intelligence'],['tvquotes','Quotes & Itineraries'],
   ]},
   {page:'chats', label:'Inbox', icon:'inbox', badge:'tvChatBadge'},
   'sep',
@@ -81,7 +81,7 @@ const TV_ICONS={
 function tvIcon(name){ return `<svg class="tv-ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${TV_ICONS[name]||''}</svg>`; }
 // Mobile "More" sheet: travel items shown above the regular ones.
 const TV_MORE=[
-  ['tvstatus','📌','Status Board'],
+  ['tvstatus','📌','Status Board'],['tvintel','🧠','Travel Intelligence'],
   ['profiles','👤','Travellers'],
   ['departures','📅','Departures'],['tvquotes','🗺️','Quotes'],['tvpackages','📦','Packages'],['tvpkgpro','📦','Travel Packages Pro'],
   ['tvvisa','🛂','Visa & Docs'],['tvumrah','🕌','Umrah'],['tvumrahops','🚌','Umrah & Visa Ops'],['tvlive','✈️','Live Flights'],
@@ -112,6 +112,7 @@ function tvCanSee(page){
     page='agency';
   }
   if(page==='travelhome'||page==='__classic') return true;
+  if(page==='tvintel'){ if(typeof xiEnabled!=='function'||!xiEnabled()) return false; page='leads'; } // optional: ⚙️ Travel Settings
   if(page==='tvstatus') page='leads'; // the status board is a view of the inquiries the user can already see
   if(!clientRecord||!myEmail||isAccountOwner()) return true;
   const mine=getTeamPermissions()[myEmail];
@@ -301,6 +302,11 @@ function tvEnsurePages(){
   if(!$id('pageDepartures')){
     const d=document.createElement('div'); d.className='page hidden'; d.id='pageDepartures';
     d.innerHTML='<div class="page-pad" id="tvDepBody"></div>';
+    pages.appendChild(d);
+  }
+  if(typeof xiEnabled==='function'&&xiEnabled()&&!$id('pageTvintel')){
+    const d=document.createElement('div'); d.className='page hidden'; d.id='pageTvintel';
+    d.innerHTML='<div class="page-pad" id="xiBody"></div>';
     pages.appendChild(d);
   }
   if(!$id('pageTvlive')){
@@ -591,6 +597,7 @@ function tvOnNavigate(page){
   try{ tvFinBar(page); }catch(e){}
   if(page==='travelhome'){ renderTravelHome(); tvRefreshTa(); }
   else if(page==='departures'){ renderDepartures(); tvRefreshTa(); }
+  else if(page==='tvintel'){ if(typeof renderTravelIntel==='function') renderTravelIntel(); }
   else if(page==='tvstatus'){ if(typeof renderTravelStatus==='function') renderTravelStatus(); }
   else if(page==='tvlive'){
     const f=$id('tvLiveFrame');
@@ -923,6 +930,7 @@ function renderTravelHomeScoped(){
       ${agency?kpi('Balance due ≤14d',dueSoon.length,tvFmtCur(tvSumByCur(dueSoon,b=>tvNum(b.sell_price)-tvNum(b.deposit))),"navigate('tvfinance')",dueSoon.length>0):''}
       ${agency?kpi('Sales this month',tvFmtCur(revenue),`margin ${tvFmtCur(margin)}`,"navigate('tvfinance')"):''}
     </div>
+    ${typeof xiHomeHtml==='function'?xiHomeHtml():''}
     ${typeof tvAnalyticsHtml==='function'?`<div class="card" style="margin-bottom:14px" id="tvAnalytics">${typeof tvaCachedHtml==='function'&&tvaCachedHtml(leads)||(typeof TVA_SKELETON!=='undefined'?TVA_SKELETON:'')}</div>`:''}
     ${typeof tiRenderCountries==='function'?`<div class="card" style="margin-bottom:14px${tiCountriesCached()?'':';display:none'}" id="tvCountryInsights">${tiCountriesCached()}</div>`:''}
     <div class="tv-grid">
@@ -953,6 +961,7 @@ function renderTravelHomeScoped(){
   if(typeof renderStaffPerformance==='function') renderStaffPerformance($id('tvStaffPerf'));
   if(typeof tvaBindTips==='function') tvaBindTips($id('tvAnalytics'));
   if(typeof tvaFillLater==='function') tvaFillLater(leads);
+  if(typeof xiFillHome==='function') xiFillHome(); // 🧠 Call now (travel-intel-ui.js), when on
   if(typeof tiRenderCountries==='function') tiRenderCountries({auto:true}); // 🌍 Enquiries by country (travel-insights-ui.js)
 }
 

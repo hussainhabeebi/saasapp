@@ -2873,6 +2873,32 @@ respects `WinProbabilityManual`, so a rep's own edit is never overwritten. This 
 a real trained model later without changing anything downstream — `Code · Prep lead` only cares
 that `sc.aiWinProbability` is a number.
 
+## 🧠 Travel Intelligence (optional) — `cloudflare-worker/travel-intel*.js`
+
+For travel agency accounts, **off by default**. The account owner or an admin turns it on in Live
+Agency → ⚙️ Travel Settings → 🧠 Travel Intelligence (`CLIENTS.travel_intel_enabled = 'Yes'`, options in
+`travel_intel_config`; both columns are made on the first save). While it is off there is no menu entry,
+card, request, scheduled work or database table, and customer links answer 404. Each part has its own switch.
+
+| Part | What it does |
+| --- | --- |
+| Call now | 0–100 score per open enquiry, with every reason shown |
+| Deal rescue | Why a quoted customer went quiet, options from your own packages and fares, a message to review |
+| Option page | `trip-options.html?t=…`: compare, family votes, choose, ask. The agent is alerted. Books and charges nothing |
+| Fare memory, price watch | Usual price range from your own trips, quotes and fares (from 8 prices); alert when one of your own offers reaches a target |
+| Trip guardian | Passport, balance and not-booked problems in the next 60 days |
+| Next trips | Past customers whose usual travel time is coming |
+| Demand, Results | Owner / admins: rising destinations, possible groups, lost reasons, booked rates, replies to messages |
+
+- **Where:** Sales → Travel Intelligence, Today → Call now, the enquiry profile, the Inbox contact panel.
+- **Messages:** sent only when a person presses Send, through the same send as Chats. Outside WhatsApp's
+  24-hour window only the approved template named in the settings can go out. An AI rewrite containing a price
+  that is not in the account's data is dropped and the standard message kept.
+- **Data:** D1 tables `int_*`, created on first use. Enquiries, trips, packages and fares are only read. The
+  15-minute cron refreshes each account that has it on, at most every 30 minutes; ↻ Refresh does it at once.
+- **Limits:** the newest 5,000 enquiries; chat reasons are recognised in English; visa notes are the ones you
+  type; prices come from your own data (no automatic supplier search, no flight-disruption feed).
+
 ## 🎯 Closing Mode (`cloudflare-worker/closing-mode.js`, 🔁 Follow-ups → 🎯 Closing)
 Takes over a lead once it has a price in front of it. **Off until the account switches it on**; with it
 off, nothing in the bot, the follow-up engines or the dashboard changes.

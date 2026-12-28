@@ -76,7 +76,7 @@ import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyO
 import {airAnswerLang,airAnswerLive,airAnswerQuestions,airAnswerSensitive,airAnswerWordings,airAnswersBlock,airCleanStyle,airLearnPrompt,airParseLearned,airParseStyle,airRankAnswers,airStylePrompt,AIR_ANSWER_LANGS,AIR_ANSWER_TTL_MS,AIR_STYLE_MIN_MESSAGES} from './airindia-learn.js';
 import {airOwnFaresText,AIR_PRICE_CAP,airPackagePick,airWithoutHome,airIsQuestionLike,airWithDestinations,airHumanNote,airTripSlots,airAskNeedRows,AIR_ASK_NEED_TEXT,AIR_ASK_NEED_GAP_MS,airBuildUnderstandPrompt,airFixFlightWords,airTravelAsk,airIsKnownCode,AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airIsGreetingOnly,airChatOngoing,airGreetBack,AIR_ONGOING_MS,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,airVisaUnlistedText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airIsChatReply,AIR_BACK_REF,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
-import {LT_PACKAGE_KINDS,ltPackageKindAsk,LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltTripPlaces,ltVisaMatchRows,LT_VISA_KINDS,ltVisaKindAsk,LT_MENU_MAX_ROWS} from './live-travel-wa-menu.js';
+import {ltFareRoute,LT_PACKAGE_KINDS,ltPackageKindAsk,LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltTripPlaces,ltVisaMatchRows,LT_VISA_KINDS,ltVisaKindAsk,LT_MENU_MAX_ROWS} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
 import {leadDocsParse,leadDocsSend} from './lead-docs.js';
 import {leadEmailParse,leadEmailRun,leadEmailSniff,leadEmailKeyValid,leadEmailFileName,LEAD_EMAIL_FILE_MAX,LEAD_EMAIL_TYPES} from './lead-email.js';
@@ -111,11 +111,12 @@ import {handleTravelAccounts,tfRunDaily,tfSetupBooks,tfInvoicePublic} from './tr
 import {handleKmc} from './kmc-trips.js';
 import {kmcOn,kmcHeld,kmcOnCustomerMessage,kmcOnCallSaved,kmcOnTagsAdded,kmcReopenLost,kmcTick,kmcTagOutcome,kmcManualHold,kmcCrmSettings,kmcDocClaim,kmcDocDone,kmcAlreadySent,kmcTraveller} from './kmc-crm.js';
 import {WA_WINDOW_MS,waInvoiceParams,waInvoiceText,waInvoiceMessage,waInvoiceTemplateState,WA_RECEIPT_TEMPLATE,waReceiptParams,WA_ITINERARY_TEMPLATE,waItineraryParams,WA_QUOTE_TEMPLATE,waQuoteParams,WA_INVOICE_TEMPLATE,waInvoiceTemplateNote} from './wa-invoice-template.js';
-import {handleTripFile} from './trip-file.js';
+import {handleTripFile,tpLogo} from './trip-file.js';
 import {tfChatScan,TF_CHAT_AI_PROMPT} from './travel-accounts-chat.js';
 import {tfLoadSettings as tfLoadSettingsForScan} from './travel-accounts.js';
 import {tiHandleRoute,tiSyncAllTravelClients} from './travel-insights-routes.js';
-import {tiRunDueFollowups} from './travel-insights.js';
+import {tiRunDueFollowups,tiFieldsFromLead,tiAirportCountry} from './travel-insights.js';
+import {xiHandleRoute,xiRunAll} from './travel-intel-routes.js';
 import {akPasswordLogin,akResetTargets,newResetCode,saveResetCode,takeResetCode,restoreResetCode,markPasswordReset,sessionBeforeReset} from './direct-login.js';
 import {vdIsHeardVoice,vdPromptBlock,vdMayStartCollector} from './voice-direct.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
@@ -26759,6 +26760,97 @@ export const TI_DEPS={
     return r&&(r.origin||r.destination)?r:null;
   }catch(e){ return null; } },
   bucket:env=>env.ECOM_CATEGORY_MEDIA||null,
+};
+// 🧠 Travel Intelligence (travel-intel*.js) — optional, off by default. It only reads enquiries, trips,
+// packages and fares; messages go out through the same send as the Chats page, when a person presses Send.
+const XI_LEAD_FIELDS=['Id','Name','Phone','Owner','Date','CreatedAt','Stage','Destination','OptOut','EnquiryType','TravelRoute','TravelTrips','TravelDates','TravelStatus','TravelStatusAt','TravelFollowUpAt','TravelLostReason','LastCustomerMsgAt','LastAgentMsgAt'];
+async function xiReadAll(env, table, where, {cap=3000, page=200, extra=''}={}){
+  const out=[];
+  for(let off=0; off<cap; off+=page){
+    const r=await ncFetch(env, `api/v2/tables/${table}/records?where=${where}&sort=-Id${extra}&limit=${page}&offset=${off}`);
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const list=(await r.json().catch(()=>({})))?.list||[];
+    out.push(...list);
+    if(list.length<page) break;
+  }
+  return out;
+}
+export const XI_DEPS={
+  json:(...a)=>json(...a), requireSession:(...a)=>requireSession(...a), getClientById:(...a)=>getClientById(...a),
+  isAdmin:(c,email)=>seesAllChannelLeads(c,email), seesAll:(c,email)=>seesAllChannelLeads(c,email),
+  saveClient:async (env, cid, fields)=>{ await ensureClientColumns(env, ['travel_intel_enabled','travel_intel_config'], {travel_intel_config:'LongText'}); await patchClientFields(env, cid, fields); },
+  // tiFieldsFromLead reads routes; an enquiry that only names a place ("Dubai", "UAE") is looked up here.
+  baseFacts:lead=>{
+    const f=tiFieldsFromLead({data:lead, stage:lead?.Stage, owner:lead?.Owner}, TI_DEPS);
+    if(!f.destination&&!f.dest_iso){ const p=XI_DEPS.place(lead?.Destination); if(p.to) f.destination=p.to; if(p.iso) f.dest_iso=p.iso; }
+    return f;
+  },
+  // The route reader needs two places, so the name is read as the far end of a route.
+  place:(name, from='')=>{
+    const t=String(name||'').trim(); if(!t) return {from:'', to:'', iso:''};
+    const r=(from&&TI_DEPS.routeCodes(`${from} to ${t}`))||TI_DEPS.routeCodes(`London to ${t}`)||TI_DEPS.routeCodes(`Dubai to ${t}`);
+    return r?.destination?{from:from?r.origin||'':'', to:r.guessed?'':r.destination, iso:tiAirportCountry(r.destination).iso}:{from:'', to:'', iso:''};
+  },
+  listLeads:async (env, cid, cap)=>{
+    await ensureLeadsColumns(env, XI_LEAD_FIELDS.filter(f=>!['Id','CreatedAt'].includes(f)));
+    return xiReadAll(env, DEFAULT_LEADS_TABLE, encodeURIComponent(`(ClientId,eq,${Number(cid)})`), {cap, page:500, extra:`&fields=${XI_LEAD_FIELDS.join(',')}`});
+  },
+  listTrips:async (env, c)=>{ const t=taResolveTable(c, 'bookings'); return t?xiReadAll(env, t, `(client_id,eq,${Number(c.Id)})`):[]; },
+  // What the agency can sell today: packages, Umrah groups, group fares and special fares — the same
+  // rows customers can be shown on WhatsApp (ltPortalRows drops inactive, sold-out and expired ones).
+  offers:async (env, c)=>{
+    const cid=Number(c.Id), out=[], cur=v=>{ const x=String(v||c.deal_currency||'').trim().toUpperCase(); return /^[A-Z]{3}$/.test(x)?x:''; }, d=v=>String(v||'').slice(0,10);
+    for(const [source,kind] of [['packages','packages'],['umrah','umrah_groups'],['group_fares','group_fares'],['special_fares','special_fares']]){
+      const t=taResolveTable(c, kind); if(!t) continue;
+      const rows=await xiReadAll(env, t, `(client_id,eq,${cid})`, {cap:400});
+      const live=new Map(ltPortalRows(source, rows).map(r=>[r.id, r]));
+      for(const r of rows){
+        const id=String(r.Id??r.id??''), row=live.get(id); if(!row) continue;
+        const fare=source==='group_fares'||source==='special_fares';
+        const price=Number(source==='packages'?(Number(r.sell_price)>0?r.sell_price:r.base_price):source==='umrah'?r.price_per_pax:r.fare_price)||0, currency=cur(r.currency);
+        if(!(price>0)||!currency) continue;
+        const way=fare?ltFareRoute(r):null, label=String(fare?way.to:source==='umrah'?'Umrah':r.destination||'').trim();
+        const place=XI_DEPS.place(label, fare?way.from:'');
+        let seats=null;
+        if(fare&&r.available_seats!=null&&r.available_seats!=='') seats=Number(r.available_seats)||0;
+        else if(source==='umrah'&&Number(r.seats)>0){ const p=engineParseJsonField(r.pilgrims, []); seats=Math.max(0, Number(r.seats)-(Array.isArray(p)?p.length:0)); }
+        out.push({src:fare?source:'package', id:(source==='umrah'?'u':'')+id, title:String(source==='packages'||source==='umrah'?r.name:row.title).slice(0,90), label:label.slice(0,60),
+          from:place.from, to:place.to, iso:source==='umrah'?'SA':place.iso, date:fare||source==='umrah'?d(r.departure_date):'', ret:fare||source==='umrah'?d(r.return_date):'',
+          price, currency, nights:Number(r.nights)||0, seats, note:[r.airline, r.baggage_allowance].filter(Boolean).join(' · ').slice(0,80)});
+      }
+    }
+    return out;
+  },
+  windowOpen:async (env, cid, leadId)=>{
+    const r=await env.DB.prepare(`SELECT MAX(ts) AS at FROM lead_messages WHERE client_id=? AND lead_id=? AND role='user'`).bind(Number(cid), Number(leadId)).first().catch(()=>null);
+    return !!(r?.at&&Date.now()-Date.parse(r.at)<WA_WINDOW_MS);
+  },
+  send:async (env, c, payload, {lead_id, text, template, lang})=>{
+    const fail=(status, message)=>{ throw Object.assign(new Error(message), {status}); };
+    const lead=await chatSendLoadLead(env, c.Id, lead_id); if(!lead) fail(404, 'Enquiry not found.');
+    if(lead.OptOut==='Yes') fail(400, 'This customer opted out of WhatsApp messages.');
+    const convId=lead.ConversationID||lead.ConversationId||lead.chatwoot_conv_id||'';
+    const access=await chatSendCheckAndClaim(env, c, payload, {leadId:lead.Id, convId}); if(!access.ok) fail(403, access.error);
+    if(await XI_DEPS.windowOpen(env, c.Id, lead.Id)){
+      if(!convId) fail(400, 'This enquiry has no WhatsApp chat yet. Open the chat and send it from there.');
+      try{ await chatSendTextCore(env, c, payload, {conv_id:convId, lead_id:lead.Id, text}); }
+      catch(e){ fail(502, waErrorJson(e)?.error||'WhatsApp did not accept the message.'); }
+      return {via:'chat'};
+    }
+    if(!template) fail(400, 'WhatsApp’s 24-hour window is closed for this customer. Add an approved template in Travel Settings → Travel Intelligence, or write from your own phone.');
+    const r=await fuaDeps(env).send(c, lead, {text:'', template, lang, session:false});
+    if(!r?.ok) fail(502, `WhatsApp did not accept the template “${template}”. Check that it is approved.`);
+    return {via:'template'};
+  },
+  generate:(env, c, system, user)=>taAiItineraryGenerator(env, c, 'travel-intel')(system, user, {maxOutputTokens:700, timeoutMs:25000}),
+  badPrice:(text, source)=>!!engineFindHallucinatedPrice(text, source),
+  notify:async (env, c, emails, {title, body, lead_id})=>{
+    const to=[...new Set(emails.filter(Boolean).map(e=>String(e).toLowerCase()))]; if(!to.length&&c.authentik_email) to.push(String(c.authentik_email).toLowerCase());
+    await engineBroadcastUpdate(env, c.Id, {type:'travel_followup_due', lead_id, title, body, assignee:to[0]||'', at:new Date().toISOString()}).catch(()=>{});
+    await KMC_CRM_DEPS.notify(env, c, to, {title, body, lead_id});
+  },
+  logo:c=>tpLogo(c.quote_logo_url),
+  rateLimit:(...a)=>checkRateLimit(...a), clientIp:r=>clientIp(r),
 };
 // Every minute: staff follow-ups that fell due → web push (Inbox Pro subscriptions), an in-app
 // toast over the realtime channel, and an email to whoever it is assigned to.
@@ -61830,6 +61922,8 @@ export default {
       // 🧾 Travel Insights (travel-insights*.js): customer code, phone country / Not Saved, route +
       // destination country, travel date, lowest fare, WhatsApp times, follow-ups, country analytics — D1 only.
       else if(url.pathname.startsWith('/travel-insights/')){ res=await tiHandleRoute(request,env,TI_DEPS,ctx); }
+      // 🧠 Travel Intelligence (travel-intel*.js) — optional; /travel-intel/public is the customer's option page.
+      else if(url.pathname.startsWith('/travel-intel/')){ res=await xiHandleRoute(request,env,XI_DEPS,ctx); }
       else if(url.pathname==='/travel-crm/numbers' && request.method==='GET'){ res=await handleTravelCrmNumbers(request,env); }
       else if(url.pathname==='/travel-crm/settings' && ['GET','PUT'].includes(request.method)){ res=await handleTravelCrmSettings(request,env); }
       else if(url.pathname==='/travel-crm/detect' && request.method==='POST'){ res=await handleTravelCrmDetect(request,env); }
@@ -62706,6 +62800,8 @@ export default {
       ctx.waitUntil(runTravelChatScanForAllClients(env).catch(e=>reportOpsError(env, 'travel chat scan', e)));
       // 🧾 Travel Insights — Fast Leads + WhatsApp messages + quotes → travel_enquiries (D1 → D1, incremental).
       ctx.waitUntil((async()=>tiSyncAllTravelClients(env, (await cmAll(env)).filter(c=>String(c.signup_status||'')!=='archived'), TI_DEPS))().catch(e=>reportOpsError(env, 'travel insights sync', e)));
+      // 🧠 Travel Intelligence — only accounts that switched it on (travel-intel-routes.js).
+      ctx.waitUntil((async()=>xiRunAll(env, await cmAll(env), XI_DEPS))().catch(e=>reportOpsError(env, 'travel intelligence', e)));
       // 🏔️ KMC: timer rules, due callback / follow-up reminders, failed-message notices (kmc-crm.js).
       ctx.waitUntil(runKmcCrmForAllClients(env).catch(e=>reportOpsError(env, 'kmc crm', e)));
       // 🧹 Cleaning: schedule, late alerts, missed visits, month-end drafts, payment reminders, daily summary (cleaning.js).

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Your trip options</title>
+<!-- 🔗 The customer's option page (🧠 Travel Intelligence). No login: a random token per page
+     (cloudflare-worker/travel-intel-routes.js → /travel-intel/public). Compare, let the family vote,
+     choose, ask. Choosing tells the agent; it books and charges nothing. -->
+<style>
+:root{--bg:#F6F7F9;--card:#fff;--ink:#14213D;--muted:#5B6577;--line:#E4E7EC;--accent:#0369A1;--green:#067647;--red:#B42318}
+@media (prefers-color-scheme:dark){:root{--bg:#0F1419;--card:#182028;--ink:#E8EDF2;--muted:#A3AEBD;--line:#2A3441;--green:#47CD89;--red:#F97066}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+.hero{border-top:5px solid var(--accent)}.brand{display:flex;align-items:center;gap:10px;margin-bottom:8px}.brand img{max-height:44px;max-width:120px;object-fit:contain}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:18px;margin:0}.muted{color:var(--muted);font-size:14px}
+.opt.on{border:2px solid var(--green)}.price{font-size:22px;font-weight:700;margin:6px 0 0}
+.tag{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:99px;border:1px solid var(--line);margin:0 5px 6px 0}.tag.b{background:var(--accent);border-color:var(--accent);color:#fff}
+button{font:inherit;font-weight:600;border-radius:10px;padding:11px 16px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}button.p{background:var(--accent);border-color:var(--accent);color:#fff}button:disabled{opacity:.6}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.row button{flex:1}
+input,textarea{font:inherit;width:100%;padding:11px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+.note{white-space:pre-line;margin-top:8px}ul{margin:8px 0 0;padding-left:18px}#msg{min-height:22px;font-weight:600}
+</style>
+</head>
+<body><main id="app"><div class="card muted">Loading your options…</div></main>
+<script>
+const W='https://leadvyne-api-proxy.leadvyne.workers.dev/travel-intel/public', t=new URLSearchParams(location.search).get('t')||'', app=document.getElementById('app');
+const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const money=(n,c)=>`${c} ${Number(n).toLocaleString('en-US',{maximumFractionDigits:2})}`, date=d=>d?new Date(d+'T00:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}):'';
+let P=null, me=''; try{ me=localStorage.getItem('lv_opt_name')||''; }catch(e){}
+async function api(body){ const r=await fetch(body?W:`${W}?seen=1&t=${encodeURIComponent(t)}`,body?{method:'POST',body:JSON.stringify({t,...body})}:{}), d=await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error||'Something went wrong. Please try again.'); P=d.page; }
+function draw(msg='',bad=false){
+  const p=P, off=p.expired; if(p.agency.accent) document.documentElement.style.setProperty('--accent',p.agency.accent);
+  document.title=`${p.title} · ${p.agency.name}`;
+  app.innerHTML=`<div class="card hero"><div class="brand">${p.agency.logo?`<img src="${esc(p.agency.logo)}" alt="">`:''}<div class="muted">${esc(p.agency.name)}</div></div><h1>${esc(p.title)}</h1><div class="muted">${p.name?`For ${esc(p.name)} · `:''}${p.pax} traveller${p.pax>1?'s':''}</div>
+    ${off?'<div style="color:var(--red);font-weight:600">These options have expired. Please ask your travel agent for new ones.</div>':`<div class="muted">Prices valid until ${esc(date(p.valid_until))}, if still available when you book.</div>`}${p.note?`<div class="note">${esc(p.note)}</div>`:''}</div>
+  ${p.options.map(o=>`<div class="card opt ${p.choice===o.id?'on':''}">${o.best?'<span class="tag b">Recommended</span>':''}${o.cheapest?'<span class="tag">Lowest price</span>':''}<h2>${esc(o.title)}</h2>${o.date?`<div class="muted">${esc(date(o.date))}${o.ret?' to '+esc(date(o.ret)):''}</div>`:''}
+    <div class="price">${esc(money(o.total,o.currency))}</div><div class="muted">total for ${p.pax} traveller${p.pax>1?'s':''}${o.per==='person'&&p.pax>1?` · ${esc(money(o.price,o.currency))} each`:''}</div>${o.extras.length?`<ul class="muted">${o.extras.map(e=>`<li>Includes ${esc(e.label)}: ${esc(money(e.price,o.currency))} each</li>`).join('')}</ul>`:''}${o.note?`<div class="note">${esc(o.note)}</div>`:''}
+    ${o.votes.length?`<div class="muted" style="margin-top:8px">👍 ${o.votes.map(esc).join(', ')}</div>`:''}
+    ${off?'':`<div class="row"><button class="p" data-c="${o.id}" ${p.choice===o.id?'disabled':''}>${p.choice===o.id?'✓ Chosen':'Choose this'}</button><button data-v="${o.id}">👍 Vote</button></div>`}</div>`).join('')}
+  ${p.documents?`<div class="card"><h2>🛂 Documents</h2><div class="note">${esc(p.documents)}</div></div>`:''}
+  ${off?'':`<div class="card"><div id="msg" role="status" style="color:var(${bad?'--red':'--green'})">${esc(msg)}</div><label class="muted" for="n">Your name (to vote)</label><input id="n" maxlength="40" value="${esc(me)}" autocomplete="given-name"><div style="height:10px"></div><label class="muted" for="q">Ask the agent a question</label><textarea id="q" rows="2" maxlength="400"></textarea><div class="row"><button id="ask">Send question</button><button id="share">Share with family</button></div><div class="muted" style="margin-top:10px">Choosing tells your agent what you like. It does not book or charge anything.</div></div>`}`;
+}
+app.addEventListener('click',async e=>{
+  const b=e.target.closest('button'); if(!b) return; const n=document.getElementById('n'), q=document.getElementById('q'); me=n.value.trim(); try{ localStorage.setItem('lv_opt_name',me); }catch(_){}
+  if(b.id==='share'){ try{ if(navigator.share) await navigator.share({title:P.title,url:location.href}); else{ await navigator.clipboard.writeText(location.href); draw('Link copied. Send it to your family.'); } }catch(_){} return; }
+  const body=b.dataset.c?{action:'choose',option_id:b.dataset.c}:b.dataset.v?{action:'vote',option_id:b.dataset.v}:b.id==='ask'?{action:'ask',text:q.value}:null; if(!body) return;
+  const typed=q.value; b.disabled=true;
+  try{ await api({...body,name:me}); draw(body.action==='choose'?'Thank you! Your agent has been told and will contact you.':body.action==='vote'?'Your vote is saved.':'Question sent. Your agent will reply on WhatsApp.'); }
+  catch(err){ draw(err.message,true); }
+  if(body.action!=='ask') document.getElementById('q').value=typed;
+  document.getElementById('msg').scrollIntoView({block:'center',behavior:'smooth'});
+});
+api().then(()=>draw(),e=>{ app.innerHTML=`<div class="card"><h1>Options not found</h1><div class="muted">${esc(e.message)} Please ask your travel agent for a new link.</div></div>`; });
+</script>
+</body>
+</html>
