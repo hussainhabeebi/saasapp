@@ -1218,6 +1218,7 @@ async function ncSharedDownCheck(env){
 }
 const ncFastFail=()=>new Response(JSON.stringify({msg:'NocoDB is not answering right now (circuit open) — try again shortly'}), {status:503, headers:{'Content-Type':'application/json'}});
 export const _ncHttpForTest=(...a)=>ncHttp(...a);
+const NC_LOCKED_RETRY_MS=[400, 1200, 2500];
 async function ncHttp(url, init={}, timeoutMs, env=null){
   await ncSharedDownCheck(env);
   const wasOpen=ncIsUnhealthy();
@@ -1228,9 +1229,18 @@ async function ncHttp(url, init={}, timeoutMs, env=null){
   const method=String(init.method||'GET');
   const ms=timeoutMs||(method.toUpperCase()==='GET'?NC_TIMEOUT_READ_MS:NC_TIMEOUT_WRITE_MS);
   try{
-    const r=await fetchWithTimeout(url, init, ms);
+    let r=await fetchWithTimeout(url, init, ms);
     // Any answer, even an error, means NocoDB is reachable: only waiting is what the breaker saves.
     ncMarkUp(env);
+    // NocoDB runs on SQLite: "The database is locked by another process or transaction" is another
+    // write holding the file for a moment. Tried again a few times before the error reaches anyone.
+    for(const wait of NC_LOCKED_RETRY_MS){
+      if(r.ok || (r.status!==400 && r.status<500)) break;
+      const txt=await r.clone().text().catch(()=>'');
+      if(!/database is locked|SQLITE_BUSY/i.test(txt)) break;
+      await new Promise(res=>setTimeout(res, wait));
+      r=await fetchWithTimeout(url, init, ms);
+    }
     return r;
   }
   catch(e){
@@ -15558,11 +15568,15 @@ async function handleCatalogueFastStore(request, env, ctx){
 async function catalogueD1Sweep(env, {perRun=10}={}){
   if(!env.DB) return 0;
   const {results}=await env.DB.prepare(`SELECT row_json FROM clients_mirror WHERE row_json LIKE '%ta_table_ids%' AND row_json LIKE '%"ta_enabled":"Yes"%'`).all().catch(()=>({results:[]}));
-  const known=new Set(((await env.DB.prepare(`SELECT DISTINCT client_id FROM ecom_d1_clients WHERE substr(kind,1,3)='ta_'`).all().catch(()=>({results:[]}))).results||[]).map(r=>String(r.client_id)));
+  // Per table, not per account: a table added to an account later (Visas, Cars, fares) moves to D1
+  // too — before, an account with any table on D1 was skipped and its newer tables stayed on NocoDB.
+  const known=new Set(((await env.DB.prepare(`SELECT client_id, kind FROM ecom_d1_clients WHERE substr(kind,1,3)='ta_'`).all().catch(()=>({results:[]}))).results||[]).map(r=>`${r.client_id}|${r.kind}`));
   let n=0;
   for(const row of results||[]){
     let c=null; try{ c=JSON.parse(row.row_json); }catch(e){}
-    if(!c?.Id || known.has(String(c.Id)) || c.ta_enabled!=='Yes' || !catalogueTables(c).length) continue;
+    if(!c?.Id || c.ta_enabled!=='Yes') continue;
+    const missing=catalogueTables(c).filter(t=>!known.has(`${c.Id}|${t.kind}`));
+    if(!missing.length) continue;
     await catalogueD1Enable(env, c, 'auto');
     if(++n>=perRun) break;
   }

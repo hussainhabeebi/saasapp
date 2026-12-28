@@ -377,8 +377,9 @@ export async function ecEnable(env, deps, clientId, kind, tableId, {by='', newCl
   _cache=null;
   // skipColumn (sign-in / signup, Phase 5C): no NocoDB call — the copy retries without the column.
   if(deps?.ensureColumn && !skipColumn) await deps.ensureColumn(env, tableId, 'fast_ecom_id').catch(()=>{});
-  if(!newClient) await ecCopyStep(env, deps, String(clientId), kind, {maxPages:5}).catch(e=>console.error('[fast-ecom] first copy step', e?.message||e));
-  return {ok:true, state:newClient?'on':'backfilling'};
+  let state=newClient?'on':'backfilling';
+  if(!newClient){ const r=await ecCopyStep(env, deps, String(clientId), kind, {maxPages:5}).catch(e=>{ console.error('[fast-ecom] first copy step', e?.message||e); return null; }); if(r?.state==='on') state='on'; }
+  return {ok:true, state};
 }
 export async function ecStatus(env, clientId){
   if(!await ecEnsure(env)) return {};
@@ -412,6 +413,15 @@ export async function ecCopyStep(env, deps, clientId, kind, {maxPages=COPY_PAGES
     }
     const d=await r.json().catch(()=>({}));
     const list=d?.list||[];
+    // Nothing of this account in NocoDB at all (every new / trial account): there is nothing to copy,
+    // so D1 takes over now. Waiting for two passes and the 15-minute cron left a new account's saves
+    // on NocoDB for that time — "database is locked" on its first Visa / package (2026-12-28).
+    if(pass===1 && offset===0 && !list.length && !d?.pageInfo?.totalRows){
+      await env.DB.prepare(`UPDATE ecom_d1_clients SET state='on', switched_at=?, copy_pass=2, copy_offset=0, copy_done_at=?, last_error='' WHERE client_id=? AND kind=?`)
+        .bind(new Date(now).toISOString(), new Date(now).toISOString(), String(clientId), kind).run();
+      _cache=null;
+      return {state:'on', empty:true};
+    }
     for(const rec of list) await upsertCopy(env, kind, st.table_id, rec, false, ded?String(clientId):null);
     offset+=list.length;
     const last=!list.length || list.length<COPY_PAGE || d?.pageInfo?.isLastPage;

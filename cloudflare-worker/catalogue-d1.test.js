@@ -170,3 +170,29 @@ test('accounts without the module are left alone; the sweep switches on accounts
   const kinds=env.DB.db.prepare(`SELECT client_id, kind FROM ecom_d1_clients ORDER BY kind`).all().map(r=>`${r.client_id}:${r.kind}`);
   assert.deepEqual(kinds, ['7:ta_packages', '7:ta_visas']);
 });
+
+test('a new account with nothing in NocoDB is on D1 the moment Catalogue opens — its first save never touches NocoDB', async ()=>{
+  nc.tp=nc.tp.filter(r=>String(r.client_id)!=='7');
+  await call('/catalogue/fast-store', {method:'POST'});
+  assert.equal((await call('/catalogue/fast-store')).data.status.packages.state, 'on');
+  down=true;   // NocoDB not answering at all
+  const created=await call('/nocodb/api/v2/tables/tp/records', {method:'POST', body:{name:'First package', client_id:'7'}});
+  assert.equal(created.status, 200);
+  assert.deepEqual((await list('tp')).data.list.map(p=>p.name), ['First package']);
+});
+
+test('NocoDB "database is locked" is tried again before any error reaches the user', async ()=>{
+  let locked=2, posts=0;
+  globalThis.fetch=async(url, init={})=>{
+    url=String(url);
+    if(!url.startsWith('https://nc.test')) return Response.json({}, {status:404});
+    if(url.includes('/tables/zz/records') && init.method==='POST'){
+      posts++;
+      if(locked-->0) return Response.json({msg:'The database is locked by another process or transaction.'}, {status:400});
+    }
+    return fakeNocodb(url, init);
+  };
+  const r=await call('/nocodb/api/v2/tables/zz/records', {method:'POST', body:{name:'x', client_id:'7'}});
+  assert.equal(r.status, 200);
+  assert.equal(posts, 3, 'two locked answers, then saved');
+});
