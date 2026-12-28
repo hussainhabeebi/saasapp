@@ -2395,12 +2395,11 @@ action, not just a notice:
   rule and this as the branded, always-on second touchpoint plus a record of what each customer
   was told and when.
 
-### Trial period
-New plan subscriptions (`POST /billing/checkout-subscription`) start with a 15-day free trial
-(`TRIAL_PERIOD_DAYS` in worker.js) before the first charge — Stripe owns the whole lifecycle from
-there (status starts `trialing`, already synced into `plan_status`; no charge until day 15). The
-`trial_will_end` email above is what tells the customer, ahead of time, exactly what they'll be
-charged and when — and gives them a one-click way to cancel first if they don't want to continue.
+### No trial at checkout
+Subscribing (Stripe or Razorpay) charges the first payment straight away. The free period is the 15
+days of AI Reply every new account gets from signup (`AI_FREE_DAYS` in ai-reply-access.js), so a
+second trial at checkout would double it. Subscriptions started before this change keep the trial
+they were given, and the `trialing` status and `trial_will_end` email above still work for them.
 
 ### Abandoned checkout recovery
 Both `handleBillingCheckoutSubscription` and `handleBillingCheckoutAddon` set
@@ -2654,10 +2653,8 @@ and AED for everyone else (`suggested_currency` on `/billing/portal/overview`).
 ### Customer flow
 - **Subscribe** → `POST /billing/razorpay/subscribe {plan_id}` creates a Razorpay subscription
   (notes carry `client_id`) and redirects to Razorpay's hosted AutoPay page (`short_url`).
-  - **Free trial:** a first-time subscriber gets `TRIAL_PERIOD_DAYS` (15), the same as Stripe, via
-    `start_at`. They approve the mandate now and the first charge happens when the trial ends. The
-    trial is given once per account (`razorpay_trial_used`) and never to an account that already
-    had a Stripe subscription.
+  - **No free trial:** the first charge happens when the mandate is approved (no `start_at` is
+    sent). `razorpay_trial_used` stays only as a record on accounts.
   - A link that was never approved is reused for the same plan. A different plan cancels the old
     link and starts a new one. The Billing page shows a "Finish setup" banner until it's approved.
   - Razorpay's hosted page doesn't redirect back, so the Billing page pulls

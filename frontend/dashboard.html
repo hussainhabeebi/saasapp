@@ -20428,7 +20428,7 @@ async function loadRzpPlans(){
   try{
     const r=await fetch(`${CONFIG.WORKER_BASE}/billing/razorpay/plans`,{headers:ncAuthHeaders()});
     const d=await r.json();
-    _rzpPlansCache=r.ok?{enabled:!!d.enabled, plans:d.plans||[], trial_days:d.trial_days||0}:{enabled:false, plans:[]};
+    _rzpPlansCache=r.ok?{enabled:!!d.enabled, plans:d.plans||[]}:{enabled:false, plans:[]};
   }catch(e){ _rzpPlansCache={enabled:false, plans:[]}; }
   return _rzpPlansCache;
 }
@@ -20439,10 +20439,9 @@ function billingPeriodLabel(period, n){
 function renderRzpPlanList(wrap, {switching=false}={}){
   const rzp=_rzpPlansCache;
   const pending=clientRecord.razorpay_status==='created'&&clientRecord.razorpay_short_url;
-  const trial=rzp.trial_days&&clientRecord.razorpay_trial_used!=='Yes'&&!clientRecord.stripe_subscription_id;
   wrap.innerHTML=(pending?`<div style="background:#FFF6E5;border:1px solid #F0D89B;border-radius:8px;padding:12px 14px;margin-bottom:10px;font-size:13px;color:#8A6416">
       ⏳ You started a subscription but haven't approved the AutoPay mandate yet. <a href="${escAttr(clientRecord.razorpay_short_url)}" target="_blank" rel="noopener" style="font-weight:700;color:inherit">Finish setup ↗</a> — or pick a plan below to start over.</div>`:'')
-    +(switching?'':`<div class="s-note" style="margin-bottom:8px">🇮🇳 Pay with UPI AutoPay, RuPay / Indian cards or net-banking (Razorpay).${trial?` <strong>${rzp.trial_days}-day free trial</strong> — nothing is charged until it ends.`:''}</div>`)
+    +(switching?'':`<div class="s-note" style="margin-bottom:8px">🇮🇳 Pay with UPI AutoPay, RuPay / Indian cards or net-banking (Razorpay).</div>`)
     +rzp.plans.map(p=>{
       const amount=((p.amount||0)/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
       return `<div class="card" style="padding:12px 14px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:10px">
