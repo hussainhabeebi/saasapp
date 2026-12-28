@@ -343,6 +343,27 @@ html.skin-t body{background:#F1F5F9;font-family:Inter,-apple-system,"Segoe UI",R
 .skin-t .send{background:#0F766E;border-radius:10px}
 .skin-t .window-bar{background:#FEF3C7;color:#92400E}.skin-t .window-bar button{background:#0F766E}
 .skin-t .empty-main{background:#F8FAFC;border-bottom-color:#0F766E}
+/* ── skin=hospitality: the Hospitality Inbox (chats-hospitality.js) in the Hospitality Skin's ivory, green and brass ── */
+html.skin-h{--wa:#1F6F4A;--wa-dark:#17543A;--wa-soft:#E4F1E8;--paper:#F8F4EC;--ink:#23302A;--muted:#6A6F66;--line:#E9E1D3;--header:#fff;--incoming:#fff}
+html.skin-h body{background:#F3EDE0;font-family:Inter,-apple-system,"Segoe UI",Roboto,sans-serif}
+.skin-h .side-top{background:#fff;border-bottom:1px solid var(--line)}.skin-h .side-title{font-weight:700;letter-spacing:-.01em}
+.skin-h .brand-avatar{border-radius:9px;background:linear-gradient(135deg,#1F6F4A,#1F6F4A)}
+.skin-h .searchbox{background:#F8F4EC;border:1px solid var(--line);border-radius:10px}
+.skin-h .pill{border-color:var(--line);color:var(--muted)}.skin-h .pill.active{background:#E4F1E8;color:#17543A;border-color:#1F6F4A;font-weight:600}
+.skin-h .contact:hover{background:#F8F4EC}.skin-h .contact.active{background:#EEF6F0;box-shadow:inset 3px 0 0 #1F6F4A}
+.skin-h .contact .info{border-bottom-color:#F3EDE0}.skin-h .unread .time{color:#1F6F4A}
+.skin-h .avatar{background:#E4F1E8;color:#17543A}
+.skin-h .chat-top{background:#fff;border-bottom:1px solid var(--line)}
+.skin-h .thread{background-image:none;background-color:#F8F4EC}
+.skin-h .bubble{box-shadow:none;border:1px solid var(--line)}.skin-h .bubble.out{background:#E6F3E9;border-color:#C5E0CD}
+.skin-h .bubble.tail::before{display:none}.skin-h .bubble.tail.in{border-top-left-radius:4px}.skin-h .bubble.tail.out{border-top-right-radius:4px}
+.skin-h .bubble a{color:#1F6F4A}.skin-h .quote{border-left-color:#1F6F4A}.skin-h .quote b{color:#17543A}
+.skin-h .day span{border:1px solid var(--line);box-shadow:none;border-radius:20px;font-weight:600}
+.skin-h .composer{background:#fff;border-top:1px solid var(--line)}.skin-h .input-wrap{border:1px solid var(--line);border-radius:12px;background:#fff}
+.skin-h .input-wrap:focus-within{border-color:#1F6F4A;box-shadow:0 0 0 3px #E4F1E8}
+.skin-h .send{background:#1F6F4A;border-radius:10px}
+.skin-h .window-bar{background:#FEF3C7;color:#92400E}.skin-h .window-bar button{background:#1F6F4A}
+.skin-h .empty-main{background:#F8F4EC;border-bottom-color:#1F6F4A}
 </style>
 </head>
 <body>
@@ -393,6 +414,9 @@ if(params.get('skin')==='commerce')document.documentElement.classList.add('skin-
 // skin=travel: travel agencies in the dashboard's travel workspace — the same 4-column inbox built
 // around the trip (chats-travel.js: trip on each chat, trip strip, travel folders and quick replies).
 if(params.get('skin')==='travel')document.documentElement.classList.add('skin-t');
+// skin=hospitality: the Hospitality Skin's Inbox (chats-hospitality.js: the guest's stay on each chat,
+// stay strip and folders, free stays to send, ready replies).
+if(params.get('skin')==='hospitality')document.documentElement.classList.add('skin-h');
 // This device keeps ~5 MB per site, shared with the store and Trips screens' own copies (lv_ecom_c1_*,
 // ta_snapshot_*, lv_tv_inbox1_*). When those filled it, Chats' instant-open copies (list, bootstrap,
 // session) silently failed to save and every open waited for the server. Chats' copies come first:
@@ -1078,6 +1102,8 @@ function renderContacts(){
 function updateTitle(){const n=V2?(counts2?.unread_by_channel?((counts2.unread_by_channel.whatsapp||0)+(counts2.unread_by_channel.instagram||0)):0):leads.filter(l=>l.ConvHistory&&l.ConvHistory!=='[]'&&visibleToMe(l)&&unread(l)).length;document.title=(n?`(${n}) `:'')+'Leadvyne · Chats'}
 let searchQ='',searchTimer=null;
 function queueSearch(q){if(q===searchQ)return;searchQ=q;clearTimeout(searchTimer);if(q.length<2){searchRows=null;return}searchTimer=setTimeout(async()=>{try{const d=await apiJson(WORKER+'/chats/v2/search?q='+encodeURIComponent(q));if(searchQ!==q)return;mergeRows(d.rows);searchRows=(d.rows||[]).map(r=>r.lead_id);renderContacts()}catch{}},250)}
+// One chat with a value the row can't draw must not blank the whole list: it gets a bare row.
+function plainRow(l,i,e){console.error('chat row',l?.Id,e);return `<div class="contact" style="top:${i*ROW}px" data-id="${esc(l?.Id)}" onclick="rowClick(event,'${esc(l?.Id)}')"><div class="avatar-wrap"><div class="avatar">?</div></div><div class="info"><div class="row1"><div class="name">${esc(String(l?.Name||l?.Phone||'Unknown'))}</div></div></div></div>`}
 function paintList(){
  const el=$('list');if(!el)return;
  const st=V2?views2[viewKey()]:null;
@@ -1088,7 +1114,7 @@ function paintList(){
  let inner=el.querySelector('.vlist');if(!inner||inner.querySelector('.skel')){el.innerHTML='<div class="vlist"></div>';inner=el.firstChild}
  inner.style.height=listItems.length*ROW+'px';
  const top=el.scrollTop,h=el.clientHeight||700,a=Math.max(0,Math.floor(top/ROW)-6),b=Math.min(listItems.length,Math.ceil((top+h)/ROW)+6);
- inner.innerHTML=listItems.slice(a,b).map((l,k)=>rowHtml(l,a+k)).join('');
+ inner.innerHTML=listItems.slice(a,b).map((l,k)=>{try{return rowHtml(l,a+k)}catch(e){return plainRow(l,a+k,e)}}).join('');
  tiChipsFor(listItems.slice(a,b));
  if(V2&&st&&!st.done&&top+h>listItems.length*ROW-ROW*8)loadView(true).catch(()=>{});
 }
@@ -3058,6 +3084,10 @@ window.addEventListener('message',async e=>{
 window.addEventListener('beforeunload',()=>{if(current&&$('msg'))saveDraft(current.Id,$('msg').value)});
 const EMOJI='😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 😉 😍 🥰 😘 😋 😜 🤪 🤗 🤔 🤐 😐 😏 😒 🙄 😬 😌 😔 😴 😷 🤒 🥳 😎 🤓 😕 😟 😮 😲 😳 🥺 😢 😭 😱 😤 😡 👍 👎 👌 ✌️ 🤞 🤝 👏 🙌 🙏 💪 👋 👉 👈 👆 👇 ☝️ ✋ ❤️ 🧡 💛 💚 💙 💜 🖤 💔 💯 ✅ ❌ ⚠️ ❓ ❗ 🔥 ⭐ 🌟 ✨ 🎉 🎊 🎁 🎂 💐 🌹 🌸 ☀️ 🌙 ⏰ 📅 📌 📍 📞 📱 💬 📷 🎥 🎤 📄 📎 💰 💵 💳 🛒 📦 🚚 🏠 🏢 🚗 ✈️ 🍽️ ☕ 🍰';
 $('list').addEventListener('scroll',()=>requestAnimationFrame(paintList),{passive:true});
+// Only the rows in view are drawn. Hidden (another page of the dashboard is open) the list measures 0
+// high at scroll 0; shown again the browser puts the old scroll position back without a scroll event,
+// so the rows drawn were for the top and the list looked empty. Draw again whenever its size changes.
+if(window.ResizeObserver)new ResizeObserver(()=>{if($('list').clientHeight)requestAnimationFrame(paintList)}).observe($('list'));
 $('list').addEventListener('contextmenu',e=>{const row=e.target.closest('.contact');if(!row||!V2)return;e.preventDefault();rowMenu(row.dataset.id,e.clientX,e.clientY)});
 {let lp=null;$('list').addEventListener('touchstart',e=>{const row=e.target.closest('.contact');if(!row||!V2)return;const p=e.touches[0];lp=setTimeout(()=>{lp=null;navigator.vibrate?.(15);rowMenu(row.dataset.id,p.clientX,p.clientY)},500)},{passive:true});['touchend','touchmove','touchcancel'].forEach(ev=>$('list').addEventListener(ev,()=>{clearTimeout(lp)},{passive:true}))}
 boot();
@@ -3076,5 +3106,6 @@ if('serviceWorker'in navigator){navigator.serviceWorker.register('sw.js').catch(
 <script src="kmc-docs.js?v=5"></script>
 <script src="kmc-quote.js?v=2"></script>
 <script src="chats-travel.js?v=13"></script>
+<script src="chats-hospitality.js?v=1"></script>
 </body>
 </html>
