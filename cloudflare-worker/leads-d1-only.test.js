@@ -205,3 +205,13 @@ test('a field list naming columns the leads table lacks is answered by D1 withou
   assert.deepEqual(Object.keys(d.list[0]).sort(), ['Id', 'Name']);
   assert.equal(nc.calls.filter(c=>c.path.includes('/records')).length, 0);
 });
+
+test('a column added while NocoDB could not take it (waiting to be sent) is kept on a lead save', async()=>{
+  db.exec(`CREATE TABLE IF NOT EXISTS nc_pending_columns (id INTEGER PRIMARY KEY AUTOINCREMENT, table_id TEXT NOT NULL, title TEXT NOT NULL, body_json TEXT NOT NULL, created_at TEXT NOT NULL, sent_at TEXT, tries INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '', UNIQUE(table_id, title))`);
+  db.prepare(`INSERT INTO nc_pending_columns (table_id, title, body_json, created_at) VALUES (?,?,?,?)`).run(T, 'VisaType', JSON.stringify({title:'VisaType', uidt:'SingleLineText'}), new Date().toISOString());
+  ldResetCaches();
+  const r=await send('PATCH', '', {Id:1, VisaType:'Tourist 30 days'});
+  assert.ok(r, 'answered by D1');
+  const got=await body(await send('GET', '/1'));
+  assert.equal(got.VisaType, 'Tourist 30 days');
+});

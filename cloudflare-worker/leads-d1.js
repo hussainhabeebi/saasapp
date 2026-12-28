@@ -108,7 +108,7 @@ export async function ldSetMode(env, on){
   _mode=null;
   return ldMode(env);
 }
-export function ldResetCaches(){ _dateReady=false; _counts.clear(); _mode=null; _modeAt=0; _revivedAt=Date.now(); _colsRetryAt=0; _colsLive=false; _ready=new WeakMap(); _clients=null; _clientsAt=0; _cols=null; _colsAt=0; _big=null; _bigAt=0; _dirty=false; _hasLocal=false; }
+export function ldResetCaches(){ _pendingCols=new Map(); _pendingAt=0; _dateReady=false; _counts.clear(); _mode=null; _modeAt=0; _revivedAt=Date.now(); _colsRetryAt=0; _colsLive=false; _ready=new WeakMap(); _clients=null; _clientsAt=0; _cols=null; _colsAt=0; _big=null; _bigAt=0; _dirty=false; _hasLocal=false; }
 export function ldTakeDirty(){ const d=_dirty; _dirty=false; return d; }
 
 // Columns added after the first release (ALTER fails harmlessly once the column exists).
@@ -162,7 +162,19 @@ export async function ldSavedColumns(env){
   try{ return JSON.parse((await env.DB.prepare(`SELECT json FROM leads_d1_cols WHERE k='leads'`).first())?.json||'[]').map(c=>c?.title).filter(Boolean); }
   catch(e){ return []; }
 }
+let _pendingCols=new Map(), _pendingAt=0;
+async function loadPendingCols(env, deps){
+  if(Date.now()-_pendingAt<60000) return;
+  _pendingAt=Date.now();
+  const {results}=await env.DB.prepare(`SELECT title, body_json FROM nc_pending_columns WHERE table_id=? AND sent_at IS NULL`).bind(deps.leadsTable).all().catch(()=>({results:[]}));
+  const next=new Map();
+  for(const r of results||[]){ let b={}; try{ b=JSON.parse(r.body_json); }catch(e){} next.set(r.title, String(b.uidt||'LongText')); }
+  const changed=[...next.keys()].some(k=>!_pendingCols.has(k));
+  _pendingCols=next;
+  if(changed && _cols) for(const [t, u] of next) if(!_cols.has(t)) _cols.set(t, {uidt:u, computed:false, system:false});
+}
 async function columns(env, deps, {optional=false}={}){
+  await loadPendingCols(env, deps).catch(()=>{});
   if(_cols && Date.now()-_colsAt<300000) return _cols;
   const live=(async()=>{
     try{
@@ -191,6 +203,9 @@ async function columns(env, deps, {optional=false}={}){
 function keepColumns(list, live){
   const m=new Map();
   for(const c of list||[]) if(c?.title) m.set(c.title, {uidt:String(c.uidt||''), computed:COMPUTED.has(String(c.uidt||'')), system:!!c.system});
+  // Columns added while NocoDB couldn't take them (worker.js nc_pending_columns, Phase 6B): D1
+  // already keeps the field, so saves and reads use it before NocoDB has it.
+  for(const [t, u] of _pendingCols) if(!m.has(t)) m.set(t, {uidt:u, computed:false, system:false});
   if(!m.size) return null;
   _cols=m; _colsAt=Date.now(); _colsLive=live;
   return m;
