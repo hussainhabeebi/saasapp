@@ -140,7 +140,7 @@ async function saveLead(l,patch,msg){
   try{
     for(const k of Object.keys(patch)) await ensureLeadCol(k);
     await ncPatch(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,{Id:Number(l.Id),...patch});
-    if(msg) toast(msg); return true;
+    tellInbox({sync:l.Id}); if(msg) toast(msg); return true;
   }catch(e){ Object.keys(l).forEach(k=>delete l[k]); Object.assign(l,before); render(); buildNav(); toast('Not saved: '+e.message,'err'); return false; }
 }
 
@@ -229,7 +229,7 @@ function openSkinPicker(){
 /* ═════════ Menu and pages ═════════ */
 const qsAuth=()=>`client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1&fcframe=1`;
 const MODULES={
-  inbox:      {label:'Inbox',               icon:'💬', src:()=>`chats.html?${qsAuth()}`, frame:'chats', perm:'chats'},
+  inbox:      {label:'Inbox',               icon:'💬', src:()=>`chats.html?${qsAuth()}&skin=hospitality`, frame:'chats', perm:'chats'},
   calendar:   {label:'Availability Calendar',icon:'🗓️', desk:'calendar'},
   rooms:      {label:'Stays & Rates',       icon:'🏡', desk:'rooms'},
   guests:     {label:'Guests',              icon:'🧳', desk:'guests'},
@@ -278,7 +278,7 @@ function go(p,o={}){
   if(!pageOn(p)) p='dashboard';
   const was=page, mod=MODULES[p]; page=p;
   if(was==='gensettings'&&p!==was) refreshAccount();
-  if(MODULES[was]?.desk&&!mod?.desk) refresh(true);   // a booking, rate or stay may have changed there
+  if(MODULES[was]?.desk&&!mod?.desk) refresh(true).then(()=>tellInbox({stays:true}));   // a booking, rate or stay may have changed there
   $('content').classList.toggle('framed',!!mod); $('content').scrollTop=0;
   document.querySelectorAll('.page').forEach(s=>s.classList.toggle('active',s.id===(mod?'page-frame':'page-'+p)));
   mod?showModule(p,o):PAGES[p].draw();
@@ -310,13 +310,28 @@ window.addEventListener('message',e=>{
   if(!Object.values(_frames).some(f=>f.contentWindow===e.source)) return;
   const d=e.data||{};
   if(d.source==='lv-chats'){
-    if(d.type==='ready') frameReady('chats'); else if(d.type==='openLead') openLead(d.leadId); else if(d.type==='home') go('dashboard'); else if(d.type==='menu') openMore();
+    if(d.type==='ready'){ if(!oldInbox()) frameReady('chats'); } else if(d.type==='openLead') openLead(d.leadId); else if(d.type==='home') go('dashboard'); else if(d.type==='menu') openMore();
     else if(d.type==='channels') go('gensettings',{sub:'channels'});
+    else if(d.type==='openBooking') fromChat(()=>bookingOf(d.id),()=>openBooking(d.id)); else if(d.type==='payBooking') fromChat(()=>bookingOf(d.id),()=>paymentForm(d.id));
+    else if(d.type==='stayDetails') fromChat(()=>findLead(d.leadId),()=>detailsForm(d.leadId));
+    else if(d.type==='newBooking') fromChat(()=>findLead(d.leadId),()=>{ if(d.option) FD={...FD,...d.stay,lead:Number(d.leadId)}; bookingForm({lead:findLead(d.leadId),option:d.option}); });
     else if(d.type==='lead_patch'){ const l=findLead(d.leadId); if(l&&d.patch){ Object.assign(l,d.patch); buildNav(); } }
   }else if(d.source==='lv-hospdesk'){
     if(d.type==='chat') openChat(d.leadId,d.phone); else if(d.type==='lead') openLead(d.leadId); else if(d.type==='crm') openClassic(d.page);
   }else if(d.type==='set:navigate') openClassic(d.page);
 });
+// Right after an update the service worker may still open the copy of chats.html kept on this device,
+// which does not know skin=hospitality. It is fetching the new one meanwhile: open it again, once.
+let _inboxRetried=false;
+function oldInbox(){
+  const f=_frames.chats; let old=false; try{ old=!f.contentDocument.documentElement.classList.contains('skin-h'); }catch(e){}
+  if(!old||_inboxRetried) return false;
+  _inboxRetried=true; setTimeout(()=>{ f.src=f.src; },1500); return true;
+}
+// Asked for by the Inbox (chats-hospitality.js). A guest or booking newer than this page's copy is fetched first.
+async function fromChat(has,run){ if(!has()) await refresh(true); has()?run():toast('Not found. It may belong to another teammate.','err'); }
+// The Inbox shows the same bookings and guest details: tell it when they change here.
+const tellInbox=m=>{ if(_ready.chats) tell('chats',{source:'lv-dashboard',...m}); };
 // A page of the classic dashboard asked for by an embedded page: ours when there is one.
 function openClassic(p){
   const own={home:'dashboard',leads:'pipeline',chats:'inbox',broadcast:'campaigns',accounting:'accounting'}[p];
@@ -592,7 +607,7 @@ function renderBookings(){
   searchBox('bfQ',v=>BF.q=v); $('bfU').onchange=e=>{ BF.unit=e.target.value; render(); };
 }
 // Read everything again after a change, so every figure on screen follows.
-async function reload(){ deskStale=true; try{ await loadAccounts(); }catch(e){ toast('Saved, but the list could not be refreshed: '+e.message,'warn'); } render(); buildNav(); }
+async function reload(){ deskStale=true; try{ await loadAccounts(); tellInbox({stays:true}); }catch(e){ toast('Saved, but the list could not be refreshed: '+e.message,'warn'); } render(); buildNav(); }
 function openBooking(id){
   const b=bookingOf(id); if(!b) return toast('Booking not found','err');
   const l=leadOf(b), m=b.money, kv=(a,v)=>`<div><span>${a}</span><b>${v}</b></div>`, chat=`data-id="${l?.Id||''}" data-phone="${esc(b.guest_phone||'')}"`, btn=(s,t,c='')=>`<button class="btn ${c}" data-act="status" data-id="${id}" data-s="${s}">${t}</button>`;

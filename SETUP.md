@@ -10483,6 +10483,12 @@ account: Leadvyne Admin → Edit client → **Custom dashboard → Hospitality S
   bot's handover (`human_handover`) is shown as "Details received".
 - **Find a Stay** uses the chat flow's own availability, prices and wording. Staff copy the options
   into the chat; nothing is sent by itself.
+- **Inbox** (`chats.html?skin=hospitality`, `chats-hospitality.js`): the 4-column inbox of the store and
+  travel skins, around the stay. Folders by stage (counted by the server) and by stay (arriving, staying,
+  balance due, on hold, left this week), the booking on each chat, a stay strip with ready replies, and a
+  guest column with stay details, bookings and **Find a stay**. Replies open in the review box; nothing is
+  sent until staff press Send. Booking, payment and stay-detail forms are the skin's own. Without the
+  Hospitality module the inbox works, without bookings. The classic dashboard's Chats is unchanged.
 - **Payments** (`/hospitality/skin/*`, `cloudflare-worker/hospitality-skin.js`) go to
   `hosp_suite_payments`, so the front desk shows the same balance. No migration. The owner or an admin
   can cancel a wrong entry: it stays listed as `void` and stops counting.
