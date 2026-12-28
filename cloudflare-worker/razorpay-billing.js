@@ -23,7 +23,7 @@ import {isolateOnce,onceForKey} from './isolate-once.js';
 //   { json, requireSession, requireAdminSession, getClientById, findClientByField,
 //     patchClientFields, ensureClientColumns, listAllClients(env)→[client],
 //     sendBillingEmail(env,{to,subject,heading,bodyHtml,ctaLabel,ctaUrl}), esc,
-//     planTiers (PLAN_TIERS), trialDays, stripeConfigured(env)→bool,
+//     planTiers (PLAN_TIERS), stripeConfigured(env)→bool,
 //     stripePlanPrices(env)→[{price_id,name,unit_amount,currency,interval,interval_count,metadata}],
 //     pingStripe(env)→{ok,error?}, pingNocodb(env)→{ok,error?}, appBaseUrl(env), webhookBase(env),
 //     cancelStripeSubscription(env, subId)→{ok,error?} }
@@ -358,8 +358,7 @@ async function subscribe(request, env, deps, payload){
       await rzpFetch(env, 'POST', `subscriptions/${c.razorpay_subscription_id}/cancel`, {cancel_at_cycle_end:0});
     }else return json({error:'You already have an active subscription — use Change plan instead.'}, 400);
   }
-  const nowSec=Math.floor(Date.now()/1000);
-  const trial=deps.trialDays>0 && c.razorpay_trial_used!=='Yes' && !c.stripe_subscription_id;
+  // No start_at: the first charge happens when the mandate is approved.
   const body={
     plan_id:plan.plan_id,
     total_count:RZP_TOTAL_COUNT[plan.period]||120,
@@ -368,13 +367,12 @@ async function subscribe(request, env, deps, payload){
     notes:{client_id:String(payload.cid), plan_tier:plan.plan_tier||'', source:'leadvyne'},
     notify_info:{notify_email:c.billing_email},
   };
-  if(trial) body.start_at=nowSec+deps.trialDays*86400;
   const {ok, data, error}=await rzpFetch(env, 'POST', 'subscriptions', body);
   if(!ok||!data?.id) return json({error:'Failed to start subscription: '+(error||'unknown error')}, 502);
   const switching=stripeLive(c);
   await rzpSyncSubscription(env, deps, payload.cid, data, {force:true, cancelAtCycleEnd:false, linkOnly:switching});
-  await logBillingEvent(env, {provider:'razorpay', event_type:switching?'checkout.started_switch_from_stripe':'checkout.started', client_id:payload.cid, object_id:data.id, amount:plan.amount, currency:plan.currency, status:data.status, note:`${plan.name}${trial?` · ${deps.trialDays}-day trial`:''}${switching?` · replacing Stripe ${c.stripe_subscription_id} (${c.plan_status})`:''}`});
-  return json({ok:true, url:data.short_url, subscription_id:data.id, trial_days:trial?deps.trialDays:0});
+  await logBillingEvent(env, {provider:'razorpay', event_type:switching?'checkout.started_switch_from_stripe':'checkout.started', client_id:payload.cid, object_id:data.id, amount:plan.amount, currency:plan.currency, status:data.status, note:`${plan.name}${switching?` · replacing Stripe ${c.stripe_subscription_id} (${c.plan_status})`:''}`});
+  return json({ok:true, url:data.short_url, subscription_id:data.id});
 }
 
 async function pullSubscription(env, deps, clientId){
@@ -687,7 +685,7 @@ export async function rzpHandleRoute(request, env, deps, url){
       if(!rzpConfigured(env)) return json({ok:true, enabled:false, plans:[]});
       const c=await deps.getClientById(env, payload.cid).catch(()=>null);
       const plans=rzpPlansForClient(await rzpListPlans(env, {activeOnly:true}), c);
-      return json({ok:true, enabled:plans.length>0, mode:rzpMode(env), trial_days:deps.trialDays, plans:plans.map(({stripe_price_id, active, sort_order, ...rest})=>rest)});
+      return json({ok:true, enabled:plans.length>0, mode:rzpMode(env), plans:plans.map(({stripe_price_id, active, sort_order, ...rest})=>rest)});
     }
     if(!rzpConfigured(env)) return json({error:'Razorpay is not configured on the server.'}, 500);
     if(p==='/billing/razorpay/subscribe' && m==='POST') return subscribe(request, env, deps, payload);

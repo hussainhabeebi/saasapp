@@ -58,7 +58,7 @@ function setup(){
     listAllClients:async()=>Object.values(clients),
     sendBillingEmail:async (env, mail)=>{ log.emails.push(mail); },
     esc:s=>String(s??''),
-    planTiers:PLAN_TIERS, trialDays:15,
+    planTiers:PLAN_TIERS,
     stripeConfigured:env=>!!env.STRIPE_SECRET_KEY,
     stripePlanPrices:async()=>[
       {price_id:'price_basic_inr', name:'Basic', unit_amount:99900, currency:'inr', interval:'month', interval_count:1, metadata:{}},
@@ -196,21 +196,19 @@ describe('customer subscription lifecycle', ()=>{
   beforeEach(async()=>{ setup(); await importPlans(); rzpCalls.length=0; });
   afterEach(()=>{ globalThis.fetch=realFetch; });
 
-  test('subscribe → 15-day trial, hosted link, client row linked', async()=>{
+  test('subscribe → no trial, hosted link, client row linked', async()=>{
     const plans=(await call('GET', '/billing/razorpay/plans', {auth:'acme'})).data;
     assert.equal(plans.enabled, true);
     assert.equal(plans.mode, 'test');
     const basic=plans.plans.find(p=>p.plan_tier==='basic');
-    const before=Math.floor(Date.now()/1000);
     const r=await call('POST', '/billing/razorpay/subscribe', {auth:'acme', body:{plan_id:basic.plan_id}});
     assert.equal(r.status, 200);
     assert.match(r.data.url, /^https:\/\/rzp\.io\/i\//);
-    assert.equal(r.data.trial_days, 15);
     const sent=rzpCalls.find(c=>c.path==='subscriptions').body;
     assert.equal(sent.plan_id, basic.plan_id);
     assert.equal(sent.total_count, RZP_TOTAL_COUNT.monthly);
     assert.equal(sent.notes.client_id, '7');
-    assert.ok(sent.start_at>=before+15*86400);
+    assert.equal(sent.start_at, undefined, 'charged when the mandate is approved');
     assert.equal(clients[7].billing_provider, 'razorpay');
     assert.equal(clients[7].razorpay_status, 'created');
     assert.equal(clients[7].plan_status, 'incomplete');
@@ -284,7 +282,6 @@ describe('customer subscription lifecycle', ()=>{
     Object.assign(clients[7], {stripe_subscription_id:'sub_stripe', stripe_customer_id:'cus_1', plan_status:'unpaid', plan_name:'price_x', plan_renews_at:'2026-11-13T00:00:00.000Z'});
     const r=await call('POST', '/billing/razorpay/subscribe', {auth:'acme', body:{plan_id:basic.plan_id}});
     assert.equal(r.status, 200);
-    assert.equal(r.data.trial_days, 0, 'no free trial when switching');
     assert.equal(rzpCalls.find(c=>c.path==='subscriptions').body.start_at, undefined);
     // Until approved, the Stripe subscription is untouched and still what the client row describes.
     assert.equal(clients[7].plan_status, 'unpaid');

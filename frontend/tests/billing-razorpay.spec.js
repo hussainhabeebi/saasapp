@@ -56,7 +56,7 @@ async function openBilling(page, record) {
 test('Indian customer sees the same plans via Razorpay and subscribes', async ({ page }) => {
   const calls = await stub(page, (p) => {
     if (p === '/billing/plans') return { json: { ok: true, plans: STRIPE_PLANS } };
-    if (p === '/billing/razorpay/plans') return { json: { ok: true, enabled: true, trial_days: 15, plans: RZP_PLANS } };
+    if (p === '/billing/razorpay/plans') return { json: { ok: true, enabled: true, plans: RZP_PLANS } };
     if (p === '/billing/razorpay/subscribe') return { json: { ok: true, url: 'https://rzp.io/i/abc', subscription_id: 'sub_1' } };
     if (p === '/billing/plan-status') return { json: { ok: true, plan_label: 'Legacy', is_legacy: true, limits: null, usage: { users: 1, channels: 1 }, modules: {} } };
     return null;
@@ -65,7 +65,7 @@ test('Indian customer sees the same plans via Razorpay and subscribes', async ({
   await openBilling(page, { Id: 7, authentik_email: 'owner@acme.in', billing_email: 'billing@acme.in' });
   const wrap = page.locator('#billingPricingTableWrap');
   await expect(wrap).toContainText('UPI AutoPay');
-  await expect(wrap).toContainText('15-day free trial');
+  await expect(wrap).not.toContainText('free trial');
   // One currency per customer: no toggle buttons, just the customer's currency (INR for India).
   await expect(page.locator('#billingNoPlan #billingCurrencyToggle button')).toHaveCount(0);
   await expect(page.locator('#billingNoPlan #billingCurrencyToggle')).toHaveText('INR');
@@ -205,8 +205,8 @@ test('failing Stripe customer gets a Switch to Razorpay option', async ({ page }
   const record = { Id: 7, authentik_email: 'owner@acme.in', billing_email: 'billing@acme.in', stripe_subscription_id: 'sub_s',
     stripe_customer_id: 'cus_1', plan_status: 'unpaid', plan_name: 'Basic', plan_renews_at: new Date(Date.now() + 27 * 86400000).toISOString() };
   const calls = await stub(page, (p) => {
-    if (p === '/billing/razorpay/plans') return { json: { ok: true, enabled: true, trial_days: 15, plans: RZP_PLANS } };
-    if (p === '/billing/razorpay/subscribe') return { json: { ok: true, url: 'https://rzp.io/i/sw', subscription_id: 'sub_r', trial_days: 0 } };
+    if (p === '/billing/razorpay/plans') return { json: { ok: true, enabled: true, plans: RZP_PLANS } };
+    if (p === '/billing/razorpay/subscribe') return { json: { ok: true, url: 'https://rzp.io/i/sw', subscription_id: 'sub_r' } };
     if (p === '/billing/plan-status') return { json: { ok: true, plan_label: 'Legacy', is_legacy: true, limits: null, usage: { users: 1, channels: 1 }, modules: {} } };
     return null;
   });

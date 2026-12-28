@@ -14570,12 +14570,8 @@ async function sweepAbandonedShopifyCheckouts(env){
    that sidesteps the recurring-mandate rules entirely for these purchases.
    Fulfillment (credits granted, voice enabled) is driven by metadata set on
    the Stripe Price/Product in the Dashboard, not hardcoded here. ── */
-// Every new plan subscription starts with a 15-day free trial before the first charge. Stripe
-// owns the whole lifecycle from here — status starts 'trialing' (already synced into plan_status
-// by syncSubscriptionFields), no charge happens until day 15, and Stripe fires
-// customer.subscription.trial_will_end 3 days before that first charge, which doubles as the RBI
-// pre-debit notice for it (see the trial_will_end handler in handleBillingWebhook below).
-const TRIAL_PERIOD_DAYS = 15;
+// No trial at checkout: the first charge happens when the customer subscribes. The free period is the
+// 15 days of AI Reply every new account gets from signup (AI_FREE_DAYS in ai-reply-access.js).
 
 const EMAIL_RE=/^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // 2-digit state code, 10-char PAN, entity number, 'Z', checksum character.
@@ -14724,7 +14720,7 @@ async function handleBillingCheckoutSubscription(request, env){
     // onto the Subscription itself once created).
     client_reference_id:String(payload.cid),
     metadata:{client_id:String(payload.cid)},
-    subscription_data:{trial_period_days:TRIAL_PERIOD_DAYS, metadata:{client_id:String(payload.cid)}},
+    subscription_data:{metadata:{client_id:String(payload.cid)}},
     // Lets a customer who abandons Checkout (e.g. drops off mid-3DS) resume from where they left
     // off via a link Stripe attaches to the expired Session — checkout.session.expired below emails
     // it. Confirmed supported for mode=subscription, not just one-time payments.
@@ -15121,6 +15117,7 @@ async function handleBillingWebhook(request, env){
     if(clientId && !await clientMovedToRazorpay(env, clientId)) await patchClientFields(env, clientId, {plan_status:'canceled'});
   }
 
+  // Only for subscriptions started before checkout trials were removed (or given one in Stripe).
   // Fires ~3 days before the trial converts to a paid subscription (Stripe's default lead time,
   // not configurable per-event) — this is the RBI pre-debit notice for that first charge, plus a
   // clear reminder that cancelling from the Portal (linked below) avoids the charge entirely.
@@ -15381,7 +15378,7 @@ const ACC_LEDGER_DEPS={
 };
 const RZP_DEPS={
   json, requireSession, requireAdminSession, getClientById, findClientByField, patchClientFields, ensureClientColumns,
-  listAllClients:listAllClientRecords, sendBillingEmail, esc, planTiers:PLAN_TIERS, trialDays:TRIAL_PERIOD_DAYS,
+  listAllClients:listAllClientRecords, sendBillingEmail, esc, planTiers:PLAN_TIERS,
   stripeConfigured:env=>!!env.STRIPE_SECRET_KEY, stripePlanPrices,
   pingStripe:async env=>{ const r=await stripeFetch(env, 'GET', 'prices', {limit:1}); return {ok:r.ok, error:r.ok?'':(r.data?.error?.message||`HTTP ${r.status}`)}; },
   pingNocodb:async env=>{ const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?limit=1`); return {ok:r.ok, error:r.ok?'':`HTTP ${r.status}`}; },
