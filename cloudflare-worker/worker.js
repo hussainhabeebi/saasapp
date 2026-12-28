@@ -15538,7 +15538,10 @@ function catalogueTables(c){
 async function catalogueD1Enable(env, c, by=''){
   const out={};
   for(const t of catalogueTables(c)){
-    const r=await ecEnable(env, EC_DEPS, String(c.Id), t.kind, t.tableId, {by}).catch(e=>({ok:false, error:e?.message||String(e)}));
+    let r=await ecEnable(env, EC_DEPS, String(c.Id), t.kind, t.tableId, {by}).catch(e=>({ok:false, error:e?.message||String(e)}));
+    // Still copying from an earlier start: a copy step now (an empty account, or NocoDB not answering,
+    // switches to D1 on the spot) instead of waiting for the 15-minute run.
+    if(r.ok && r.state==='backfilling'){ const s2=await ecCopyStep(env, EC_DEPS, String(c.Id), t.kind, {maxPages:3}).catch(()=>null); if(s2?.state==='on') r={...r, state:'on'}; }
     out[t.key]=r.ok?r.state:'off';
     if(!r.ok) console.error('[catalogue-d1] enable', c.Id, t.kind, r.error);
   }

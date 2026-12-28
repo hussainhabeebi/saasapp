@@ -196,3 +196,37 @@ test('NocoDB "database is locked" is tried again before any error reaches the us
   assert.equal(r.status, 200);
   assert.equal(posts, 3, 'two locked answers, then saved');
 });
+
+test('NocoDB completely down when Catalogue opens: D1 takes over at once; older NocoDB items are added later, never doubled', async ()=>{
+  const { cmPut, _resetClientsMirror }=await import('./clients-d1.js');
+  _resetClientsMirror();        // this test's fresh database
+  await cmPut(env, client(7));   // the Worker's copy of the account (what it reads with NocoDB down)
+  env.CLIENTS_D1_ONLY='1';       // as in production: the copy is trusted (one account here, under the usual 20)
+  down=true;
+  const dbg=await call('/catalogue/fast-store', {method:'POST'});   // opening Catalogue
+  assert.equal(dbg.data.status.packages.state, 'on');
+  assert.equal((await call('/catalogue/fast-store')).data.status.packages.state, 'on');
+  const created=await call('/nocodb/api/v2/tables/tp/records', {method:'POST', body:{name:'dubai city', client_id:'7'}});
+  assert.equal(created.status, 200, 'saved with NocoDB down');
+  assert.deepEqual((await list('tp')).data.list.map(p=>p.name), ['dubai city']);
+  // NocoDB back: its older item (Dubai 4N) joins; the D1 item's own NocoDB copy is not added twice.
+  down=false;
+  nc.tp.push({Id:900, client_id:'7', name:'dubai city', fast_ecom_id:Number(created.data.Id)});
+  const { ecLateCopyStep }=await import('./ecom-d1.js');
+  assert.equal((await ecLateCopyStep(env, deps, '7', 'ta_packages')).done, true);
+  _resetFastEcom();
+  assert.deepEqual((await list('tp')).data.list.map(p=>p.name).sort(), ['Dubai 4N', 'dubai city']);
+  assert.equal((await ecLateCopyStep(env, deps, '7', 'ta_packages')).done, true, 'finished: nothing more to do');
+});
+
+test('an account already stuck copying switches to D1 when Catalogue opens with NocoDB down', async ()=>{
+  await call('/catalogue/fast-store', {method:'POST'});                       // NocoDB up: copy started
+  assert.equal((await call('/catalogue/fast-store')).data.status.packages.state, 'backfilling');
+  env.DB.db.prepare(`UPDATE ecom_d1_clients SET copy_pass=1, copy_offset=0 WHERE client_id='7'`).run();   // as if it never got further
+  const { cmPut, _resetClientsMirror }=await import('./clients-d1.js');
+  _resetClientsMirror(); await cmPut(env, client(7)); env.CLIENTS_D1_ONLY='1';
+  down=true;
+  await call('/catalogue/fast-store', {method:'POST'});
+  assert.equal((await call('/catalogue/fast-store')).data.status.packages.state, 'on');
+  assert.equal((await call('/nocodb/api/v2/tables/tp/records', {method:'POST', body:{name:'Saved anyway', client_id:'7'}})).status, 200);
+});

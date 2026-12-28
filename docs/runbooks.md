@@ -246,5 +246,9 @@ finishes ("backfilling"), so saves made meanwhile go to NocoDB. Since 2026-12-28
   fares) move to D1 too.
 - Every Worker request to NocoDB retries "database is locked" / SQLITE_BUSY three times (0.4 s,
   1.2 s, 2.5 s) before the error is shown.
-An account that already has rows in NocoDB still needs NocoDB answering for its copy to finish —
-Admin → Tools → Module tables shows its state and last error.
+- 📦 Catalogue with NocoDB not answering when its copy would start (or an account stuck at the
+  start of its copy): D1 takes over at once (opening Catalogue runs a copy step), and `late_copy=1`
+  adds NocoDB's older rows in the background once it answers (15-minute cron, ecLateCopyStep) —
+  insert only: rows D1 has (same id, or a NocoDB copy of a D1 row via nocodb_id / fast_ecom_id)
+  are skipped, nothing is overwritten or deleted. Until then, older items of such an account don't
+  show. Admin → Tools → Module tables shows state and last error.

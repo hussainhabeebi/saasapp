@@ -57,7 +57,13 @@ export const EC_SCHEMA=[
   `CREATE INDEX IF NOT EXISTS idx_ecom_d1_outbox_row ON ecom_d1_outbox(kind, row_id, status)`,
   `CREATE TABLE IF NOT EXISTS ecom_d1_seq (kind TEXT PRIMARY KEY, next_id INTEGER NOT NULL)`,
 ];
-const _ready=isolateOnce(async env=>{ for(const s of EC_SCHEMA) await env.DB.prepare(s).run(); return true; });
+const _ready=isolateOnce(async env=>{
+  for(const s of EC_SCHEMA) await env.DB.prepare(s).run();
+  // late_copy: a table switched to D1 before its copy from NocoDB could start (NocoDB not answering)
+  // — the older NocoDB rows are added in the background later (ecLateCopyStep).
+  await env.DB.prepare(`ALTER TABLE ecom_d1_clients ADD COLUMN late_copy INTEGER NOT NULL DEFAULT 0`).run().catch(()=>{});
+  return true;
+});
 let _mode=null, _modeAt=0;
 // ── D1 only for module tables (Phase 5B) ─────────────────────────────────────────────────────────
 // 'on' (default): for an account whose table is on D1, a request D1 can't answer is refused (as
@@ -408,6 +414,15 @@ export async function ecCopyStep(env, deps, clientId, kind, {maxPages=COPY_PAGES
     const r=await deps.rawFetch(env, `api/v2/tables/${st.table_id}/records?${where}sort=Id&limit=${COPY_PAGE}&offset=${offset}`, {timeoutMs:20000});
     if(!r?.ok){
       const err=`NocoDB HTTP ${r?.status||0}`;
+      // 📦 Catalogue whose copy hasn't been able to start (NocoDB not answering): D1 takes over now,
+      // and whatever NocoDB holds is added once it answers again (ecLateCopyStep) — added only, never
+      // replacing or removing anything saved in D1. Saves no longer wait on NocoDB at all.
+      if(CATALOGUE.has(kind) && pass===1 && offset===0){
+        await env.DB.prepare(`UPDATE ecom_d1_clients SET state='on', switched_at=?, late_copy=1, copy_offset=0, last_error=? WHERE client_id=? AND kind=?`)
+          .bind(new Date(now).toISOString(), err+' — switched to D1, older rows copied when NocoDB answers', String(clientId), kind).run();
+        _cache=null;
+        return {state:'on', late:true, error:err};
+      }
       await env.DB.prepare(`UPDATE ecom_d1_clients SET copy_offset=?, last_error=? WHERE client_id=? AND kind=?`).bind(offset, err, String(clientId), kind).run();
       return {state:'backfilling', error:err};
     }
@@ -444,6 +459,42 @@ export async function ecCopyStep(env, deps, clientId, kind, {maxPages=COPY_PAGES
   await env.DB.prepare(`UPDATE ecom_d1_clients SET copy_offset=? WHERE client_id=? AND kind=?`).bind(offset, String(clientId), kind).run();
   return {state:'backfilling', offset};
 }
+// Older NocoDB rows of a table that went to D1 before its copy could run: added page by page, only
+// rows D1 doesn't have (by id, or as the NocoDB copy of a row made in D1) — never overwriting or
+// deleting. NocoDB still not answering → tried again on the next run.
+export async function ecLateCopyStep(env, deps, clientId, kind, {maxPages=10}={}){
+  const st=await env.DB.prepare(`SELECT * FROM ecom_d1_clients WHERE client_id=? AND kind=?`).bind(String(clientId), kind).first();
+  if(!st || st.state!=='on' || !Number(st.late_copy)) return {done:true};
+  let offset=Number(st.copy_offset)||0, added=0;
+  const ded=ecIsDedicated(kind);
+  for(let n=0; n<maxPages; n++){
+    const where=ded?'':`where=${encodeURIComponent(`(client_id,eq,${clientId})`)}&`;
+    const r=await deps.rawFetch(env, `api/v2/tables/${st.table_id}/records?${where}sort=Id&limit=${COPY_PAGE}&offset=${offset}`, {timeoutMs:20000});
+    if(!r?.ok){
+      await env.DB.prepare(`UPDATE ecom_d1_clients SET copy_offset=?, last_error=? WHERE client_id=? AND kind=?`).bind(offset, `late copy: NocoDB HTTP ${r?.status||0}`, String(clientId), kind).run();
+      return {done:false, error:r?.status||0, added};
+    }
+    const d=await r.json().catch(()=>({}));
+    const list=d?.list||[];
+    for(const rec of list){
+      const id=Number(rec.Id); if(!id || Number(rec.fast_ecom_id)) continue;   // a copy of a row made in D1
+      const mine=await env.DB.prepare(`SELECT 1 FROM ecom_d1_rows WHERE kind=? AND (id=? OR nocodb_id=?) LIMIT 1`).bind(kind, id, id).first();
+      if(mine) continue;
+      const t=nowIso(), row={...rec, CreatedAt:isoOf(rec.CreatedAt, t), UpdatedAt:isoOf(rec.UpdatedAt, t)};
+      await env.DB.prepare(`INSERT INTO ecom_d1_rows (kind, id, client_id, table_id, nocodb_id, data_json, created_at, updated_at, deleted) VALUES (?,?,?,?,?,?,?,?,0) ON CONFLICT(kind, id) DO NOTHING`)
+        .bind(kind, id, String(ded?clientId:(rec.client_id??clientId)), st.table_id, id, JSON.stringify(strip(row)), String(row.CreatedAt), String(row.UpdatedAt)).run();
+      added++;
+    }
+    offset+=list.length;
+    if(!list.length || list.length<COPY_PAGE || d?.pageInfo?.isLastPage){
+      await env.DB.prepare(`UPDATE ecom_d1_clients SET late_copy=0, copy_offset=?, copy_done_at=?, last_error='' WHERE client_id=? AND kind=?`).bind(offset, nowIso(), String(clientId), kind).run();
+      return {done:true, added};
+    }
+  }
+  await env.DB.prepare(`UPDATE ecom_d1_clients SET copy_offset=? WHERE client_id=? AND kind=?`).bind(offset, String(clientId), kind).run();
+  return {done:false, added};
+}
+
 async function listIds(env, deps, tableId, clientId){
   const ids=new Set(); let offset=0;
   for(let n=0; n<500; n++){
@@ -546,6 +597,11 @@ export async function ecRunCron(env, deps){
   for(const r of results||[]){
     try{ await ecCopyStep(env, deps, r.client_id, r.kind); }
     catch(e){ console.error('[fast-ecom] copy', r.client_id, r.kind, e?.message||e); }
+  }
+  const late=await env.DB.prepare(`SELECT client_id, kind FROM ecom_d1_clients WHERE state='on' AND late_copy=1 LIMIT 20`).all().catch(()=>({results:[]}));
+  for(const r of late.results||[]){
+    try{ await ecLateCopyStep(env, deps, r.client_id, r.kind); }
+    catch(e){ console.error('[fast-ecom] late copy', r.client_id, r.kind, e?.message||e); }
   }
   await drain(env, deps, {limit:200});
 }
