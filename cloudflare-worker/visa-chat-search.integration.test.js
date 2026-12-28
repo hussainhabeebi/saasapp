@@ -409,7 +409,7 @@ test('Airindia: the menu shows the agency\'s WhatsApp Menu rows (Travel Settings
   }finally{ globalThis.fetch=realFetch; }
 });
 
-test('Airindia: the menu splits visas into 🛂 Visit Visa and 🔄 Visa Change; each lists only its own', async()=>{
+test('Airindia: the menu splits visas into 🛂 Visa Services and 🔄 Visa Change; each lists only its own', async()=>{
   const { engineHandleAirIndia } = await import('./worker.js');
   const DB=new D1Database(),env={DB,SESSION_SIGNING_KEY:'integration-secret',NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5,AIRINDIA_MEDIA_GAP_MS:0},session=await token(env.SESSION_SIGNING_KEY);
   DB.db.exec(`CREATE TABLE attest_services (id INTEGER PRIMARY KEY, client_id INTEGER, name TEXT, service_type TEXT, country TEXT, fee REAL, currency TEXT, turnaround_time TEXT, required_docs TEXT, status TEXT)`);
@@ -434,12 +434,12 @@ test('Airindia: the menu splits visas into 🛂 Visit Visa and 🔄 Visa Change;
     await call('/live-travel/whatsapp-menu','PUT',{menu:{...cur.menu,enabled:true}});
     const phone='+919778600009',state={convId:'91',stage:'new'};
 
-    // The menu: two rows in place of 🛂 Visa Services.
+    // The menu: 🛂 Visa Services holds the visit visas, 🔄 Visa Change has its own row.
     let r=await engineHandleAirIndia(env,c,7,state,phone,'','menu','text');
     await r.turn.deliver();
     const rows=meta.at(-1).interactive.action.sections.flatMap(sec=>sec.rows);
     const visa=rows.filter(x=>x.id.startsWith('TMENU:visas'));
-    assert.deepEqual(visa.map(x=>[x.id,x.title,x.description]),[['TMENU:visas~visit','🛂 Visit Visa','2 options'],['TMENU:visas~change','🔄 Visa Change','2 options']]);
+    assert.deepEqual(visa.map(x=>[x.id,x.title,x.description]),[['TMENU:visas~visit','🛂 Visa Services','2 options'],['TMENU:visas~change','🔄 Visa Change','2 options']]);
 
     // 🛂 Visit Visa → only the visit visas.
     r=await engineHandleAirIndia(env,c,7,state,phone,'','TMENU:visas~visit','text');

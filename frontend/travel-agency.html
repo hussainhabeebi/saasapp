@@ -4621,13 +4621,19 @@ function renderTaGroupFares(){
   </div>`;
 }
 
+// 0 seats on an open fare = the bot treats it as sold out and never offers it.
+function taFareSeats(f){
+  const n=f.available_seats;
+  if(n===null||n===undefined||n==='')return 'seats not set';
+  return Number(n)<=0&&f.status!=='closed'?'<span style="color:#991B1B;font-weight:600">⚠ 0 seats — hidden from customers</span>':`${Number(n)} seats`;
+}
 function renderGroupFareRow(g){
   return `
   <div class="booking-row" onclick="openGroupFareModal('${g.Id}')">
     <div style="width:36px;height:36px;border-radius:10px;background:var(--accent-soft);color:var(--accent-ink);display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0">✈️</div>
     <div style="flex:1;min-width:0">
       <div style="font-weight:600;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(g.sector||'—')}</div>
-      <div style="font-size:11.5px;color:var(--muted);margin-top:2px">${esc(g.airline||'—')} ${esc(g.flight_number||'')} · ${esc(g.departure_date||'TBD')} · ${g.available_seats||0} seats</div>
+      <div style="font-size:11.5px;color:var(--muted);margin-top:2px">${esc(g.airline||'—')} ${esc(g.flight_number||'')} · ${esc(g.departure_date||'TBD')} · ${taFareSeats(g)}</div>
     </div>
     <div style="text-align:right;flex-shrink:0">
       <div style="font-family:var(--disp);font-size:14px;font-weight:700">${esc(g.currency||'AED')} ${(parseFloat(g.fare_price)||0).toLocaleString()}</div>
@@ -4646,7 +4652,7 @@ function openGroupFareModal(id){
   $id('gfFlightNumber').value=g.flight_number||''; $id('gfDepDate').value=g.departure_date||'';
   $id('gfDepTime').value=g.departure_time||''; $id('gfArrTime').value=g.arrival_time||'';
   $id('gfPrice').value=g.fare_price||''; $id('gfCurrency').value=g.currency||'AED';
-  $id('gfSeats').value=g.available_seats||''; $id('gfDeadline').value=g.booking_deadline||'';
+  $id('gfSeats').value=g.available_seats??''; $id('gfDeadline').value=g.booking_deadline||'';
   $id('gfBaggage').value=g.baggage_allowance||''; $id('gfCabinClass').value=g.cabin_class||'economy';
   $id('gfFareType').value=g.fare_type||'refundable'; $id('gfStatus').value=g.status||'available';
   $id('gfRemarks').value=g.remarks||'';
@@ -4657,7 +4663,7 @@ function openGroupFareModal(id){
 async function saveGroupFare(){
   const btn=$id('saveGroupFareBtn'),msg=$id('saveGroupFareMsg');
   btn.disabled=true;msg.textContent='';msg.className='save-msg';
-  const g={sector:$id('gfSector').value.trim(),airline:$id('gfAirline').value.trim(),flight_number:$id('gfFlightNumber').value.trim(),departure_date:$id('gfDepDate').value,departure_time:$id('gfDepTime').value,arrival_time:$id('gfArrTime').value,fare_price:parseFloat($id('gfPrice').value)||0,currency:$id('gfCurrency').value,available_seats:parseInt($id('gfSeats').value)||0,booking_deadline:$id('gfDeadline').value,baggage_allowance:$id('gfBaggage').value.trim(),cabin_class:$id('gfCabinClass').value,fare_type:$id('gfFareType').value,status:$id('gfStatus').value,remarks:$id('gfRemarks').value.trim()};
+  const g={sector:$id('gfSector').value.trim(),airline:$id('gfAirline').value.trim(),flight_number:$id('gfFlightNumber').value.trim(),departure_date:$id('gfDepDate').value,departure_time:$id('gfDepTime').value,arrival_time:$id('gfArrTime').value,fare_price:parseFloat($id('gfPrice').value)||0,currency:$id('gfCurrency').value,available_seats:$id('gfSeats').value.trim()===''?null:Math.max(0,parseInt($id('gfSeats').value)||0),booking_deadline:$id('gfDeadline').value,baggage_allowance:$id('gfBaggage').value.trim(),cabin_class:$id('gfCabinClass').value,fare_type:$id('gfFareType').value,status:$id('gfStatus').value,remarks:$id('gfRemarks').value.trim()};
   if(!g.sector){msg.textContent='Sector required';msg.className='save-msg err';btn.disabled=false;return;}
   {const err=taCollectMedia('gfMedia',g);if(err){msg.textContent=err;msg.className='save-msg err';btn.disabled=false;return;}}
   try{
@@ -4705,7 +4711,7 @@ function renderSpecialFareRow(s){
     <div style="width:36px;height:36px;border-radius:10px;background:var(--accent-soft);color:var(--accent-ink);display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0">🎟️</div>
     <div style="flex:1;min-width:0">
       <div style="font-weight:600;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.sector||'—')}</div>
-      <div style="font-size:11.5px;color:var(--muted);margin-top:2px">${esc(s.airline||'—')} ${esc(s.flight_number||'')} · ${esc(s.departure_date||'TBD')} · ${s.available_seats||0} seats</div>
+      <div style="font-size:11.5px;color:var(--muted);margin-top:2px">${esc(s.airline||'—')} ${esc(s.flight_number||'')} · ${esc(s.departure_date||'TBD')} · ${taFareSeats(s)}</div>
     </div>
     <div style="text-align:right;flex-shrink:0">
       <div style="font-family:var(--disp);font-size:14px;font-weight:700">${esc(s.currency||'AED')} ${(parseFloat(s.fare_price)||0).toLocaleString()}</div>
@@ -4726,7 +4732,7 @@ function openSpecialFareModal(id){
   $id('sfRetDate').value=s.return_date||''; $id('sfPrice').value=s.fare_price||'';
   $id('sfCurrency').value=s.currency||'AED'; $id('sfCabinClass').value=s.cabin_class||'economy';
   $id('sfBaggage').value=s.baggage_allowance||''; $id('sfFareType').value=s.fare_type||'refundable';
-  $id('sfSeats').value=s.available_seats||''; $id('sfDeadline').value=s.booking_deadline||'';
+  $id('sfSeats').value=s.available_seats??''; $id('sfDeadline').value=s.booking_deadline||'';
   $id('sfValidUntil').value=s.fare_valid_until||''; $id('sfStatus').value=s.status||'available';
   $id('sfRemarks').value=s.remarks||'';
   taFillMedia('sfMedia',s);
@@ -4736,7 +4742,7 @@ function openSpecialFareModal(id){
 async function saveSpecialFare(){
   const btn=$id('saveSpecialFareBtn'),msg=$id('saveSpecialFareMsg');
   btn.disabled=true;msg.textContent='';msg.className='save-msg';
-  const s={sector:$id('sfSector').value.trim(),from_city:$id('sfFrom').value.trim(),to_city:$id('sfTo').value.trim(),airline:$id('sfAirline').value.trim(),flight_number:$id('sfFlightNumber').value.trim(),departure_date:$id('sfDepDate').value,return_date:$id('sfRetDate').value,fare_price:parseFloat($id('sfPrice').value)||0,currency:$id('sfCurrency').value,cabin_class:$id('sfCabinClass').value,baggage_allowance:$id('sfBaggage').value.trim(),fare_type:$id('sfFareType').value,available_seats:parseInt($id('sfSeats').value)||0,booking_deadline:$id('sfDeadline').value,fare_valid_until:$id('sfValidUntil').value,status:$id('sfStatus').value,remarks:$id('sfRemarks').value.trim()};
+  const s={sector:$id('sfSector').value.trim(),from_city:$id('sfFrom').value.trim(),to_city:$id('sfTo').value.trim(),airline:$id('sfAirline').value.trim(),flight_number:$id('sfFlightNumber').value.trim(),departure_date:$id('sfDepDate').value,return_date:$id('sfRetDate').value,fare_price:parseFloat($id('sfPrice').value)||0,currency:$id('sfCurrency').value,cabin_class:$id('sfCabinClass').value,baggage_allowance:$id('sfBaggage').value.trim(),fare_type:$id('sfFareType').value,available_seats:$id('sfSeats').value.trim()===''?null:Math.max(0,parseInt($id('sfSeats').value)||0),booking_deadline:$id('sfDeadline').value,fare_valid_until:$id('sfValidUntil').value,status:$id('sfStatus').value,remarks:$id('sfRemarks').value.trim()};
   if(!s.sector){msg.textContent='Sector required';msg.className='save-msg err';btn.disabled=false;return;}
   {const err=taCollectMedia('sfMedia',s);if(err){msg.textContent=err;msg.className='save-msg err';btn.disabled=false;return;}}
   try{

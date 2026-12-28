@@ -1065,6 +1065,101 @@ describe('AI flight label', ()=>{
       assert.ok(!JSON.stringify(h.gemini.slice(g0)).includes('Hidden Island'));
     }finally{h.done();}
   });
+  test('menu: Farm Stays, Desert Safari and Dhow Cruise are their own rows, not one packages list', async()=>{
+    const {ltMenuLoad}=await import('./worker.js');
+    const P=[['DESERT SAFARI-35 AED','DUBAI',35],['FUJAIRAH DIBBA DHOW','DIBBA',110],['Ajman Farm Helio','Ajman',150,1],['MASAFI FARM STAY','MASAFI',150,1],['DESERT SAFARI-100 AED','DUBAI',100],['SALALAH NEW YEAR TRIP','SALALAH',999,4],['Dubai 4N with desert safari and dhow cruise','DUBAI',1500,4]]
+      .map(([name,destination,sell_price,nights],i)=>({Id:i+1,client_id:7,name,destination,sell_price,nights,currency:'AED',status:'active'}));
+    const h=await withPackages(P);
+    try{
+      await ltMenuLoad(h.env,7);
+      const save=items=>h.env.DB.prepare(`INSERT INTO live_travel_wa_menu (client_id,menu_json,updated_by,updated_at) VALUES (7,?,'t','t') ON CONFLICT(client_id) DO UPDATE SET menu_json=excluded.menu_json`).bind(JSON.stringify({enabled:true,items})).run();
+      const items=[{id:'flights',emoji:'✈️',title:'Live Flights',action:'flight_search'},{id:'packages',emoji:'🏝️',title:'Holiday Packages',action:'portal',source:'packages'},{id:'agent',emoji:'👤',title:'Talk to an Agent',action:'handover'}];
+      await save(items);
+      const rowsOf=async t=>{const m0=h.meta.length,r=await h.say(t);return {text:r.turn?.text||'',rows:h.lists(m0).flatMap(x=>x.action.sections.flatMap(q=>q.rows))};};
+      let m=await rowsOf('menu');
+      const pk=m.rows.filter(r=>r.id.startsWith('TMENU:packages'));
+      assert.deepEqual(pk.map(r=>[r.id,r.title,r.description]),[['TMENU:packages~farm','🏡 Farm Stays','2 options'],['TMENU:packages~safari','🐪 Desert Safari','2 options'],['TMENU:packages~dhow','⛵ Dhow Cruise','1 option'],['TMENU:packages~other','🏝️ Holiday Packages','2 options']]);
+      m=await rowsOf('TMENU:packages~farm');
+      assert.match(m.text,/^🏡 We have 2 farm stays/);
+      assert.deepEqual(m.rows.map(r=>r.title),['Ajman Farm Helio','MASAFI FARM STAY']);
+      assert.deepEqual((await rowsOf('TMENU:packages~safari')).rows.map(r=>r.title),['DESERT SAFARI-35 AED','DESERT SAFARI-100 AED']);
+      assert.match((await rowsOf('TMENU:packages~dhow')).text,/FUJAIRAH DIBBA DHOW/,'only one → its details');
+      // A multi-day holiday that includes a safari stays under Holiday Packages.
+      assert.deepEqual((await rowsOf('TMENU:packages~other')).rows.map(r=>r.id),['TPORTAL:packages:6','TPORTAL:packages:7']);
+      // Typed.
+      assert.match((await rowsOf('dhow cruise')).text,/FUJAIRAH DIBBA DHOW/);
+      assert.match((await rowsOf('packages')).text,/What are you looking for/);
+      // No room for three more rows (WhatsApp shows 10) → one row; its tap asks which.
+      await save([...items,...Array.from({length:6},(_,i)=>({id:`x${i}`,title:`Extra ${i}`,action:'ask'}))]);
+      m=await rowsOf('menu');
+      assert.equal(m.rows.length,9);
+      assert.ok(m.rows.some(r=>r.id==='TMENU:packages'));
+      m=await rowsOf('TMENU:packages');
+      assert.deepEqual(m.rows.map(r=>r.id),['farm','safari','dhow','other'].map(k=>`TPORTAL:packages:kind-${k}`));
+      assert.match((await rowsOf('TPORTAL:packages:kind-farm')).text,/2 farm stays/);
+    }finally{h.done();}
+  });
+  test('group and special fares: in the flight search and when typed', async()=>{
+    const day=n=>new Date(Date.now()+n*86400000).toISOString().slice(0,10);
+    const h=await quick({client:{ta_table_ids:'{"group_fares":"GF","special_fares":"SF"}',lt_airindia_match_language:false}}),inner=globalThis.fetch;
+    const T={GF:[{Id:1,sector:'CCJ-DXB',airline:'IX',flight_number:'343',departure_date:h.date,fare_price:450,currency:'AED',available_seats:9,status:'available'},
+        {Id:2,sector:'COK → DXB',airline:'EK',departure_date:day(20),fare_price:600,currency:'AED',available_seats:20,status:'available'},
+        {Id:3,sector:'CCJ-DXB',departure_date:h.date,fare_price:300,currency:'AED',available_seats:0,status:'available'}],
+      SF:[{Id:7,sector:'Offer',from_city:'Kozhikode',to_city:'Dubai',airline:'6E',departure_date:day(42),fare_price:399,currency:'AED',status:'available'},
+        {Id:8,sector:'Kochi - Doha',departure_date:day(30),fare_price:700,currency:'AED',status:'closed'}]};
+    globalThis.fetch=async(u,o)=>{const m=/tables\/(GF|SF)\/records/.exec(String(u));return m?Response.json({list:T[m[1]]}):inner(u,o);};
+    try{
+      await h.say('menu');
+      const ask=async t=>{const m0=h.meta.length,r=await h.say(t),l=h.lists(m0);return {text:r.turn?.text||'',route:r.turn?.route,lists:l,ids:l.flatMap(x=>x.action.sections.flatMap(q=>q.rows.map(y=>y.id)))};};
+      // Search with live fares: ours follow, the day asked first; sold out is left out.
+      let r=await ask(`CCJ to DXB ${h.date} 2 adults`);
+      assert.match(r.text,/2 flights/);
+      assert.deepEqual(r.ids.filter(x=>x.startsWith('TPORTAL')),['TPORTAL:group_fares:1','TPORTAL:special_fares:7']);
+      const own=h.meta.map(x=>x.body.interactive?.body?.text||'').find(x=>/also have/.test(x));
+      assert.match(own,/We also have 2 group & special fares for CCJ → DXB/);
+      assert.match(own,/IX 343 · AED 450 · 9 seats/);
+      // Tapped, by id or by title → its details.
+      assert.match((await ask('TPORTAL:group_fares:1')).text,/👥 \*CCJ-DXB\*[\s\S]*AED 450/);
+      // More travellers than seats → not offered.
+      r=await ask(`CCJ to DXB ${h.date} 9 adults 3 children`);
+      assert.ok(!r.ids.includes('TPORTAL:group_fares:1'));
+      // No live flights → ours alone, and the chat stays with the bot.
+      h.fares=[];
+      r=await ask(`CCJ to DXB ${h.date} 2 adults`);
+      assert.match(r.text,/We have 2 group & special fares/);
+      assert.notEqual(r.route,'human');
+      // Typed.
+      assert.match((await ask('any group fare from Kochi to Dubai?')).text,/COK → DXB/);
+      assert.match((await ask('series fare calicut to dubai')).text,/Kozhikode|Offer/);
+    }finally{h.done();}
+    const g=await quick({client:{ta_table_ids:'{"group_fares":"GF","special_fares":"SF"}',lt_airindia_match_language:false}}),inner2=globalThis.fetch;
+    globalThis.fetch=async(u,o)=>{const m=/tables\/(GF|SF)\/records/.exec(String(u));return m?Response.json({list:T[m[1]]}):inner2(u,o);};
+    try{
+      await g.say('menu');
+      const m0=g.meta.length,r=await g.say('group fares');
+      assert.deepEqual(g.lists(m0)[0].action.sections[0].rows.map(x=>x.id),['TPORTAL:group_fares:1','TPORTAL:group_fares:2']);
+      assert.match(r.turn.text,/2 group fares/);
+      // A route we have nothing for → the normal flight steps.
+      assert.match((await g.say('group fare delhi to london')).turn.text,/date/i);
+      const c0=g.gemini.length;await g.say('do you have something nice for my parents to travel');
+      assert.ok(g.gemini.length>c0&&/Group Fares/.test(g.gemini.at(-1)),'the AI knows them too');
+    }finally{g.done();}
+  });
+  test('Live Agency → Flight Search returns our own fares on the route', async()=>{
+    const h=await quick({client:{ta_table_ids:'{"group_fares":"GF"}'}}),inner=globalThis.fetch;
+    globalThis.fetch=async(u,o)=>{
+      if(/tables\/GF\/records/.test(String(u)))return Response.json({list:[{Id:1,sector:'CCJ-DXB',airline:'IX',departure_date:h.date,fare_price:450,currency:'AED',status:'available'},{Id:2,sector:'COK-DXB',departure_date:h.date,fare_price:1,currency:'AED'}]});
+      return inner(u,o);
+    };
+    h.fares=[]; // the suppliers have nothing: ours still show
+    try{
+      const r=await worker.fetch(new Request('https://worker.test/live-travel/search',{method:'POST',headers:{Authorization:`Bearer ${await token(h.env.SESSION_SIGNING_KEY)}`,'Content-Type':'application/json'},
+        body:JSON.stringify({trip_type:'one_way',origin:'CCJ',destination:'DXB',departure_date:h.date,adults:1,cabin:'economy'})}),h.env,{waitUntil(){}});
+      const d=await r.json();
+      assert.equal(r.status,200,JSON.stringify(d));
+      assert.deepEqual(d.own_fares.map(f=>[f.source,f.id,f.description]),[['group_fares','1','IX · AED 450']]);
+    }finally{h.done();}
+  });
   test('nothing listed → "our team will connect with you", not silence and not the flight question', async()=>{
     const h=await quick({client:{lt_airindia_match_language:false}});
     try{
