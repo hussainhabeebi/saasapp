@@ -31,6 +31,7 @@ const FLOW_NAMES={'':'Default',flyindo:'Flyindo',greeting:'Greetings only',resor
 let sessionToken=localStorage.getItem('lv_session')||'';
 let myEmail=(localStorage.getItem('lv_me_email')||'').toLowerCase();
 let clientId='', clientRecord=null, leadCols=new Set(), leads=[], trips=[], tripsErr='';
+let GOT={};                                     // what has arrived: leads, trips. Until then a number shows as …
 let FL=null, REP=null;                          // the chat style, and the bot's last 7 days
 let page='dashboard';
 const PF={q:'',mine:false,stage:''};
@@ -83,7 +84,7 @@ function staffName(e){
 }
 
 /* ═════════ Enquiries (LEADS) ═════════ */
-const LEAD_FIELDS=['Id','Name','Phone','Owner','SharedWith','Date','CreatedAt','LastMsgAt','LastCustomerMsgAt','Stage','QualAnswers','CallLog','Destination','TravelRoute','ServiceCategory','ReminderDate','TravelStatus','TravelStatusAt','TravelStatusBy','TravelStatusLog','TravelFollowUpAt','TravelLostReason','Handover','HandoverAt'];
+const LEAD_FIELDS=['Id','Name','Phone','Owner','SharedWith','Date','CreatedAt','UpdatedAt','LastMsgAt','LastCustomerMsgAt','Stage','QualAnswers','CallLog','Destination','TravelRoute','ServiceCategory','ReminderDate','TravelStatus','TravelStatusAt','TravelStatusBy','TravelFollowUpAt','TravelLostReason','Handover','HandoverAt'];
 const LONG=['TravelStatusLog'];
 async function loadLeadCols(){ const m=await ncGet(`${NC}/api/v2/meta/tables/${LEADS_TABLE}`); leadCols=new Set((m.columns||[]).map(c=>c.title)); }
 async function ensureLeadCol(name){
@@ -91,15 +92,34 @@ async function ensureLeadCol(name){
   try{ await ncPost(`${NC}/api/v2/meta/tables/${LEADS_TABLE}/columns`,{column_name:name,title:name,uidt:LONG.includes(name)?'LongText':'SingleLineText'}); leadCols.add(name); }
   catch(e){ await loadLeadCols(); if(!leadCols.has(name)) throw e; }
 }
+const leadsUrl=x=>`${NC}/api/v2/tables/${LEADS_TABLE}/records?${new URLSearchParams({where:`(ClientId,eq,${clientId})`,fields:LEAD_FIELDS.filter(f=>leadCols.has(f)).join(','),...x})}`;
+const mineOnly=list=>seesAll()?list:list.filter(l=>{ const o=lc(l.Owner); return !o||o===myEmail||lc(l.SharedWith).includes(myEmail); });
+const newest=list=>list.reduce((m,l)=>String(l.UpdatedAt||'')>m?String(l.UpdatedAt):m,'');
+let _fullAt=0, _newest='';
+// Every enquiry, two pages at a time.
 async function loadLeads(){
   if(!leadCols.size) await loadLeadCols();
-  const out=[];
-  for(let pg=0; pg<15; pg++){
-    const qs=new URLSearchParams({where:`(ClientId,eq,${clientId})`,limit:'1000',offset:String(pg*1000),sort:'-Id',fields:LEAD_FIELDS.filter(f=>leadCols.has(f)).join(',')});
-    const l=(await ncGet(`${NC}/api/v2/tables/${LEADS_TABLE}/records?${qs}`)).list||[]; out.push(...l);
-    if(l.length<1000) break;
+  const out=[], one=async pg=>(await ncGet(leadsUrl({limit:'1000',offset:String(pg*1000),sort:'-Id'}))).list||[];
+  for(let pg=0; pg<16; pg+=2){
+    const [a,b]=await Promise.allSettled([one(pg),one(pg+1)]);
+    if(a.status==='rejected') throw a.reason;
+    out.push(...a.value); if(a.value.length<1000) break;            // no second page: the server may answer it with an error
+    if(b.status==='rejected') throw b.reason;
+    out.push(...b.value); if(b.value.length<1000) break;
   }
-  return seesAll()?out:out.filter(l=>{ const o=lc(l.Owner); return !o||o===myEmail||lc(l.SharedWith).includes(myEmail); });
+  _fullAt=Date.now(); _newest=newest(out);
+  return mineOnly([...new Map(out.map(l=>[Number(l.Id),l])).values()]);   // one that moved between the pages is in both
+}
+// The regular refresh asks only for what changed; everything again every 10 minutes (deleted ones go),
+// or when more changed than one page holds.
+async function loadChanged(){
+  if(!_newest||Date.now()-_fullAt>10*60e3||!leadCols.has('UpdatedAt')) return loadLeads();
+  const d=(await ncGet(leadsUrl({limit:'150',sort:'-UpdatedAt'}))).list||[];
+  if(d.length>=150&&String(d.at(-1).UpdatedAt||'')>_newest) return loadLeads();
+  const n=newest(d); if(n>_newest) _newest=n;
+  const by=new Map(leads.map(l=>[Number(l.Id),l])), keep=new Set(mineOnly(d));
+  d.forEach(l=>keep.has(l)?by.set(Number(l.Id),l):by.delete(Number(l.Id)));
+  return [...by.values()].sort((a,b)=>b.Id-a.Id);
 }
 const findLead=id=>leads.find(l=>Number(l.Id)===Number(id));
 const isIg=l=>String(l?.Phone||'').startsWith('ig:');
@@ -138,13 +158,22 @@ function tripOf(l){
   return {from,to,route:from&&to?`${from} → ${to}`:String(l?.TravelRoute||'').trim()||to, date:g('travel_date')||g('travel_month'), back:g('return_date'), pax, topic:String(l?.ServiceCategory||'').trim()};
 }
 const tripLine=t=>[t.route,t.date?(fmtShort(t.date)||t.date)+(t.back?` – ${fmtShort(t.back)||t.back}`:''):'',t.pax?`${t.pax} pax`:'',t.topic].filter(Boolean).join(' · ');
-async function saveLead(l,patch,msg){
-  const before={...l}; Object.assign(l,patch); render(); buildNav();
+let _saving=0, _savedAt=0;
+// log: a status change. The history is read just before it is saved: it is too big to keep for every
+// enquiry, and a teammate may have added to it.
+async function saveLead(l,patch,msg,log){
+  const before={...l}; Object.assign(l,patch); render(); buildNav(); _saving++;
   try{
+    if(log){
+      const row=leadCols.has('TravelStatusLog')?((await ncGet(`${NC}/api/v2/tables/${LEADS_TABLE}/records?${new URLSearchParams({where:`(ClientId,eq,${clientId})~and(Id,eq,${Number(l.Id)})`,limit:'1',fields:'Id,TravelStatusLog'})}`)).list||[]).find(x=>Number(x.Id)===Number(l.Id)):{};
+      if(!row) throw new Error('This enquiry was not found');
+      const was=parseJSON(row.TravelStatusLog,[]); patch={...patch,TravelStatusLog:JSON.stringify([log,...(Array.isArray(was)?was:[])].slice(0,200))};
+    }
     for(const k of Object.keys(patch)) await ensureLeadCol(k);
     await ncPatch(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,{Id:Number(l.Id),...patch});
     if(_ready.chats) tell('chats',{source:'lv-dashboard',leadPatch:{leadId:l.Id,patch}}); if(msg) toast(msg); return true;
   }catch(e){ Object.keys(l).forEach(k=>delete l[k]); Object.assign(l,before); render(); buildNav(); toast('Not saved: '+e.message,'err'); return false; }
+  finally{ _saving--; _savedAt=Date.now(); saveSnapSoon(); }
 }
 
 /* ═════════ Trips (Trips & Bookings) ═════════ */
@@ -176,41 +205,81 @@ async function loadFlow(){
   FL=await api(WORKER+'/live-travel/travel-settings');
   REP=FL.lt_chat_style==='airindia'?await api(WORKER+'/live-travel/airindia/report?days=7').catch(()=>null):null;
 }
-async function loadAll(){
-  const [l,t,f]=await Promise.allSettled([loadLeads(), loadTrips(), isTravel()?loadFlow():Promise.resolve()]);
-  if(l.status==='fulfilled') leads=l.value;
-  if(t.status==='fulfilled'){ trips=t.value; tripsErr=''; } else tripsErr=t.reason?.message||'error';
-  return [[l,'enquiries'],[t,'trips'],[f,'chat style']].filter(([r])=>r.status==='rejected').map(([r,n])=>`${n} (${esc(r.reason?.message||'error')})`);
+// Each part is shown as it arrives; nothing waits for the slowest one. → the parts that failed.
+async function loadAll(full){
+  const put=(k,v,set)=>{ const same=GOT[k]&&JSON.stringify(v[0])===JSON.stringify(v[1]); GOT[k]=true; if(!same){ set(); redraw(); } };
+  const L=async()=>{ let at, l; for(let i=0;i<3;i++){ at=Date.now(); l=await (full?loadLeads():loadChanged()); if(!_saving&&_savedAt<at) break; }   // an answer from before a save is asked again
+    if(!_saving&&_savedAt<at) put('leads',[leads,l],()=>{ leads=l; }); };
+  const T=async()=>{ try{ const t=await loadTrips(); if(tripsErr) GOT.trips=false; tripsErr=''; put('trips',[trips,t],()=>{ trips=t; }); }catch(e){ if(!GOT.trips) tripsErr=e.message||'error'; redraw(); throw e; } };
+  const F=async()=>{ if(!isTravel()) return; const was=JSON.stringify([FL,REP]); await loadFlow(); if(JSON.stringify([FL,REP])!==was) redraw(); };
+  const r=await Promise.allSettled([L(),T(),F()]);
+  if(r.every(x=>x.status==='fulfilled')) saveSnapSoon();
+  return ['enquiries','trips','chat style'].map((n,i)=>r[i].status==='rejected'?`${n} (${esc(r[i].reason?.message||'error')})`:'').filter(Boolean);
 }
+// Redraws the page, or waits until the person has finished typing.
+let _drawT=null;
+function redraw(){ buildNav(); clearTimeout(_drawT); if(busy()) _drawT=setTimeout(redraw,2000); else render(); }
+
+/* ── Device copy: the dashboard opens from it at once, then updates. Removed on sign out. ── */
+const IDB_NAME='lv-tskin', IDB_STORE='kv';
+function idb(){ return new Promise((res,rej)=>{ try{ const r=indexedDB.open(IDB_NAME,1); r.onupgradeneeded=()=>r.result.createObjectStore(IDB_STORE); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }catch(e){ rej(e); } }); }
+async function idbGet(k){ try{ const db=await idb(); return await new Promise(res=>{ const q=db.transaction(IDB_STORE).objectStore(IDB_STORE).get(k); q.onsuccess=()=>res(q.result||null); q.onerror=()=>res(null); }); }catch(e){ return null; } }
+async function idbSet(k,v){ try{ const db=await idb(); await new Promise(res=>{ const t=db.transaction(IDB_STORE,'readwrite'); t.objectStore(IDB_STORE).put(v,k); t.oncomplete=t.onerror=()=>res(); }); }catch(e){} }
+const snapKey=()=>`snap_${clientId}_${myEmail}`;
+let _snapT=null;
+function saveSnapSoon(){ if(window.LV_IMPERSONATING) return; clearTimeout(_snapT); _snapT=setTimeout(()=>{ if(GOT.leads&&!_saving) idbSet(snapKey(),{v:1,client:clientRecord,leads,trips,GOT,FL,REP,cols:[...leadCols]}); },800); }
+const dropSnap=()=>{ clearTimeout(_snapT); return new Promise(ok=>{ try{ const q=indexedDB.deleteDatabase(IDB_NAME); q.onsuccess=q.onerror=q.onblocked=()=>ok(); }catch(e){ ok(); } setTimeout(ok,500); }); };
 const failed=bad=>bad.length?`Could not load ${bad.join(', ')}. <button class="btn sm" data-act="retry">Try again</button>`:'';
+// Back to the sign-in / Classic page. lv_skin_page would send this browser straight here again.
+const toDashboard=()=>{ localStorage.removeItem('lv_skin_page'); location.replace('dashboard.html'); };
 async function boot(){
   watchMobileChrome();
-  if(!sessionToken){ location.replace('dashboard.html'); return; }
+  if(!sessionToken) return toDashboard();
+  const meP=fetch(`${WORKER}/session/me`,{headers:authH()}).then(async r=>{ const d=await r.json().catch(()=>({})); if(!r.ok||!d.client_id) throw new Error('session'); return d; }), colsP=loadLeadCols().catch(()=>{});
+  meP.catch(()=>{});
+  clientId=localStorage.getItem('lv_cid')||'';
+  const who=clientId+'|'+myEmail, snap=clientId&&myEmail&&!window.LV_IMPERSONATING?await idbGet(snapKey()):null;
+  if(snap?.v===1&&snap.client){ ({client:clientRecord,leads,trips,GOT,FL,REP}=snap); if(!leadCols.size) leadCols=new Set(snap.cols); showApp(); }
   let me;
-  try{ const r=await fetch(`${WORKER}/session/me`,{headers:authH()}); me=await r.json().catch(()=>({})); if(!r.ok||!me.client_id) throw new Error('session'); }
-  catch(e){ if(!navigator.onLine){ $('splash').innerHTML='<div class="empty">📴 You are offline. Connect to the internet and reload.</div>'; return; } location.replace('dashboard.html'); return; }
-  clientId=String(me.client_id); clientRecord=me.client||{};
-  localStorage.setItem('lv_cid',clientId);
+  try{ me=await meP; }
+  catch(e){
+    if(navigator.onLine||e.message==='session') return toDashboard();
+    if(clientRecord) banner('📴 You are offline. This is the copy saved on this device.'); else $('splash').innerHTML='<div class="empty">📴 You are offline. Connect to the internet and reload.</div>';
+    window.addEventListener('online',()=>location.reload(),{once:true}); return;
+  }
+  clientId=String(me.client_id); if(me.email) myEmail=lc(me.email);
+  if(who!==clientId+'|'+myEmail){ leads=[]; trips=[]; GOT={}; FL=REP=null; }     // the copy was someone else's
+  clientRecord=me.client||{};
+  localStorage.setItem('lv_cid',clientId); localStorage.setItem('lv_me_email',myEmail);
   if(me.session_token&&!window.LV_IMPERSONATING){ sessionToken=me.session_token; localStorage.setItem('lv_session',sessionToken); }
-  if(me.email){ myEmail=lc(me.email); localStorage.setItem('lv_me_email',myEmail); }
   if(leaveSkin()) return;
-  banner(failed(await loadAll()));
+  if(!window.LV_IMPERSONATING&&String(clientRecord.custom_dashboard||'').trim()===SKIN) localStorage.setItem('lv_skin_page',clientId+'|travel-skin.html');   // dashboard.html opens this page at once
+  if(_wired){ applyBrand(); if(!pageOn(page)) go('dashboard'); redraw(); } else showApp();
+  await colsP;
+  banner(failed(await loadAll(true)));
+  cacheModulePages();
+  setInterval(()=>{ if(document.visibilityState==='visible') refresh(true); },90000);
+}
+function showApp(){
   applyBrand(); buildNav(); wire();
   $('splash').classList.add('hidden'); $('app').classList.remove('hidden');
   go(location.hash.slice(1)||'dashboard');
-  setInterval(()=>{ if(document.visibilityState==='visible'&&!busy()) refresh(true); },90000);
+}
+// The module pages this login can open are kept on the device, so they open at once (sw.js).
+function cacheModulePages(){
+  const pages=[...new Set(Object.keys(MODULES).filter(p=>pageOn(p)&&/fcframe=1/.test(frameSrc(MODULES[p],{}))).map(p=>'/'+frameSrc(MODULES[p],{}).split('?')[0]))];
+  const send=()=>navigator.serviceWorker.controller?.postMessage({type:'lv-cache-pages',pages});
+  if('serviceWorker' in navigator) setTimeout(()=>navigator.serviceWorker.controller?send():navigator.serviceWorker.addEventListener('controllerchange',send,{once:true}),3000);
 }
 // Never redraw under someone who is typing or has a window open.
 const busy=()=>!!document.querySelector('.modal-bg,.overlay')||(/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||'')&&!!document.activeElement.closest('#content'));
 // Another skin was picked for the account: back to the dashboard. ?skin=preview stays here.
 function leaveSkin(){
   if(new URLSearchParams(location.search).get('skin')==='preview'||String(clientRecord?.custom_dashboard||'').trim()===SKIN) return false;
-  location.replace('dashboard.html'); return true;
+  toDashboard(); return true;
 }
-async function refresh(quiet){
-  const bad=await loadAll(); if(!quiet) banner(failed(bad));
-  if(!quiet||!busy()) render(); buildNav(); if(!quiet) toast(bad.length?'Some data could not be refreshed':'Up to date',bad.length?'err':'');
-}
+let _refreshAt=0;
+async function refresh(quiet){ _refreshAt=Date.now(); const bad=await loadAll(!quiet); if(!quiet||!bad.length) banner(failed(bad)); if(!quiet) toast(bad.length?'Some data could not be refreshed':'Up to date',bad.length?'err':''); }
 async function refreshAccount(){ try{ const d=await api(`${WORKER}/session/me`); if(String(d.client_id)!==clientId||!d.client) return; clientRecord=d.client; if(leaveSkin()) return; if(isTravel()) await loadFlow(); applyBrand(); buildNav(); if(!busy()) render(); }catch(e){} }
 function banner(html){ $('loadBanner').innerHTML=html; $('loadBanner').classList.toggle('hidden',!html); }
 function applyBrand(){
@@ -231,12 +300,13 @@ function openSkinPicker(){
 }
 
 /* ═════════ Menu and pages ═════════ */
-const qsAuth=()=>`client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1`;
+// fcframe=1: served from this device first (sw.js), then updated. Travel Settings are always read live.
+const qsAuth=()=>`client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1&fcframe=1`;
 // Same test as the server (ltLiveAgencyEnabled).
 const isTravel=()=>lc(clientRecord?.industry).includes('travel')||yes(clientRecord?.ta_enabled);
 //  ta: a travel-agency.html page (one shared frame)   lt: a Travel Settings tab (one shared frame)   src: its own page
 const MODULES={
-  inbox:      {label:'WhatsApp Inbox',      icon:'💬', src:()=>`chats.html?${qsAuth()}&fcframe=1&skin=travel`, frame:'chats', perm:'chats'},
+  inbox:      {label:'WhatsApp Inbox',      icon:'💬', src:()=>`chats.html?${qsAuth()}&skin=travel`, frame:'chats', perm:'chats'},
   trips:      {label:'Trips & Bookings',    icon:'🎫', ta:'bookings'},
   quotes:     {label:'Quotes & Itineraries',icon:'🗺️', ta:'itineraries'},
   live:       {label:'Live Flights',        icon:'🔴', src:()=>`live-travel-agency.html?${qsAuth()}`, perm:'agency', travel:true},
@@ -255,8 +325,8 @@ const MODULES={
   finance:    {label:'Reports & P&L',       icon:'💰', ta:'finance'},
   accounts:   {label:'Trip Accounts',       icon:'💼', src:()=>`travel-accounts.html?${qsAuth()}`, perm:'agency', travel:true},
   accounting: {label:'Accounting (books)',  icon:'📒', src:()=>`accounting.html?${qsAuth()}`, perm:'accounting', admin:true, on:c=>yes(c.accounting_enabled)||['business_intelligence','marketing_pro'].includes(String(c.plan_tier||'').trim())},
-  campaigns:  {label:'Campaigns',           icon:'📣', src:()=>'broadcast.html?embed=1&view=campaigns', frame:'bc', ws:'campaigns', perm:'broadcast'},
-  autofu:     {label:'Auto Follow-ups',     icon:'💧', src:()=>'broadcast.html?embed=1&view=followups', frame:'bc', ws:'followups', perm:'broadcast'},
+  campaigns:  {label:'Campaigns',           icon:'📣', src:()=>'broadcast.html?embed=1&fcframe=1&view=campaigns', frame:'bc', ws:'campaigns', perm:'broadcast'},
+  autofu:     {label:'Auto Follow-ups',     icon:'💧', src:()=>'broadcast.html?embed=1&fcframe=1&view=followups', frame:'bc', ws:'followups', perm:'broadcast'},
   proposals:  {label:'Proposals',           icon:'📄', src:()=>`proposals.html?${qsAuth()}`},
   calendar:   {label:'Meetings Calendar',   icon:'📅', src:()=>`meetings-calendar.html?${qsAuth()}`},
   chatstyle:  {label:'Travel Chat Style',   icon:'🧭', lt:'chatstyle', admin:true},
@@ -304,7 +374,7 @@ function go(p,o={}){
   if(!pageOn(p)) p='dashboard';
   const was=page, mod=MODULES[p]; page=p;
   if(was!==p&&SETTINGS.includes(was)) refreshAccount();                         // name, team, modules or chat style may have changed
-  else if(was!==p&&MODULES[was]&&!mod) refresh(true);                           // a chat, trip or payment may have
+  else if(was!==p&&MODULES[was]&&!mod&&Date.now()-_refreshAt>15000) refresh(true);                           // a chat, trip or payment may have
   $('content').classList.toggle('framed',!!mod); $('content').scrollTop=0;
   document.querySelectorAll('.page').forEach(s=>s.classList.toggle('active',s.id===(mod?'page-frame':'page-'+p)));
   mod?showModule(p,o):PAGES[p].draw();
@@ -316,7 +386,7 @@ function render(){ if(!MODULES[page]) PAGES[page].draw(); }
 const _frames={}, _ready={}, _pending={};
 const frameKey=p=>{ const m=MODULES[p]; return m.ta?'ta':m.lt?'lt':m.frame||p; };
 function frameSrc(m,o){
-  if(m.lt) return `live-travel-agency.html?${qsAuth()}&only=settings&tab=${m.lt}`;
+  if(m.lt) return `live-travel-agency.html?${qsAuth().replace('&fcframe=1','')}&only=settings&tab=${m.lt}`;
   if(m.ta) return `travel-agency.html?${qsAuth()}&shell=travel&tab=${m.ta}${o.action==='new'?'&action=new':''}${o.open?'&open='+encodeURIComponent(JSON.stringify(o.open)):''}`;
   return m.src(o);
 }
@@ -324,17 +394,52 @@ function showModule(p,o){
   const m=MODULES[p], key=frameKey(p); let f=_frames[key];
   const fresh=!f;
   if(fresh){
-    f=_frames[key]=document.createElement('iframe'); f.title=m.label; f.setAttribute('allow','clipboard-write; microphone; camera; geolocation'); _ready[key]=false;
-    f.src=frameSrc(m,o); f.onload=()=>{ if(key!=='chats') frameReady(key); };
+    f=_frames[key]=document.createElement('iframe'); f.dataset.key=key; f.title=m.label; f.setAttribute('allow','clipboard-write; microphone; camera; geolocation'); _ready[key]=false;
+    f.src=frameSrc(m,o); f.onload=()=>{ if(key!=='chats') frameReady(key); watchFrame(f); };
     $('frames').appendChild(f);
   }
-  Object.values(_frames).forEach(x=>x.classList.toggle('on',x===f));
+  Object.values(_frames).forEach(x=>{ if(x!==f&&x.dataset.stale&&x.classList.contains('on')) reloadFrame(x); x.classList.toggle('on',x===f); });
   if(!fresh&&m.ta) tell(key,{type:'ta:goto',page:m.ta,...(o.action?{action:o.action}:{}),...(o.open?{open:o.open}:{})});
   if(!fresh&&m.lt) tell(key,{type:'lt:goto',tab:m.lt});
   if(!fresh&&m.ws) tell(key,{source:'lv-dash',type:'workspace',ws:m.ws});
   if(!fresh&&p==='gensettings'&&o.sub) tell(key,{type:'set:goto',page:o.sub});
   if(key==='chats'&&o.leadId) tell('chats',{source:'lv-dashboard',leadId:o.leadId});
 }
+// Kept pages and data (sw.js) that turned out to be older than the server's: that module updates by
+// itself, but never while someone is working in it (same as flight-crm.js).
+function frameUpdated(path){
+  Object.values(_frames).forEach(f=>{ if(new URL(f.src,location.href).pathname.endsWith(path)&&f.dataset.key!=='chats'){ if(f.classList.contains('on')) f.dataset.stale='1'; else reloadFrame(f); } });
+}
+function watchFrame(f){
+  try{ const d=f.contentDocument; if(!d||d._lvWatched) return; d._lvWatched=true;
+    const mark=()=>{ f._lastAct=Date.now(); }; ['pointerdown','keydown','input','wheel'].forEach(t=>d.addEventListener(t,mark,true)); }catch(e){}
+}
+function frameBusy(f){
+  if(Date.now()-(f._lastAct||0)<15000) return true;
+  try{
+    const d=f.contentDocument; if(!d) return false;
+    const a=d.activeElement; if(a&&(a.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return true;
+    return !![...d.querySelectorAll('.modal.open,.modal.show,.modal-bg.show,.overlay.show,.ov,.tk-ov,dialog[open],[role="dialog"],[aria-modal="true"]')].find(el=>el.offsetParent!==null||getComputedStyle(el).position==='fixed'&&getComputedStyle(el).display!=='none');
+  }catch(e){ return true; }
+}
+function dataChanged(frameUrl){
+  const f=Object.values(_frames).find(x=>x.dataset.key!=='chats'&&x.contentWindow&&(()=>{ try{ return x.contentWindow.location.href===frameUrl; }catch(e){ return x.src===frameUrl; } })());
+  if(!f) return;
+  clearTimeout(f._liveT); f._liveT=setTimeout(()=>liveRefresh(f),1200);   // several reads change together
+}
+function liveRefresh(f){
+  clearTimeout(f._liveT); f._liveT=null;
+  if(!f.isConnected) return;
+  if(f.classList.contains('on')&&!document.hidden&&frameBusy(f)){ f._liveT=setTimeout(()=>liveRefresh(f),5000); return; }
+  try{
+    const w=f.contentWindow;
+    if(typeof w.lvLiveRefresh==='function'){ w.lvLiveRefresh(); return; }
+    if(typeof w.taRetryLoad==='function'){ w.taRetryLoad(null,{quiet:true}); return; }
+  }catch(e){}
+  reloadFrame(f);
+}
+function reloadFrame(f){ delete f.dataset.stale; _ready[f.dataset.key]=false; f.src=f.src; }
+navigator.serviceWorker?.addEventListener('message',e=>{ const d=e.data||{}; if(d.type==='lv-data-changed') dataChanged(d.frame); else if(d.type==='lv-update'&&d.page&&d.page!=='/travel-skin.html') frameUpdated(d.page); });
 function frameReady(key){ _ready[key]=true; const m=_pending[key]; delete _pending[key]; if(m) tell(key,m); }
 function tell(key,msg){ const f=_frames[key]; if(!f) return; if(!_ready[key]){ _pending[key]=msg; return; } try{ f.contentWindow.postMessage(msg,location.protocol==='file:'?'*':location.origin); }catch(e){} }
 // Page names the embedded pages use (travel-view.js, dashboard.html) → this skin's.
@@ -364,7 +469,7 @@ function openClassic(p){
   if(own&&pageOn(own)) return go(own);
   location.href='dashboard.html?classic=1&page='+encodeURIComponent(p||'home');
 }
-const logout=()=>{ if(window.LV_IMPERSONATING&&window.lvEndImpersonation) return window.lvEndImpersonation(); location.href='dashboard.html?logout=1'; };
+const logout=async()=>{ if(window.LV_IMPERSONATING&&window.lvEndImpersonation) return window.lvEndImpersonation(); localStorage.removeItem('lv_skin_page'); await dropSnap(); location.href='dashboard.html?logout=1'; };
 async function openLeadAnywhere(id){ if(!findLead(id)) await refresh(true); findLead(id)?openLead(id):toast('Not found. It may belong to another teammate.','err'); }
 // The customer's chat in the Inbox; WhatsApp itself when this login has no Inbox.
 function openChat(leadId,phone){
@@ -490,30 +595,31 @@ async function useFlow(btn){
 }
 function renderDashboard(){
   const t=todayStr(), h=new Date().getHours(), T=pageOn('trips');
+  const n=v=>GOT.leads?v:'…', none=t=>GOT.leads?t:'Loading…';   // not known yet is not zero
   const cnt=k=>leads.filter(l=>statusOf(l)===k).length, open=leads.filter(isOpen), S=k=>`data-act="pipe" data-s="${k}"`;
   const fu=leads.filter(l=>['over','today'].includes(fuState(l))), over=fu.filter(l=>fuState(l)==='over').length, wait=open.filter(waitingReply);
   const req=trips.filter(b=>tripSt(b)==='requested'), soon=trips.filter(b=>sold(b)&&depart(b)>=t&&depart(b)<=addDays(t,14)).sort((a,b)=>depart(a).localeCompare(depart(b))), owe=trips.filter(b=>due(b)>0);
   const need=open.filter(l=>withTeam(l)||waitingReply(l)).sort((a,b)=>String(b.LastCustomerMsgAt||b.LastMsgAt||'').localeCompare(String(a.LastCustomerMsgAt||a.LastMsgAt||'')));
   const won=leads.filter(l=>statusInfo(statusOf(l)).outcome==='won'&&localDay(l.TravelStatusAt).slice(0,7)===t.slice(0,7)).length;
-  const list=(a,f,none)=>a.length?a.map(f).join(''):`<div class="empty">${none}</div>`, F=REP?.funnel||[], Q=REP?.unanswered||[];
+  const list=(a,f,x)=>a.length?a.map(f).join(''):`<div class="empty">${x}</div>`, F=REP?.funnel||[], Q=REP?.unanswered||[];
   const cat=NAV.find(n=>n[0]==='Catalogue')[1].filter(pageOn);
   draw('dashboard',`
     <div class="hero">${ROUTE}<div><h1>${h<12?'Good morning':h<17?'Good afternoon':'Good evening'}, ${esc(isOwner()?staffName(myEmail):staffName(myEmail).split(' ')[0])}</h1>
-      <p>${esc(fmtDate(t))} · ${wait.length} waiting for a reply${T&&!tripsErr?`, ${soon.length} departing in the next 14 days`:''}</p></div>
+      <p>${esc(fmtDate(t))} · ${n(wait.length)} waiting for a reply${T&&!tripsErr&&GOT.trips?`, ${soon.length} departing in the next 14 days`:''}</p></div>
       <div class="acts">${pageOn('live')?'<button class="btn" data-page="live">🔴 Search flights</button>':''}${pageOn('quotes')?'<button class="btn" data-act="newQuote">🗺️ New quote</button>':''}${T?'<button class="btn sun" style="color:#fff" data-act="newTrip">＋ New trip</button>':''}</div></div>
     ${flowNote()}
     <div class="card"><div class="card-h"><h3>Enquiries</h3><button class="btn sm" data-page="pipeline">Open enquiries</button></div><div class="kpis">
-      ${kpi('New today',leads.filter(l=>localDay(l.Date||l.CreatedAt)===t).length,'','#64748B',S('new'))}
-      ${kpi('Waiting for our reply',wait.length,'','#C2410C','data-page="inbox"')}
-      ${kpi('Follow-ups due',fu.length,over?`<b style="color:var(--red)">${over} overdue</b>`:'','#CA8A04','data-page="followups"')}
-      ${kpi('Quote sent',cnt('quote_sent'),'customer is deciding','#7C3AED',S('quote_sent'))}
-      ${kpi('Payment pending',cnt('payment_pending'),'','#B4233C',S('payment_pending'))}
-      ${kpi('Booked this month',won,'','#15803D',S('booking_closed'))}</div></div>
+      ${kpi('New today',n(leads.filter(l=>localDay(l.Date||l.CreatedAt)===t).length),'','#64748B',S('new'))}
+      ${kpi('Waiting for our reply',n(wait.length),'','#C2410C','data-page="inbox"')}
+      ${kpi('Follow-ups due',n(fu.length),over?`<b style="color:var(--red)">${over} overdue</b>`:'','#CA8A04','data-page="followups"')}
+      ${kpi('Quote sent',n(cnt('quote_sent')),'customer is deciding','#7C3AED',S('quote_sent'))}
+      ${kpi('Payment pending',n(cnt('payment_pending')),'','#B4233C',S('payment_pending'))}
+      ${kpi('Booked this month',n(won),'','#15803D',S('booking_closed'))}</div></div>
     ${T?`<div class="card"><div class="card-h"><h3>Trips</h3><button class="btn sm" data-page="trips">Open trips</button></div>${tripsErr?`<div class="err-box">Trips could not be loaded: ${esc(tripsErr)}</div>`:`<div class="kpis">
-      ${kpi('New trip requests',req.length,'','#E08A1E','data-page="trips"')}${kpi('Departing in 14 days',soon.length,'','#0B63B6','data-page="trips"')}
-      ${kpi('Balance to collect',sumMoney(owe,due),`${owe.length} trip${owe.length===1?'':'s'}`,'#B4233C','data-page="trips"')}</div>`}</div>`:''}
-    <div class="row"><div class="card"><div class="card-h"><h3>Needs your team</h3><span class="small muted">${need.length}</span></div>${list(need.slice(0,6),l=>personRow(l,withTeam(l)?'<span class="pill violet">With team</span>':'<span class="pill amber">Reply</span>'),'No customer is waiting.')}</div>
-      ${T&&!tripsErr?`<div class="card"><div class="card-h"><h3>Next departures</h3></div>${list(soon.slice(0,6),b=>`<div class="guest"><div><b>${esc(b.client_name||'Customer')}</b><span class="small muted">${esc([b.package_name||b.destination,fmtShort(depart(b)),`${b.pax||1} pax`].filter(Boolean).join(' · '))}${due(b)?` · <span style="color:var(--red)">${money(due(b),b.currency)} due</span>`:''}</span></div>${tripPill(b)}</div>`,'No confirmed departures in the next 14 days.')}</div>`:''}</div>
+      ${kpi('New trip requests',GOT.trips?req.length:'…','','#E08A1E','data-page="trips"')}${kpi('Departing in 14 days',GOT.trips?soon.length:'…','','#0B63B6','data-page="trips"')}
+      ${kpi('Balance to collect',GOT.trips?sumMoney(owe,due):'…',`${owe.length} trip${owe.length===1?'':'s'}`,'#B4233C','data-page="trips"')}</div>`}</div>`:''}
+    <div class="row"><div class="card"><div class="card-h"><h3>Needs your team</h3><span class="small muted">${n(need.length)}</span></div>${list(need.slice(0,6),l=>personRow(l,withTeam(l)?'<span class="pill violet">With team</span>':'<span class="pill amber">Reply</span>'),none('No customer is waiting.'))}</div>
+      ${T&&!tripsErr?`<div class="card"><div class="card-h"><h3>Next departures</h3></div>${list(soon.slice(0,6),b=>`<div class="guest"><div><b>${esc(b.client_name||'Customer')}</b><span class="small muted">${esc([b.package_name||b.destination,fmtShort(depart(b)),`${b.pax||1} pax`].filter(Boolean).join(' · '))}${due(b)?` · <span style="color:var(--red)">${money(due(b),b.currency)} due</span>`:''}</span></div>${tripPill(b)}</div>`,GOT.trips?'No confirmed departures in the next 14 days.':'Loading…')}</div>`:''}</div>
     ${REP?`<div class="row"><div class="card" id="botWeek"><div class="card-h"><h3>WhatsApp bot, last 7 days</h3></div>${F.map(x=>`<div style="display:flex;gap:10px;align-items:center;margin:7px 0"><span style="flex:1">${esc(x.label)}</span><div class="bar" style="width:110px"><i style="width:${Math.min(100,Number(x.pct)||0)}%"></i></div><b style="width:34px;text-align:right">${Number(x.n)||0}</b></div>`).join('')}</div>
       <div class="card" id="botSkipped"><div class="card-h"><h3>Questions the bot skipped</h3>${pageOn('chatstyle')&&Q.length?'<button class="btn sm" data-page="chatstyle">Teach the bot</button>':''}</div>${list(Q.slice(0,6),q=>`<div class="guest"><div><b>${esc(q.question)}</b>${q.count>1?`<span class="small muted">asked ${Number(q.count)} times</span>`:''}</div></div>`,'None this week.')}</div></div>`:''}
     ${cat.length?`<div class="card"><div class="card-h"><h3>Catalogue</h3><span class="small muted">What the bot offers customers</span></div><div class="flt">${cat.map(p=>`<button class="btn" data-page="${p}">${infoOf(p).icon} ${esc(infoOf(p).label)}</button>`).join('')}</div></div>`:''}`);
@@ -530,9 +636,10 @@ function renderPipeline(){
     <div class="meta"><span>${esc(leadPhone(l))}</span>${l.Owner?`<span>👤 ${esc(staffName(l.Owner))}</span>`:''}</div>
     <div class="meta">${f?`<span class="pill ${f==='over'?'red':f==='today'?'amber':'blue'}">⏰ ${esc(fuText(nextFu(l)))}</span>`:''}${withTeam(l)&&isOpen(l)?'<span class="pill violet">With team</span>':''}${waitingReply(l)&&isOpen(l)?'<span class="pill amber">Reply to customer</span>':''}${statusInfo(k).outcome==='lost'&&l.TravelLostReason?`<span class="pill gray">${esc(l.TravelLostReason)}</span>`:''}</div>
     <div class="acts"><select data-stage="${l.Id}" aria-label="Move ${esc(leadName(l))} to">${opts(k)}</select><button class="btn sm" data-act="chat" data-id="${l.Id}" aria-label="Open the chat">💬</button></div></div>`; };
+  const at=document.querySelector('#page-pipeline .board')?.scrollLeft||0;
   const el=draw('pipeline',`${head('🧾','Enquiries','The same statuses as your Inbox and Status Board',`<div class="flt"><input class="inp" type="search" id="pfQ" placeholder="Name, phone, route" aria-label="Search enquiries" value="${esc(PF.q)}"><label class="ckl"><input type="checkbox" id="pfMine" ${PF.mine?'checked':''}> Mine</label><select class="inp" id="pfStage" aria-label="Status"><option value="">All statuses</option>${opts(PF.stage)}</select></div>`)}
-    <div class="board">${shown.map(s=>{ const l=(by[s.key]||[]).sort((a,b)=>String(b.LastMsgAt||b.Date||'').localeCompare(String(a.LastMsgAt||a.Date||''))); return `<div class="col" style="--c:${s.c}" data-col="${esc(s.key)}"><div class="col-h">${esc(s.icon)} ${esc(s.label)}<span class="n">${l.length}</span></div><div class="col-b">${l.slice(0,max).map(card).join('')||'<div class="more">None</div>'}${l.length>max?`<div class="more">+${l.length-max} more. Pick this status above to see them.</div>`:''}</div></div>`; }).join('')}</div>`);
-  searchBox('pfQ',v=>PF.q=v); $('pfMine').onchange=e=>{ PF.mine=e.target.checked; render(); }; $('pfStage').onchange=e=>{ PF.stage=e.target.value; render(); };
+    <div class="board">${shown.map(s=>{ const l=(by[s.key]||[]).sort((a,b)=>String(b.LastMsgAt||b.Date||'').localeCompare(String(a.LastMsgAt||a.Date||''))); return `<div class="col" style="--c:${s.c}" data-col="${esc(s.key)}"><div class="col-h">${esc(s.icon)} ${esc(s.label)}<span class="n">${l.length}</span></div><div class="col-b">${l.slice(0,max).map(card).join('')||`<div class="more">${GOT.leads?'None':'Loading…'}</div>`}${l.length>max?`<div class="more">+${l.length-max} more. Pick this status above to see them.</div>`:''}</div></div>`; }).join('')}</div>`);
+  el.querySelector('.board').scrollLeft=at; searchBox('pfQ',v=>PF.q=v); $('pfMine').onchange=e=>{ PF.mine=e.target.checked; render(); }; $('pfStage').onchange=e=>{ PF.stage=e.target.value; render(); };
   el.querySelectorAll('[data-stage]').forEach(s=>s.onchange=async()=>{ await setStatus(s.dataset.stage,s.value); if(s.isConnected) s.value=statusOf(findLead(s.dataset.stage)); });
   el.querySelectorAll('.lc').forEach(c=>c.ondragstart=e=>e.dataTransfer.setData('text/plain',c.dataset.id));
   el.querySelectorAll('.col').forEach(c=>{ c.ondragover=e=>{ e.preventDefault(); c.classList.add('drop'); }; c.ondragleave=()=>c.classList.remove('drop'); c.ondrop=e=>{ e.preventDefault(); c.classList.remove('drop'); const l=findLead(e.dataTransfer.getData('text/plain')); if(l) setStatus(l.Id,c.dataset.col); }; });
@@ -546,9 +653,8 @@ async function setStatus(id,key,o={}){
   if(o.fu) patch.TravelFollowUpAt=o.fu;
   if(s.outcome==='lost') patch.TravelLostReason=o.reason||'';
   if(s.outcome==='won'&&!isWon(l)) patch.Stage='won'; else if(s.outcome==='lost'&&st!=='lost') patch.Stage='lost'; else if(s.outcome==='open'&&(isWon(l)||st==='lost')) patch.Stage='new';
-  const log=parseJSON(l.TravelStatusLog,[]);
-  patch.TravelStatusLog=JSON.stringify([{at:now,by:myEmail,from,to:key,...(o.fu?{fu:o.fu}:{}),...(o.reason?{reason:o.reason}:{})},...(Array.isArray(log)?log:[])].slice(0,200));
-  return saveLead(l,patch,`${leadName(l)}: ${s.label}`);
+  const log={at:now,by:myEmail,from,to:key,...(o.fu?{fu:o.fu}:{}),...(o.reason?{reason:o.reason}:{})};
+  return saveLead(l,patch,`${leadName(l)}: ${s.label}`,log);
 }
 function followUpForm(id){
   const l=findLead(id), v=nextFu(l), was=!!document.querySelector('.overlay');
@@ -578,7 +684,7 @@ function openLead(id){
 function renderFollowups(){
   const L=leads.filter(fuState).sort((a,b)=>nextFu(a).localeCompare(nextFu(b)));
   draw('followups',`${head('⏰','Follow-ups','Customers to get back to')}<div class="card"><div class="card-h"><h3>${L.length} follow-up${L.length===1?'':'s'}</h3><span class="small muted">${L.filter(l=>fuState(l)==='over').length} overdue</span></div>
-    ${L.length?L.map(l=>{ const f=fuState(l); return personRow(l,`<span class="pill ${f==='over'?'red':f==='today'?'amber':'blue'}">${esc(fuText(nextFu(l)))}</span><button class="btn sm" data-act="fu" data-id="${l.Id}">Change</button><button class="btn sm" data-act="fuDone" data-id="${l.Id}">Done</button>`); }).join(''):'<div class="empty">No follow-ups set. Open an enquiry to set one.</div>'}</div>`);
+    ${L.length?L.map(l=>{ const f=fuState(l); return personRow(l,`<span class="pill ${f==='over'?'red':f==='today'?'amber':'blue'}">${esc(fuText(nextFu(l)))}</span><button class="btn sm" data-act="fu" data-id="${l.Id}">Change</button><button class="btn sm" data-act="fuDone" data-id="${l.Id}">Done</button>`); }).join(''):`<div class="empty">${GOT.leads?'No follow-ups set. Open an enquiry to set one.':'Loading…'}</div>`}</div>`);
 }
 
 boot();

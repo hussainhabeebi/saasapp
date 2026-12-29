@@ -3,6 +3,7 @@
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
 
 const file = f => 'file://' + path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../' + f);
 const WORKER = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
@@ -19,25 +20,29 @@ const TRIPS = [
   { Id: 2, client_name: 'Fay', client_phone: '971500000009', destination: 'Bali', departure_date: day(6), pax: 1, currency: 'USD', sell_price: 900, deposit: 0, status: 'advance_paid' },
   { Id: 3, client_name: 'Gus', destination: 'Baku', pax: 1, sell_price: 700, status: 'requested' }];
 const report = { days: 7, funnel: [{ step: 'menu', label: 'Menu opened', n: 40, pct: 100 }, { step: 'booked', label: 'Booked', n: 4, pct: 10 }], unanswered: [{ id: 1, question: 'Do you have <b>eSIM</b>?', count: 3 }] };
-async function boot(page, { me = OWNER, extra = {}, style = 'airindia', leadsDown = 0, hash = '' } = {}) {
+async function boot(page, { me = OWNER, extra = {}, style = 'airindia', leadsDown = 0, hash = '', slow = {}, site = '' } = {}) {
   const calls = [], errors = []; let st = style, down = leadsDown;
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(me => { localStorage.setItem('lv_session', 't'); localStorage.setItem('lv_me_email', me); window.open = u => { window.opened = u; }; }, me);
   await page.route('**/*', async route => {
     const req = route.request(), u = req.url();
     if (u.startsWith('file://')) return /travel-skin\.(html|js)|dashboard-skins\.js|twa\.js|lv-impersonate\.js/.test(u) ? route.continue() : route.fulfill({ contentType: 'text/html', body: '<!DOCTYPE html><body>embedded<script>window.got=[];addEventListener("message",e=>got.push(e.data))</script></body>' });
+    // site: a web address, because Chromium can lose a file:// page's localStorage on reload.
+    if (site && u.startsWith(site)) { const f = new URL(u).pathname.slice(1); return /^(travel-skin|dashboard-skins|twa|lv-impersonate)\.(html|js)$/.test(f) ? route.fulfill({ contentType: f.endsWith('js') ? 'text/javascript' : 'text/html', body: fs.readFileSync(fileURLToPath(file(f)), 'utf8') }) : route.fulfill({ contentType: 'text/html', body: '<p>x</p>' }); }
     if (!u.startsWith(WORKER)) return route.abort();
     const p = u.slice(WORKER.length), body = req.postData() ? JSON.parse(req.postData()) : null;
     calls.push({ m: req.method(), p, body });
+    for (const k in slow) if (p.includes(k) && slow[k]) await new Promise(r => setTimeout(r, slow[k]));
     if (p === '/session/me') return route.fulfill({ json: { client_id: '7', client: client(extra), email: me } });
     if (p === '/live-travel/travel-settings') { if (body) st = body.lt_chat_style; return route.fulfill({ json: { lt_chat_style: st } }); }
     if (p.startsWith('/live-travel/airindia/report')) return route.fulfill({ json: report });
-    if (p.startsWith('/nocodb/api/v2/meta/')) return route.fulfill({ json: { columns: ['Id', 'Name', 'Phone', 'Owner', 'SharedWith', 'Date', 'Stage', 'QualAnswers', 'LastMsgAt', 'LastCustomerMsgAt', 'TravelStatus', 'TravelFollowUpAt'].map(title => ({ title })) } });
+    if (p.startsWith('/nocodb/api/v2/meta/')) return route.fulfill({ json: { columns: ['Id', 'Name', 'Phone', 'Owner', 'SharedWith', 'Date', 'Stage', 'QualAnswers', 'LastMsgAt', 'LastCustomerMsgAt', 'TravelStatus', 'TravelStatusLog', 'TravelFollowUpAt', 'UpdatedAt'].map(title => ({ title })) } });
     if (p.includes('/tables/mtrips/')) return route.fulfill({ json: { list: TRIPS } });
+    if (/[?&]offset=[1-9]/.test(p) && p.startsWith('/nocodb/')) return route.fulfill({ status: 422, json: { error: 'invalid offset' } });
     if (p.startsWith('/nocodb/') && req.method() === 'GET') return down-- > 0 ? route.fulfill({ status: 503, json: { error: 'database busy' } }) : route.fulfill({ json: { list: LEADS() } });
     return route.fulfill({ json: { ok: true } });
   });
-  await page.goto(file('travel-skin.html') + hash);
+  await page.goto((site ? site + 'travel-skin.html' : file('travel-skin.html')) + hash);
   await expect(page.locator('#app')).toBeVisible();
   return { calls, errors };
 }
@@ -149,4 +154,38 @@ test('a click in the page or inside a module folds the side menu to icons; it op
   await nav(page, 'dashboard'); await page.mouse.move(800, 600); await expect.poll(w).toBe(65);
   await page.reload(); await expect(page.locator('#app')).toBeVisible(); await page.mouse.move(800, 600); await expect.poll(w).toBe(65);
   if (process.env.SHOT) { await page.screenshot({ path: process.env.SHOT + 'a.png' }); await page.locator('aside').hover(); await page.waitForTimeout(400); await page.screenshot({ path: process.env.SHOT + 'b.png' }); }
+});
+
+test('the page opens before the enquiries arrive, and shows … rather than 0 meanwhile', async ({ page }) => {
+  await boot(page, { slow: { 'mvg6rcw0ia5qqrx/records': 2500 } });
+  await expect(kpi(page, 'Waiting for our reply')).toContainText('…', { timeout: 1500 });
+  await expect(kpi(page, 'New trip requests')).toContainText('1', { timeout: 1500 });
+  await expect(kpi(page, 'Waiting for our reply')).toContainText('1');
+});
+
+test('the second visit opens from the device copy while the server is still answering; signing out removes it', async ({ page }) => {
+  const slow = {}; await boot(page, { slow, site: 'https://app.test/' });
+  await expect(kpi(page, 'Waiting for our reply')).toContainText('1'); await page.waitForTimeout(1200);   // copy saved
+  slow['/session/me'] = 4000; await page.reload();
+  await expect(kpi(page, 'Waiting for our reply')).toContainText('1', { timeout: 2000 });
+  slow['/session/me'] = 0; await page.click('#meBtn'); await page.click('[data-act=logout]'); await page.waitForURL(/logout=1/);
+  expect(await page.evaluate(async () => [(await indexedDB.databases()).filter(d => d.name === 'lv-tskin').length, localStorage.getItem('lv_skin_page')])).toEqual([0, null]);
+});
+
+test('a save made while enquiries are loading is not undone by the older answer', async ({ page }) => {
+  await page.setViewportSize({ width: 2400, height: 900 });
+  const slow = {}, { calls } = await boot(page, { hash: '#pipeline', slow });
+  await expect(page.locator('.col[data-col=quote_sent]')).toContainText('Chitra');
+  slow['sort='] = 900; const n = calls.length; await page.click('#btnRefresh');
+  await page.locator('.col[data-col=quote_sent] select').selectOption('payment_pending');
+  await expect.poll(() => patches(calls).length).toBe(1);
+  await expect(page.locator('.col[data-col=payment_pending]')).toContainText('Chitra');
+  await expect.poll(() => calls.slice(n).filter(c => c.p.includes('sort=-Id')).length).toBeGreaterThan(2);   // asked again after the save
+});
+
+test('dashboard.html goes straight to this dashboard, except when the address asks for something', async ({ page }) => {
+  await page.route('**/*', route => route.request().url().startsWith('file://') ? (/dashboard\.html/.test(route.request().url()) ? route.continue() : route.fulfill({ contentType: 'text/html', body: '<p>x</p>' })) : route.abort());
+  await page.addInitScript(() => { localStorage.setItem('lv_session', 't'); localStorage.setItem('lv_cid', '7'); if (!localStorage.getItem('lv_skin_page')) localStorage.setItem('lv_skin_page', '7|travel-skin.html'); });
+  await page.goto(file('dashboard.html')).catch(() => {}); await page.waitForURL(/travel-skin\.html/);
+  await page.goto(file('dashboard.html') + '?classic=1', { waitUntil: 'commit' }); await page.waitForTimeout(500); expect(page.url()).toContain('dashboard.html?classic=1');
 });
