@@ -20,6 +20,9 @@
   window.LV_SETONLY=window.parent!==window&&/[?&]setonly=1(&|$)/.test(location.search);
   if(window.LV_SETONLY)document.documentElement.classList.add('lv-setonly');
   var q=new URLSearchParams(location.search),other=[];q.forEach(function(v,k){if(k!=='client')other.push(k)});
+  // Travel Agency dashboard (travel-skin.js keeps lv_skin_page while the account uses it): straight there,
+  // instead of loading this whole page first. Anything in the address (?classic=1, ?logout, #…) stays here.
+  if(!other.length&&!location.hash&&window.parent===window&&localStorage.getItem('lv_session')&&localStorage.getItem('lv_skin_page')===localStorage.getItem('lv_cid')+'|travel-skin.html'){location.replace('travel-skin.html');return;}
   if(phone&&!other.length&&localStorage.getItem('lv_cid')&&localStorage.getItem('lv_session'))location.replace('m.html'+location.hash);
 }catch(e){}})();
 </script>
