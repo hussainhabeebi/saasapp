@@ -267,3 +267,60 @@ test('client flows stay as they are: reading and learning only write int_* table
   assert.ok(http.every(([,u])=>!/fields=[^&]*TravelTrips/.test(u)));
   assert.ok(wrote.size>3); assert.deepEqual([...wrote].filter(t=>!t.startsWith('int_')),[]); assert.equal(w.sent.length,0);
 });
+
+/* ── Connected modules ── */
+async function modules(w){
+  const {uoEnsureSchema}=await import('./umrah-ops-routes.js'), {tpEnsureSchema}=await import('./trip-file.js'), {tfEnsureSchema}=await import('./travel-accounts.js');
+  w.client.ta_enabled='Yes'; w.client.umrah_ops_enabled='Yes'; w.client.authentik_email='boss@x.com';
+  w.env.DB.batch=async l=>{ const o=[]; for(const x of l) o.push(await x.run()); return o; };
+  await uoEnsureSchema(w.env); await tfEnsureSchema(w.env); await tpEnsureSchema(w.env);
+  const {tppEnsureSchema}=await import('./packages-pro-routes.js'); await tppEnsureSchema(w.env);
+  const run=(q,...a)=>w.db.prepare(q).run(...a), t=iso(0);
+  run(`INSERT INTO uo_departures(id,client_id,package,depart_date,return_date,created_at,updated_at) VALUES(1,7,'Gold',?,?,?,?)`,dplus(10),dplus(20),t,t);
+  run(`INSERT INTO uo_bookings(id,client_id,ref,departure_id,bus_id,status,pax,total,data_json,created_at,updated_at) VALUES(5,7,'UO-5',1,1,'confirmed',2,1000,?,?,?)`,JSON.stringify({main_name:'Asha Nair',main_phone:'0501234567'}),t,t);
+  run(`INSERT INTO uo_bookings(id,client_id,ref,departure_id,bus_id,status,pax,total,data_json,created_at,updated_at) VALUES(6,8,'OTHER',1,1,'confirmed',2,1000,?,?,?)`,JSON.stringify({main_name:'Other agency',main_phone:'0501234567'}),t,t);
+  run(`INSERT INTO uo_payments(client_id,receipt_no,kind,target_type,target_id,amount,created_at) VALUES(7,'R1','receipt','booking',5,400,?)`,t);
+  run(`INSERT INTO uo_passengers(client_id,booking_id,departure_id,full_name,passport_no,created_at,updated_at) VALUES(7,5,1,'Omar','',?,?)`,t,t);
+  run(`INSERT INTO uo_visas(client_id,ref,booking_id,visa_status,full_name,created_at,updated_at) VALUES(7,'V1',5,'received','Asha',?,?)`,t,t);
+  run(`INSERT INTO tpp_bookings(client_id,ref,allotment_id,package_id,package_name,depart_date,return_date,name,phone,pax,total,collected,lead_id,data_json,created_at,updated_at) VALUES(7,'PK-1',1,'1','Bali',?,?,'Ben','971502222222',2,2000,500,'2',?,?,?)`,dplus(13),dplus(18),JSON.stringify({trip_id:60}),t,t);
+  w.trips.push({Id:60,lead_id:2,client_phone:'971502222222',client_name:'Ben',destination:'Bali',departure_date:dplus(13),sell_price:2000,deposit:0,currency:'AED',status:'confirmed'},
+    {Id:61,client_phone:'971507777777',client_name:'Walk In',destination:'Dubai',departure_date:dplus(2),return_date:dplus(6),sell_price:900,deposit:900,currency:'AED',status:'confirmed'});
+  run(`INSERT INTO tp_services(client_id,trip_id,type,title,confirm_status) VALUES(7,61,'hotel','Rove Hotel','to_book')`);
+}
+test('connected: one customer across modules, nothing doubled, other accounts never read',async()=>{
+  const w=world(); await modules(w); await w.req('GET','board');
+  const a=(await w.req('GET','lead?lead_id=1')).connected; assert.deepEqual(a.records.map(r=>r.ref),['UO-5']);
+  const u=a.records[0]; assert.equal(u.due,600); assert.deepEqual(u.issues.map(i=>i.key).sort(),['balance','passport','visa_ready']); assert.equal(JSON.stringify(a).includes('Other agency'),false);
+  const b=(await w.req('GET','lead?lead_id=2')).connected; assert.deepEqual(b.records.map(r=>r.ref),['PK-1']); assert.equal(b.records[0].due,1500);
+});
+test('customer care: board, message, once; a booked trip is not chased',async()=>{
+  const w=world(); await modules(w); const b=await w.req('GET','board');
+  assert.deepEqual(b.care.map(x=>x.ref).sort(),['#61','PK-1','UO-5']); assert.equal(b.care.find(x=>x.ref==='#61').id,0);
+  assert.match(b.care.find(x=>x.ref==='#61').issues.map(i=>i.text).join(' '),/Rove Hotel/);
+  assert.ok(!b.calls.some(x=>x.id===2)); assert.ok(!b.rescue.some(x=>x.id===2)); // Ben is booked
+  const q={lead_id:1,kind:'care',module:'umrah',record:5,issue:'balance'}, d=await w.req('POST','draft',q); assert.match(d.text,/AED 600 is still to pay/); assert.equal(d.reason,'care_balance');
+  w.ai='{"message":"Hi Asha, AED 750 is due"}'; assert.equal((await w.req('POST','draft',{...q,ai:true})).ai,false); // wrong amount refused
+  assert.equal((await w.req('POST','draft',{...q,issue:'back'})).status,404);
+  await w.req('POST','send',{lead_id:1,kind:'care',reason:d.reason,text:d.text}); assert.equal(w.sent.length,1);
+  const after=(await w.req('GET','board')).care.find(x=>x.ref==='UO-5'); assert.ok(!after.issues.some(i=>i.key==='balance'));
+});
+test('connected: module reminders are not repeated, permissions and switch are kept',async()=>{
+  const w=world(); await modules(w); w.db.prepare(`UPDATE tpp_bookings SET data_json=?`).run(JSON.stringify({trip_id:60,wa_consent:true})); await w.req('GET','board');
+  const r=(await w.req('GET','lead?lead_id=2')).connected.records[0].issues.find(i=>i.key==='balance'); assert.equal(r.auto,true); assert.equal(r.say,false);
+  w.client.team_permissions=JSON.stringify({'a@x.com':{role:'agent',modules:['leads','chats']}});
+  assert.equal((await w.req('GET','lead?lead_id=1',null,'a@x.com')).connected,null); assert.equal((await w.req('GET','board',null,'a@x.com')).care,undefined);
+  assert.equal((await w.req('POST','remind',{lead_id:1,due_at:iso(24),note:'Call'},'a@x.com')).ok,true); assert.equal(w.db.prepare('SELECT assignee FROM travel_followups').get().assignee,'a@x.com');
+  w.client.travel_intel_config=JSON.stringify({features:{connect:false}}); assert.equal((await w.req('GET','lead?lead_id=1')).connected,null); assert.equal((await w.req('GET','board')).care,undefined);
+});
+test('connected: reading the modules never writes to them',async()=>{
+  const w=world(); await modules(w); await w.req('GET','board'); const wrote=new Set(), prep=w.env.DB.prepare;
+  w.env.DB.prepare=s=>{ const m=/^\s*(?:INSERT(?: OR \w+)? INTO|UPDATE|DELETE FROM|ALTER TABLE)\s+(\w+)/i.exec(s); if(m) wrote.add(m[1]); return prep(s); };
+  await xiRefresh(w.env,w.client,w.deps,{force:true}); await w.req('GET','board'); await w.req('GET','lead?lead_id=1'); await w.req('POST','draft',{lead_id:1,kind:'care',module:'umrah',record:5,issue:'passport'});
+  assert.ok(wrote.size); assert.deepEqual([...wrote].filter(t=>!t.startsWith('int_')),[]);
+});
+
+test('extras: visas and attestation for that country only, cheapest first; not a visa they already have',async()=>{
+  const {xcExtras}=await import('./travel-intel-connect.js');
+  const list=[{kind:'visa',id:'1',title:'UAE 60',iso:'AE',price:500},{kind:'visa',id:'2',title:'UAE 30',iso:'AE',price:300},{kind:'visa',id:'3',title:'Oman',iso:'OM',price:90},{kind:'car',id:'4',title:'Yaris',iso:'',price:120},{kind:'car',id:'5',title:'Prado',iso:'',price:400}];
+  assert.deepEqual(xcExtras(list,{iso:'AE'}).map(x=>x.id),['2','1','4']); assert.deepEqual(xcExtras(list,{iso:'AE'},{visa:false}).map(x=>x.id),['4']);
+});

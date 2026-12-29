@@ -9,7 +9,7 @@ const file = (f) => 'file://' + path.resolve(__dirname, '../' + f);
 const OWNER = 'boss@example.com';
 const d = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 const h = (n) => new Date(Date.now() - n * 36e5).toISOString();
-const FEATURES = ['calls', 'rescue', 'links', 'fares', 'guardian', 'radar', 'winback', 'learning', 'learn', 'ai'];
+const FEATURES = ['calls', 'rescue', 'links', 'fares', 'guardian', 'connect', 'radar', 'winback', 'learning', 'learn', 'ai'];
 const CONFIG = { features: Object.fromEntries(FEATURES.map((k) => [k, true])), stall_days: 2, group_min: 4, winback_days: 45, link_days: 3, template: '', template_lang: 'en', visa_notes: '' };
 const L = { id: 1, name: 'Asha Nair', phone: '971501234567', owner: OWNER, label: 'Dubai', route: 'Kochi → Dubai', depart: d(12), ret: '', status: 'quote_sent' };
 const BOARD = { ok: true, admin: true, config: CONFIG, refreshed_at: h(0.1), refresh_note: '', open: 2,
@@ -24,13 +24,18 @@ const BRIEF = { ok: true, features: CONFIG.features, lead: { ...L, out: 'open', 
 
 const CTX = { summary: 'Wants Dubai for two, finds it <i>costly</i>', language: 'Malayalam', needs: ['Direct flight'], worries: [{ type: 'price', quote: 'വില കൂടുതലാണ്' }], questions: [], promised: [], next_step: 'Offer a cheaper date' };
 
+const CONN = { records: [{ m: 'umrah', id: 5, ref: 'UO-5', title: 'Umrah · <b>Gold</b>', module: 'Umrah & Visa Ops', status: 'confirmed', depart: '2099-01-08', ret: '2099-01-18', due: 600, currency: 'AED', open: { page: 'tvumrahops', kind: 'booking', id: 5 },
+  issues: [{ key: 'balance', level: 'error', text: 'Balance AED 600 still to pay', say: true }, { key: 'depart', level: 'info', text: 'Travels tomorrow', auto: true }] }],
+  profiles: [{ id: 3, name: 'Asha Nair', likes: ['Meal: Vegetarian'], open: { page: 'profiles', kind: 'profile', id: 3 } }], extras: [{ kind: 'visa', title: 'UAE tourist visa', price: 350, currency: 'AED', note: '3 days' }], followups: [] };
+const CARE = [{ id: 1, name: 'Asha Nair', phone: '971501234567', label: 'Umrah · Gold', ref: 'UO-5', module: 'Umrah & Visa Ops', depart: '2099-01-08', open: { page: 'tvumrahops', kind: 'booking', id: 5 }, issues: CONN.records[0].issues.slice(0, 1) }];
+
 function intel(calls, over = {}) {
   return async (route) => {
     const r = route.request(), u = new URL(r.url()), p = u.pathname.split('/travel-intel/')[1], body = r.postData() ? r.postDataJSON() : null;
     calls.push({ p, m: r.method(), body });
     const read = calls.some((c) => c.p === 'context');
     const out = { board: BOARD, lead: read ? { ...BRIEF, context: CTX, context_stale: false } : BRIEF, context: { ok: true, context: { ...CTX, fresh: true } }, draft: { ok: true, kind: body?.kind, reason: body?.reason, text: body?.ai ? 'AI text' : 'Hi Asha, we have AED 700 per person.', ai: !!body?.ai, window_open: true, template: '' }, send: { ok: true, via: 'chat', note: '' },
-      link: { ok: true, token: 'a'.repeat(32), text: 'Hi Asha, here are your options:' }, snooze: { ok: true },
+      link: { ok: true, token: 'a'.repeat(32), text: 'Hi Asha, here are your options:' }, snooze: { ok: true }, remind: { ok: true },
       radar: { ok: true, destinations: [{ label: 'Dubai', now: 9, trend: 80, rate: 22, note: 'Going up' }], groups: [{ label: 'Dubai', from: d(9), to: d(12), pax: 5, leads: [{ id: 1, name: 'Asha', pax: 2 }] }] },
       results: { ok: true, days: 90, total: 20, won: 6, lost: 4, reasons: [{ label: 'Price', n: 3 }], destinations: [], agents: [], results: { sent: 5, replied: 3, won: 1, by: [{ label: 'Price', sent: 5, replied: 3, won: 1 }] } },
       fares: { ok: true, label: 'Dubai', fare: { n: 12, currency: 'AED', low: 850, high: 1100, min: 700, won: null }, package: null, rows: [{ src: 'trip', at: h(9), travel_date: d(3), amount: 2000, per_person: 1000, currency: 'AED', won: 1 }], places: [{ key: 'DXB', label: 'Dubai', n: 12 }] }, ...over }[p];
@@ -157,4 +162,27 @@ test('customer page: totals, vote, choose, ask; an expired page only shows', asy
   await page.locator('#q').fill('Is breakfast included?'); await page.locator('#ask').click(); await expect(page.locator('#msg')).toContainText('Question sent');
   expect(bodies.at(-1)).toMatchObject({ action: 'ask', text: 'Is breakfast included?', name: 'Mum' });
   P.expired = true; await page.reload(); await expect(page.locator('main')).toContainText('have expired'); await expect(page.locator('button')).toHaveCount(0);
+});
+
+test('customer care: other modules in the brief, a care message, open the booking, remind me', async ({ page }) => {
+  BOARD.care = CARE; BRIEF.connected = CONN;
+  try {
+    const { calls, errors } = await dash(page, true);
+    await page.evaluate(() => { window.__go = []; navigate('tvintel'); });
+    await page.getByRole('tab', { name: /Customer care/ }).click();
+    const row = page.locator('[data-care]'); await expect(row).toContainText('Balance AED 600 still to pay');
+    await row.getByRole('button', { name: 'Help this customer' }).click();
+    const conn = row.locator('[data-x=conn]');
+    await expect(conn).toContainText('Umrah · <b>Gold</b>'); await expect(conn).toContainText('Meal: Vegetarian'); await expect(conn).toContainText('UAE tourist visa'); await expect(conn).toContainText('sends this reminder itself');
+    await expect(conn.locator('[data-a=care]')).toHaveCount(1); await conn.locator('[data-a=care]').click();
+    await expect(row.locator('[data-x=text]')).toBeVisible();
+    expect(calls.find((c) => c.p === 'draft').body).toMatchObject({ kind: 'care', module: 'umrah', record: '5', issue: 'balance' });
+    expect(calls.some((c) => c.p === 'send')).toBe(false);
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, fullPage: true });
+    await conn.getByRole('button', { name: /Remind me/ }).click(); await expect.poll(() => calls.some((c) => c.p === 'remind')).toBe(true);
+    await page.evaluate(() => { clientRecord.ta_enabled = 'Yes'; clientRecord.umrah_ops_enabled = 'Yes'; window.tvSearchGo = (x) => window.__go.push(x.open); });
+    await row.getByRole('button', { name: 'Open booking' }).click();
+    expect(await page.evaluate(() => window.__go)).toEqual([{ page: 'tvumrahops', kind: 'booking', id: 5 }]);
+    expect(errors).toEqual([]);
+  } finally { delete BOARD.care; delete BRIEF.connected; }
 });

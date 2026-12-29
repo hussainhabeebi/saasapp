@@ -32,7 +32,7 @@ export const xiShort=d=>day(d)?new Date(d+'T00:00:00Z').toLocaleDateString('en-G
 /* ── Settings ── */
 export const XI_FEATURES=[
   ['calls','Call-now list & lead score'],['rescue','Deal rescue'],['links','Customer option links'],
-  ['fares','Fare memory & price watch'],['guardian','Trip guardian'],['radar','Demand radar & group matcher'],
+  ['fares','Fare memory & price watch'],['guardian','Trip guardian'],['connect','Connected modules & customer care'],['radar','Demand radar & group matcher'],
   ['winback','Next-trip reminders'],['learning','Results & lost-lead analysis'],['learn','Learn from chats'],['ai','AI-written messages'],
 ];
 const DEF={stall_days:2, group_min:4, winback_days:45, link_days:3, template:'', template_lang:'en', visa_notes:''};
@@ -408,7 +408,7 @@ export function xiBestAgent(f, learn){
 export function xiResults(actions){
   const m={}; let sent=0,replied=0,won=0;
   for(const a of actions||[]){ sent++; if(a.replied_at) replied++; if(a.won_at) won++;
-    const r=(m[a.reason||a.kind]||={key:a.reason||a.kind, label:XI_STALL[a.reason]||{winback:'Next-trip message',watch:'Price watch',group:'Group offer',link:'Option link'}[a.reason||a.kind]||a.reason||a.kind, sent:0, replied:0, won:0});
+    const r=(m[a.reason||a.kind]||={key:a.reason||a.kind, label:XI_STALL[a.reason]||{winback:'Next-trip message',watch:'Price watch',group:'Group offer',link:'Option link',care_balance:'Balance to pay',care_hold:'Seat hold ending',care_passport:'Passport details',care_visa_ready:'Visa is ready',care_depart:'Before travel',care_back:'Welcome back'}[a.reason||a.kind]||a.reason||a.kind, sent:0, replied:0, won:0});
     r.sent++; if(a.replied_at) r.replied++; if(a.won_at) r.won++; }
   return {sent, replied, won, by:Object.values(m).sort((a,b)=>b.sent-a.sent)};
 }

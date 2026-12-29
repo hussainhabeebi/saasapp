@@ -2900,6 +2900,14 @@ card, request, scheduled work or database table, and customer links answer 404. 
   with the customer's exact words. Long numbers and emails are removed before the AI sees the chat. Messages are
   written from these notes plus your team's own past replies that led to bookings, with names, numbers and links
   removed. Learning stays inside the account.
+- **Connected modules & customer care** (its own switch; `travel-intel-connect.js`): the brief shows the same
+  customer's Trips / Trip Accounts balance, trip file services, Umrah bookings and visas, Packages Pro bookings,
+  Live Flights bookings, Travellers profile and staff follow-ups, plus visas, attestation and cars that fit the
+  trip. The **Customer care** tab lists booked customers who need something now. Records are matched by the saved
+  lead, else the last 9 digits of the mobile. It only reads the other modules. An enquiry for a trip that is
+  already booked leaves Call now and Deal rescue. Reminders that Umrah Pro or Packages Pro send themselves are
+  not offered again. Teammates without the Travel Agency module do not see these records. "Remind me tomorrow"
+  adds a normal staff follow-up (`travel_followups`).
 - **Does not touch flows:** the bot, flows, follow-ups and automations never read `int_*`, and reading or
   learning writes nowhere else. Pressing Send is the same as a teammate replying in Chats, with the same effects.
 - **Data:** D1 tables `int_*`, created on first use. Enquiries, trips, packages and fares are only read. The

@@ -8,7 +8,14 @@ async function xiApi(path, opts={}){
   const d=await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); return d;
 }
 let _xi={board:null,at:0,tab:'calls',open:0,cid:null,extra:{}};
-const xiOpts=o=>({api:xiApi,toast:m=>showToast(m),currency:clientRecord?.deal_currency,...o});
+const xiOpts=o=>({api:xiApi,toast:m=>showToast(m),currency:clientRecord?.deal_currency,open:xiGoRecord,...o});
+// Opens a record in its own module, only where this person may go.
+function xiGoRecord(x){
+  if(!x||!['tvtrips','tvumrahops','tvpkgpro','tvlive','profiles'].includes(x.page)) return;
+  if(!isTravelView()||!tvCanSee(x.page)){ showToast('This page is not available for you here'); return; }
+  if(typeof closeModal==='function'&&$id('modalDetail')?.classList.contains('open')) closeModal('modalDetail');
+  tvSearchGo({open:x});
+}
 
 /* ── Enquiry profile ── */
 function xiRenderDetail(lead){
@@ -40,6 +47,7 @@ function xiTabs(b){
   const f=b.config.features, n=a=>a?.length||0, t=[];
   if(f.calls) t.push(['calls','📞 Call now',n(b.calls)]);
   if(f.rescue) t.push(['rescue','🛟 Deal rescue',n(b.rescue)]);
+  if(b.care) t.push(['care','💙 Customer care',n(b.care)]);
   if(f.links) t.push(['chosen','🔗 Customer choices',n(b.chosen)]);
   if(f.guardian) t.push(['guardian','🛂 Trip guardian',n(b.guardian)]);
   if(f.winback) t.push(['winback','🔁 Next trips',n(b.winback)]);
@@ -61,12 +69,12 @@ async function renderTravelIntel(force){
 }
 function xiTab(k){ _xi.tab=k; _xi.open=0; renderTravelIntel(); }
 async function xiRefreshNow(btn){ btn.disabled=true; btn.textContent='Refreshing…'; try{ const r=await xiApi('refresh',{method:'POST',body:'{}'}); if(r.skipped) showToast('Already up to date'); _xi.extra={}; }catch(e){ showToast(e.message); } renderTravelIntel(true); }
-const XI_HELP={calls:'Highest score first. Every point has a reason; open a row to see them all.',rescue:'Quoted customers who went quiet, and why. A message is ready for you to check and send.',chosen:'What customers picked or asked on their option page.',
+const XI_HELP={care:'Booked customers who need something now: from Trips, Umrah & Visa, Packages Pro and Live Flights. Reminders a module already sends by itself are not listed.',calls:'Highest score first. Every point has a reason; open a row to see them all.',rescue:'Quoted customers who went quiet, and why. A message is ready for you to check and send.',chosen:'What customers picked or asked on their option page.',
   guardian:'Trips in the next 60 days with a passport, payment or booking problem.',winback:'Past customers whose usual travel time is coming up.',watches:'You are told when one of your own fares or packages reaches the customer’s price.'};
-const XI_EMPTY={calls:'Nobody needs a call right now.',rescue:'No stopped deals. Good.',chosen:'No choices yet. Make an option page from any enquiry.',guardian:'No problems found for trips in the next 60 days.',winback:'No repeat trips expected soon.',watches:'No price watches. Add one from any enquiry.'};
+const XI_EMPTY={care:'Every booked customer is taken care of.',calls:'Nobody needs a call right now.',rescue:'No stopped deals. Good.',chosen:'No choices yet. Make an option page from any enquiry.',guardian:'No problems found for trips in the next 60 days.',winback:'No repeat trips expected soon.',watches:'No price watches. Add one from any enquiry.'};
 function xiDrawTab(){
   const el=$id('xiList'), k=_xi.tab, b=_xi.board; if(!el||!k) return;
-  if(k==='fares') return xiFares(); if(k==='radar') return xiRadarTab(); if(k==='results') return xiResultsTab();
+  if(k==='care') return xiCareTab(el,b); if(k==='fares') return xiFares(); if(k==='radar') return xiRadarTab(); if(k==='results') return xiResultsTab();
   const line={ calls:x=>(x.why||[]).filter(w=>w.p>0).slice(0,3).map(w=>esc(w.t)).join(' · ')+(x.best_agent?` · best closer: ${esc(x.best_agent.email.split('@')[0])}`:''),
     chosen:x=>[x.choice&&`Chose “${esc(x.choice)}”${x.by?' · '+esc(x.by):''}`,x.question&&`Asked: “${esc(x.question)}”`].filter(Boolean).join(' · '),
     guardian:x=>x.issues.map(i=>`<span class="${i.level==='error'?'xi-err':'xi-warn'}">${esc(i.message)}</span>`).join('<br>'), winback:x=>esc(x.why),
@@ -77,6 +85,17 @@ function xiDrawTab(){
     <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" onclick="xiOpen(${Number(x.id)})">${k==='rescue'||k==='winback'?'Write message':'Open brief'}</button><button class="btn btn-secondary btn-sm" onclick="openLeadChat(${Number(x.id)})">Chat</button>${['calls','rescue','winback'].includes(k)?`<button class="btn btn-secondary btn-sm" onclick="xiSnooze(${Number(x.id)})" title="Hide from these lists for 3 days">Snooze</button>`:''}</div></div>
     <div class="xi-slot"></div></div>`).join(''):`<div class="card">${XI_EMPTY[k]}</div>`}`;
   if(_xi.open){ const id=_xi.open; _xi.open=0; xiOpen(id); }
+}
+function xiCareTab(el,b){
+  el.innerHTML=`<div class="tv-meta" style="margin-bottom:8px">${XI_HELP.care}</div>${b.care.length?b.care.map((x,i)=>`<div class="card" style="margin-bottom:8px;padding:12px 14px" data-care="${i}"><div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap"><div style="flex:1;min-width:200px"><div style="font-weight:700">${esc(x.name||x.phone||'Customer')} <span class="tv-meta">· ${esc(x.label)}${x.depart?' · '+XI.day(x.depart):''}</span></div>
+    <div style="font-size:12.5px">${x.issues.map(i=>`<div class="${i.level==='error'?'xi-err':i.level==='warn'?'xi-warn':''}">${esc(i.text)}</div>`).join('')}</div><div class="tv-meta">${esc(x.module)} ${esc(x.ref||'')}${x.id?'':' · no enquiry linked, so message from the module'}</div></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${x.id?`<button class="btn btn-primary btn-sm" data-do="brief">Help this customer</button><button class="btn btn-secondary btn-sm" data-do="chat">Chat</button>`:''}<button class="btn btn-secondary btn-sm" data-do="open">Open booking</button></div></div><div class="xi-slot"></div></div>`).join(''):`<div class="card">${XI_EMPTY.care}</div>`}`;
+  el.querySelectorAll('[data-care]').forEach(row=>row.querySelectorAll('[data-do]').forEach(btn=>btn.onclick=()=>{
+    const x=b.care[row.dataset.care], slot=row.querySelector('.xi-slot');
+    if(btn.dataset.do==='open') return xiGoRecord(x.open); if(btn.dataset.do==='chat') return openLeadChat(x.id);
+    if(slot.innerHTML){ slot.innerHTML=''; slot._xi=null; return; }
+    slot.style.cssText='margin-top:10px;padding-top:10px;border-top:1px solid var(--line)'; XI.mount(slot,x.id,xiOpts({onSent:()=>{ _xi.at=0; }}));
+  }));
 }
 function xiOpen(id){
   const slot=document.querySelector(`#xiList [data-xi="${id}"] .xi-slot`); if(!slot) return;
@@ -135,7 +154,8 @@ async function xiResultsTab(days){
 
 // Saved in Live Agency → ⚙️ Travel Settings (inside a frame): the menu follows straight away.
 window.addEventListener('message',ev=>{
-  const d=ev.data; if(!d||d.type!=='xi:settings'||typeof clientRecord==='undefined'||!clientRecord) return;
+  const d=ev.data; if(d?.type==='xi:open'&&(ev.origin===location.origin||(location.protocol==='file:'&&ev.origin==='null'))) return xiEnabled()&&xiGoRecord(d.open);
+  if(!d||d.type!=='xi:settings'||typeof clientRecord==='undefined'||!clientRecord) return;
   if(ev.origin!==location.origin&&!(location.protocol==='file:'&&ev.origin==='null')) return;
   clientRecord.travel_intel_enabled=d.enabled?'Yes':'No'; _xi={..._xi,board:null,at:0};
   if(typeof tvApply==='function') tvApply();

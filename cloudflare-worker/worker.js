@@ -26955,6 +26955,16 @@ export const XI_DEPS={
     }
     return out;
   },
+  // What can go with a trip: visas and document attestation by country, and the agency's own cars.
+  extras:async (env, c)=>{
+    const cid=Number(c.Id), out=[], add=(kind,source,rows,f)=>{ const live=new Set(ltPortalRows(source, rows).map(r=>r.id)); for(const r of rows) if(live.has(String(r.Id??r.id))){ const x=f(r); out.push({kind, id:String(r.Id??r.id), ...x, title:String(x.title||'').slice(0,80), price:Number(x.price)||0, currency:String(r.currency||c.deal_currency||'').trim().toUpperCase().slice(0,3)}); } };
+    const read=async kind=>{ const t=taResolveTable(c, kind); return t?xiReadAll(env, t, `(client_id,eq,${cid})`, {cap:300}):[]; };
+    add('visa', 'visas', await read('visas'), r=>({title:`${r.visa_country} ${String(r.visa_type||'').replace(/_/g,' ')} visa`.replace(/\s+/g,' ').replace(/visa visa$/i,'visa'), iso:XI_DEPS.place(r.visa_country).iso, price:r.adult_price, note:String(r.processing_time||'').slice(0,60)}));
+    add('car', 'cars', await read('cars'), r=>({title:r.name||[r.make,r.model].filter(Boolean).join(' '), iso:'', price:r.daily_rate, note:'per day'}));
+    const at=await env.DB.prepare(`SELECT id,name,country,fee,currency,turnaround_time,status FROM attest_services WHERE client_id=? AND status='active' LIMIT 200`).bind(cid).all().catch(e=>{ if(/no such table/i.test(e.message)) return {results:[]}; throw e; });
+    add('attest', 'attestation', at.results||[], r=>({title:r.name, iso:XI_DEPS.place(r.country).iso, price:r.fee, note:String(r.turnaround_time||'').slice(0,60)}));
+    return out;
+  },
   windowOpen:async (env, cid, leadId)=>{
     const r=await env.DB.prepare(`SELECT MAX(ts) AS at FROM lead_messages WHERE client_id=? AND lead_id=? AND role='user'`).bind(Number(cid), Number(leadId)).first().catch(()=>null);
     return !!(r?.at&&Date.now()-Date.parse(r.at)<WA_WINDOW_MS);
