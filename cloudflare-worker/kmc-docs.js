@@ -5,7 +5,8 @@
    private link to the PDF (deps.sendDocument in worker.js). Each document is claimed first
    (kmcDocClaim): a second send of the same one asks before it repeats.
 
-   A quotation's `price` is the package price; `charges` are this customer's extras or deductions, and
+   A quotation is a `rate` per person for `pax` travellers; `price` is always pax × rate, worked out here
+   (quotations from before that have a total only). `charges` are this customer's extras or deductions, and
    kmcQuoteTotal is what they pay. KMC → Settings holds the terms and the cancellation policy, printed
    on every quotation here and every itinerary (made in the browser, frontend/kmc-docs.js).
 
@@ -84,6 +85,7 @@ export function kmcQuoteFields(b){
   const q={dest:clip(b.dest,120), dep:isDay(b.dep)?b.dep:'', pax:Math.min(99,Math.max(1,parseInt(b.pax,10)||1)), price:Math.round(Number(b.price)*100)/100,
     cur:/^[A-Z]{3}$/.test(String(b.cur||''))?b.cur:'INR', inc:text(b.inc,600), exc:text(b.exc,400), valid:isDay(b.valid)?b.valid:'', adv:Math.max(0,Math.round(Number(b.adv||0)*100)/100)||0};
   if(!q.dest) throw err(400,'Add the package or destination.');
+  if(b.rate!=null&&b.rate!==''){ const rate=Math.round(Number(b.rate)*100)/100; if(!(rate>0)) throw err(400,'Add the rate per person.'); q.rate=rate; q.price=Math.round(rate*q.pax*100)/100; }
   if(!(q.price>0)) throw err(400,'Add the price.');
   const charges=kmcCharges(b.charges); if(charges.length) q.charges=charges;
   const total=kmcQuoteTotal(q);
@@ -113,13 +115,14 @@ function kmcQuoteDraw(q,{quote_no='DRAFT',name='',phone='',traveller_no='',setti
     list('Includes',q.inc); list('Not included',q.exc);
     y-=14; const sum=(k,v,rgb)=>{ need(30); box(44,y-8,507,26,rgb); t(54,y,k,11,true); t(400,y,v,12,true); y-=30; };
     const extra=q.charges||[];
-    if(q.pax>1) sum(extra.length?'Package price per person':'Per person',money(q.price/q.pax),'0.97 0.97 0.97');
+    if(q.pax>1) sum('Rate per person',money(q.rate||q.price/q.pax),'0.97 0.97 0.97');
+    if(q.pax>1&&!extra.length) sum('Number of travellers',String(q.pax),'0.97 0.97 0.97');
     if(extra.length){
-      sum('Package price',money(q.price),'0.97 0.97 0.97'); need(40); t(54,y,'Additional charges',10,true,grey); y-=18;
+      sum(q.pax>1?`Package price (${q.pax} travellers)`:'Package price',money(q.price),'0.97 0.97 0.97'); need(40); t(54,y,'Additional charges',10,true,grey); y-=18;
       for(const x of extra){ const lines=kmcPdfFit(x.name,330,10); need(lines.length*13+6); t(400,y,`${x.type==='deduct'?'-':'+'} ${money(x.amount)}`,10.5); for(const l of lines){ t(54,y,l,10); y-=13; } y-=5; }
       y-=8;
     }
-    sum(extra.length?'Final total':'Total price',money(kmcQuoteTotal(q)),'0.86 0.95 0.89'); if(q.adv) sum('Advance to confirm',money(q.adv),'0.99 0.93 0.86');
+    sum(extra.length?'Final total':q.pax>1?`Total price for ${q.pax} travellers`:'Total price',money(kmcQuoteTotal(q)),'0.86 0.95 0.89'); if(q.adv) sum('Advance to confirm',money(q.adv),'0.99 0.93 0.86');
     t(400,78,clip(s.signatory,30),9.5,true); t(400,65,clip(s.org_name,34),8.5);
     t(44,40,'Seats and prices are confirmed only when the advance is received.',8.5,false,grey);
     // The first lines share this page when there is room; the rest runs on for as many pages as it takes.
@@ -163,7 +166,7 @@ async function quoteChoices(env,c,cid,crm,lead_id){
 }
 // The trip a quotation is filed as (the ta_bookings row the Trips screen shows).
 export function kmcQuoteTrip(cid,lead,q,quote_no,now=new Date().toISOString()){
-  const note=[`Quotation ${quote_no} sent from the Inbox${q.valid?' - valid till '+q.valid:''}`,q.inc?'Includes: '+q.inc:'',q.exc?'Not included: '+q.exc:'',...(q.charges?[`Package price: ${q.cur} ${q.price}`,...q.charges.map(x=>`${x.type==='deduct'?'-':'+'} ${x.name}: ${q.cur} ${x.amount}`)]:[]),q.adv?`Advance to book: ${q.cur} ${q.adv}`:''].filter(Boolean).join('\n');
+  const note=[`Quotation ${quote_no} sent from the Inbox${q.valid?' - valid till '+q.valid:''}`,q.inc?'Includes: '+q.inc:'',q.exc?'Not included: '+q.exc:'',q.rate&&q.pax>1?`Rate: ${q.pax} x ${q.cur} ${q.rate} per person`:'',...(q.charges?[`Package price: ${q.cur} ${q.price}`,...q.charges.map(x=>`${x.type==='deduct'?'-':'+'} ${x.name}: ${q.cur} ${x.amount}`)]:[]),q.adv?`Advance to book: ${q.cur} ${q.adv}`:''].filter(Boolean).join('\n');
   const core={client_name:lead.Name||String(lead.Phone||''),client_phone:String(lead.Phone||''),package_name:q.dest,departure_date:q.dep||null,pax:q.pax,currency:q.cur,sell_price:kmcQuoteTotal(q),deposit:0,status:'quoted',notes:note,client_id:String(cid)};
   return {core,row:{...core,destination:q.dest,adults:q.pax,status_changed_at:now,created_at:now.slice(0,10),lead_id:String(lead.Id),source:'whatsapp_chat'}};
 }

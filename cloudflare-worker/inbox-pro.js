@@ -855,10 +855,11 @@ export function ipPayloadPhoneIds(body){
   for(const e of body?.entry||[]) for(const ch of e?.changes||[]){ const p=String(ch?.value?.metadata?.phone_number_id||''); if(p) out.add(p); }
   return [...out];
 }
-// Which account and which of its WhatsApp numbers a Meta phone_number_id belongs to.
+// Which account and which of its WhatsApp numbers a Meta phone_number_id belongs to. A number moved from
+// one client to another leaves the old client's row behind: the one it is connected on now comes first.
 async function channelForPhoneId(env, deps, pid){
   pid=String(pid);
-  const r=await env.DB.prepare('SELECT client_id, inbox_id FROM ip_channels WHERE wa_phone_id=? LIMIT 1').bind(pid).first().catch(()=>null);
+  const r=await env.DB.prepare('SELECT client_id, inbox_id FROM ip_channels WHERE wa_phone_id=? ORDER BY (want=1 AND status=\'on\') DESC, status=\'off\' LIMIT 1').bind(pid).first().catch(()=>null);
   if(r?.client_id){ const c=await deps.getClientById(env, r.client_id).catch(()=>null); return c?{c, inbox:String(r.inbox_id)}:null; }
   // Connected before numbers were handled one by one: move that setup onto its channel row.
   const old=await env.DB.prepare('SELECT client_id FROM ip_settings WHERE wa_phone_id=? LIMIT 1').bind(pid).first().catch(()=>null);
