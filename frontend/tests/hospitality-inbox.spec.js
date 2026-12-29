@@ -11,13 +11,13 @@ const day = n => ago(-n * 1440).slice(0, 10);
 const booking = (id, lead, from, to, status, total, received) => ({ id, ref: 'HT-0000' + id, unit_id: 1, lead_id: lead, guest_name: 'Guest ' + lead, guest_phone: '', check_in: day(from), check_out: day(to), nights: to - from, adults: 2, status, currency: 'INR', total_amount: total, money: { total, extras: 0, received, refunded: 0, balance: total - received, currency: 'INR' } });
 const BOOKINGS = [booking(1, 2, 3, 5, 'confirmed', 10000, 4000), booking(2, 90, 0, 1, 'checked_in', 9000, 9000)];
 
-async function boot(page, { noAccess = false, bookings = BOOKINGS, odd = {}, size = { width: 1600, height: 850 } } = {}) {
+async function boot(page, { noAccess = false, bookings = BOOKINGS, odd = {}, record = {}, size = { width: 1600, height: 850 } } = {}) {
   const calls = [], errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.setViewportSize(size);
   await page.addInitScript(me => { localStorage.setItem('lv_session', 't'); localStorage.setItem('lv_me_email', me); }, ME);
   const rows = Array.from({ length: 120 }, (_, i) => ({ lead_id: i + 1, client_id: 7, channel: 'whatsapp', name: 'Guest ' + (i + 1), phone: '9198000' + (10000 + i), conv_id: String(i + 1), inbox_id: '9', status: 'open', handover: 'No', handover_by: '', assignee_email: '', labels: '', labels_key: ',', pinned: 0, unread_count: 0, last_message_id: i, last_message_at: ago(i * 10 + 1), last_message_preview: 'hello', last_message_dir: 'in', last_customer_at: ago(i * 10 + 1), stage: i % 2 ? 'human_handover' : '', updated_at: ago(i), ...odd[i + 1] }));
-  const client = { Id: 7, client_name: 'Hill Stays', industry: 'hospitality', hospitality_enabled: 'Yes', hospitality_style: 'hillora', custom_dashboard: 'hospitality', authentik_email: ME, team_permissions: '{}' };
+  const client = { Id: 7, client_name: 'Hill Stays', industry: 'hospitality', hospitality_enabled: 'Yes', hospitality_style: 'hillora', custom_dashboard: 'hospitality', authentik_email: ME, team_permissions: '{}', ...record };
   await page.route('**/*', route => {
     const req = route.request(), u = new URL(req.url()), p = u.pathname, q = u.searchParams, j = (json, status = 200) => route.fulfill({ status, json });
     if (u.protocol === 'file:') return route.continue();
@@ -59,6 +59,18 @@ test('one chat with an unusable value does not blank the list', async ({ page })
   const { f } = await boot(page, { odd: { 2: { name: 5 } } });
   await expect(f.locator('.contact', { hasText: 'Guest 3' })).toBeVisible();
   await expect(f.locator('.contact[data-id="2"]')).toBeVisible();
+});
+
+test('a client whose flow_json is null still gets full chat rows and folders', async ({ page }) => {
+  const { f, errors } = await boot(page, { record: { flow_json: null } });
+  const row = f.locator('.contact[data-id="2"]');
+  await expect(row.locator('.avatar')).toHaveText('G');
+  await expect(row.locator('.preview')).toContainText('hello');
+  await expect(row).toContainText('Details received');
+  await expect(f.locator('#hsFolders .fh b')).toHaveText('Hill Stays');
+  await expect(f.locator('#hsFolders [data-k="unread"]')).toBeVisible();
+  await expect(f.locator('#hsFolders [data-s="due"]')).toContainText('1');
+  expect(errors).toEqual([]);
 });
 
 test('folders, the booking on a chat, its strip and ready replies; nothing is sent by itself', async ({ page }) => {
