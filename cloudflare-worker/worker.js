@@ -6228,7 +6228,10 @@ function cwHistoryNorm(t){ return String(t||'').replace(/\s+/g,' ').trim().toLow
 // CW_HISTORY_PART_MIN characters that sits inside a longer bot reply written up to
 // CW_HISTORY_PART_MS after it. * _ ~ ` are ignored (sends use WhatsApp formatting).
 export const CW_HISTORY_PART_MS=30*60*1000, CW_HISTORY_PART_MIN=12;
-const cwPartNorm=t=>cwHistoryNorm(String(t||'').replace(/[*_~`]/g, ''));
+// The text as WhatsApp gets it, marks left out: a send turns "- x" into "• x", "**x**" into "*x*" and a
+// link into "label: url", so the message that comes back is compared after the same changes.
+const botEchoText=t=>engineMarkdownToWhatsApp(toWhatsApp(String(t||''))).replace(/[*_~`]/g, '');
+const cwPartNorm=t=>cwHistoryNorm(botEchoText(t));
 // whole: a bot row with exactly this text counts too, not only a longer one.
 function cwHistoryIsBotPart(idx, content, ms, whole=false){
   const n=cwPartNorm(content);
@@ -6330,22 +6333,32 @@ export async function chatsDropMediaPlaceholders(env, leadId){
 // for this account, so a message a person typed is never removed. Returns how many went.
 export async function chatsDropBotPartDuplicates(env, leadId, clientId){
   if(!env?.DB||!Number(leadId)) return 0;
-  const {results}=await env.DB.prepare(`SELECT id, content, ts, sender_type FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 300`)
+  const {results}=await env.DB.prepare(`SELECT id, content, ts, sender_type, cw_id FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 300`)
     .bind(Number(leadId)).all().catch(()=>({results:[]}));
   const rows=results||[];
-  if(!rows.some(r=>r.sender_type==='agent')) return 0;
+  // A bot row with a Chatwoot id may be a message that came back; the send log settles it (below).
+  const back=r=>r.sender_type==='agent'||(r.sender_type==='bot'&&Number(r.cw_id)>0);
+  if(!rows.some(back)) return 0;
   const idx={out:[]};
-  for(const r of rows) if(r.sender_type!=='agent'){ const ms=Date.parse(r.ts||''); idx.out.push({n:cwPartNorm(r.content), ms:Number.isFinite(ms)?ms:NaN}); }
-  const cands=rows.filter(r=>r.sender_type==='agent' && cwHistoryIsBotPart(idx, r.content, Date.parse(r.ts||''), true));
+  for(const r of rows) if(r.sender_type!=='agent'){ const ms=Date.parse(r.ts||''), o={id:r.id, n:cwPartNorm(r.content), ms:Number.isFinite(ms)?ms:NaN}; idx.out.push(o); }
+  const cands=rows.filter(r=>back(r) && cwHistoryIsBotPart(r.sender_type==='agent'?idx:{out:idx.out.filter(o=>o.id!==r.id)}, r.content, Date.parse(r.ts||''), true));
   if(!cands.length) return 0;
   const times=cands.map(r=>Date.parse(r.ts));
   const from=new Date(Math.min(...times)-10*60000).toISOString(), to=new Date(Math.max(...times)+10*60000).toISOString();
   const {results:sent}=await env.DB.prepare(`SELECT reply FROM bot_reply_log WHERE client_id=? AND ok=1 AND created_at>=? AND created_at<=? LIMIT 5000`)
     .bind(Number(clientId)||0, from, to).all().catch(()=>({results:[]}));
   const botSent=engineBotSentMatcher((sent||[]).map(x=>x.reply));
+  const sends=new Map(); for(const x of sent||[]){ const n=cwPartNorm(x.reply); sends.set(n, (sends.get(n)||0)+1); }
+  // A bot row goes only when its text was sent once and that send belongs to another reply here: the same
+  // text, or a longer one that went out in parts (not whole). A message really sent on its own stays.
+  const gone=new Set(), copy=r=>{
+    const n=cwPartNorm(r.content), ms=Date.parse(r.ts||'');
+    return sends.get(n)===1 && idx.out.some(o=>o.id!==r.id && !gone.has(o.id) && Math.abs(o.ms-ms)<=5*60000 && (o.n===n || (o.n.includes(n) && !sends.has(o.n))));
+  };
   let dropped=0;
   for(const r of cands){
-    if(!botSent(r.content)) continue;
+    if(r.sender_type==='bot'?!copy(r):!botSent(r.content)) continue;
+    gone.add(r.id);
     await env.DB.prepare('DELETE FROM lead_messages WHERE id=?').bind(Number(r.id)).run().catch(()=>{});
     dropped++;
   }
@@ -6603,7 +6616,8 @@ export async function engineRecordStaffReply(env, c, clientId, body){
   // hasn't written the thread yet: shown as the bot, never as a teammate. engineDropBotPartRows
   // removes it again if the turn's full reply (which contains it) is written afterwards.
   if(engineIsBotEcho(body.content, await engineRecentBotSends(env, clientId, body?.conversation?.id))){
-    if(inThread) return false;
+    const e=engineEchoNorm(body.content);
+    if(inThread || (results||[]).some(r=>engineEchoNorm(r.content).includes(e))) return false;
     await d1InsertLeadMessage(env, lead.Id, clientId, {role:'assistant', sender_type:'bot', content:String(body.content||'').trim(), ts:new Date().toISOString(), ...(cwId?{cw_id:cwId}:{})});
     return true;
   }
@@ -6629,7 +6643,7 @@ async function engineRecentBotSends(env, clientId, convId){
 }
 // Sends are converted to WhatsApp formatting (engineFormatBotText), so * _ ~ ` marks are ignored on
 // both sides: an echo of "*Leadvyne AI Pro* gives…" is still the bot's "**Leadvyne AI Pro** gives…".
-const engineEchoNorm=t=>engineNormText(String(t||'').replace(/[*_~`]/g, ''));
+const engineEchoNorm=t=>engineNormText(botEchoText(t));
 export function engineIsBotEcho(text, botSends){
   return engineBotSentMatcher(botSends)(text);
 }
@@ -43020,8 +43034,8 @@ async function engineV2HandleStaffMessage(env, c, clientId, body){
   if(engineIsBotEcho(body.content, await engineRecentBotSends(env, clientId, convId))){
     const {results}=await env.DB.prepare(`SELECT content FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 6`)
       .bind(Number(lead.Id)).all().catch(()=>({results:[]}));
-    const n=engineNormText(body.content);
-    if(!(results||[]).some(r=>{ const x=engineNormText(r.content); return x && (x===n || x.includes(n)); })){
+    const n=engineEchoNorm(body.content);
+    if(!(results||[]).some(r=>engineEchoNorm(r.content).includes(n))){
       const cwId=Number(body?.id)||0;
       await d1InsertLeadMessage(env, lead.Id, clientId, {role:'assistant', sender_type:'bot', content:String(body.content||'').trim(), ts:now, ...(cwId?{cw_id:cwId}:{})});
     }

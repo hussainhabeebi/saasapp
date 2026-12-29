@@ -82,3 +82,23 @@ test('final summary: no itinerary when a teammate has just sent it, or it is in 
   assert.doesNotMatch(await run(s=>s.add(ITIN,'agent',0,'Asha')),/ദിവസം 11/);
   assert.doesNotMatch(await run(s=>s.env.DB.prepare(`INSERT INTO lead_messages (lead_id,client_id,role,content,ts,sender_type,attachment) VALUES (5,9,'assistant','',?,'agent',?)`).bind(new Date().toISOString(),JSON.stringify({kind:'file',name:'Itinerary-Kashmir.pdf'})).run()),/ദിവസം 11/);
 });
+
+// KMC, Dec 2026: the itinerary was typed with "- " and **bold**; it went out once, as "• " and *bold*, and
+// the copy that came back no longer matched: a second bubble under the reply.
+const TYPED='**Kashmir**\n\n- മാർച്ച്: 14, 18, 23\n- ഏപ്രിൽ: 01, 04\n[Map](https://maps.test/k)\n'+'ശ്രീനഗർ ഗുൽമാർഗ് പഹൽഗാം '.repeat(30);
+const echo=(s,content,id=901)=>engineRecordStaffReply(s.env,C,9,{id,message_type:'outgoing',content,conversation:{id:77},sender:{type:'user',name:'Leadvyne'}});
+test('a reply changed by WhatsApp formatting still shows once, whichever comes first', async t=>{
+  const s=await setup(t), full=`${SUMMARY}\n\n${TYPED}`; await engineSendChatwootReply(s.env,C,9,'77',TYPED); const out=s.sent[0]; assert.notEqual(out,TYPED);
+  await s.add(full,'bot'); assert.equal(await echo(s,out),false); assert.equal((await s.rows()).length,1);
+  const u=await setup(t); await engineSendChatwootReply(u.env,C,9,'77',TYPED);
+  await echo(u,out); assert.equal((await u.rows()).length,1); assert.equal(await engineDropBotPartRows(u.env,5,full,new Date(Date.now()-5000).toISOString(),{clientId:9,convId:'77'}),1);
+});
+test('old chats: the copy that came back goes, the reply and real separate messages stay', async t=>{
+  const s=await setup(t), full=`${SUMMARY}\n\n${TYPED}`; await engineSendChatwootReply(s.env,C,9,'77',TYPED);
+  await s.add('ഏത് package ആണ് നോക്കുന്നത്?','bot',-9000); await s.add(full,'bot'); const out=s.sent[0];
+  const put=(content,cw,ms)=>s.env.DB.prepare(`INSERT INTO lead_messages (lead_id,client_id,role,content,ts,sender_type,cw_id) VALUES (5,9,'assistant',?,?,'bot',?)`).bind(content,new Date(Date.now()+ms).toISOString(),cw).run();
+  // The itinerary really sent on its own, then again inside a summary that went out whole: both stay.
+  await put(out,900,5000); await OLD(s.env,full); assert.equal(await chatsDropBotPartDuplicates(s.env,5,9),0); await s.env.DB.prepare(`DELETE FROM lead_messages WHERE cw_id=900`).run(); await s.env.DB.prepare(`DELETE FROM bot_reply_log WHERE id>1`).run();
+  await put(out,901,5000); await put('Contact card: Asha, our travel expert',902,6000);
+  assert.equal(await chatsDropBotPartDuplicates(s.env,5,9),1); const left=(await s.rows()).map(r=>r.content); assert.equal(left.length,3); assert.ok(left.includes(full)&&left.some(x=>x.startsWith('Contact card')));
+});
