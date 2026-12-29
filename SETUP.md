@@ -10507,6 +10507,26 @@ n8n any more.**
   `leadvyne-ecom-sync` and `leadvyne-ecom-wa-templates` workflows. The `clientRecord.n8n_base`
   field is no longer read.
 
+## ✈️ Travel Agency dashboard (`travel-skin.html`)
+
+The complete dashboard for a travel agency, working on the **Airindia chat flow**. Switched on per
+account: Leadvyne Admin → Edit client → **Custom dashboard → Travel Agency**, or 🎨 Dashboard skin
+(owner / admin). Not `travel-agency.html`, the module page, which this skin opens inside itself.
+
+- **Airindia is the default chat flow.** Picking the skin sets `lt_chat_style='airindia'` on a travel
+  account (industry travel, or Travel Agency on) whose chat style is blank. A style already chosen is
+  kept, and the dashboard shows a "Use the Airindia flow" button instead. Other accounts keep their
+  bot. Going back to another skin does not change the chat style: use Travel Chat Style.
+- **Its own pages** (`travel-skin.js`): Dashboard (enquiries, trips, balance to collect, what the bot
+  did in the last 7 days, questions it skipped), Enquiries, Follow-ups.
+- **Enquiries** use the Status Board's statuses (`TravelStatus` + `Stage`, renamed or added stages
+  included), so the Inbox, the Classic dashboard and the reports show the same status.
+- **Opened inside it as they are:** Inbox, every `travel-agency.html` module, Live Flights,
+  Travellers, Umrah & Visa Ops, Trip Accounts, Accounting, Campaigns, Auto Follow-ups, Proposals,
+  Calendar, General Settings. Optional modules show once they are switched on.
+- **Travel Chat Style, WhatsApp Menu, Travel Settings** are tabs of `live-travel-agency.html`, opened
+  with `?only=settings&tab=chatstyle|whatsapp|fares` and moved with `{type:'lt:goto', tab}`.
+
 ## 🌿 Hospitality Skin (`hospitality-skin.html`)
 
 A hill-stay dashboard modelled on the KMC skin, working on the **Hillora chat flow**. Switched on per

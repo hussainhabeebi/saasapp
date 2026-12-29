@@ -12,6 +12,9 @@
     {key:'', name:'Classic dashboard', page:'dashboard.html', tag:'All features',
      desc:'The full dashboard: every module, settings, AI bot, integrations and reports in one place.',
      prev:'classic'},
+    {key:'travel-agency', name:'Travel Agency', page:'travel-skin.html', tag:'Travel agencies · Airindia chat flow',
+     desc:'The complete dashboard for a travel agency: enquiries, trips, quotes, live flights, packages, visas, Umrah, fares and accounts, with the Inbox, General Settings and Travel Chat Style inside it. If you have not chosen a chat style yet, choosing this starts the Airindia chat flow on WhatsApp.',
+     prev:'travel'},
     {key:'flight-crm', name:'Flight Lead CRM', page:'flight-crm.html', tag:'Fast · WhatsApp sales',
      desc:'A focused, quick-loading CRM for WhatsApp enquiries: lead IDs, sectors, 9-stage pipeline, follow-up reminders, staff and number reports — with the Inbox and Travel Agency modules inside it. Works offline from the device.',
      prev:'crm'},
@@ -85,6 +88,7 @@
 .lvsk-pv.kmc .p i:nth-child(2){border-top-color:#1F5B47}.lvsk-pv.kmc .p i:nth-child(3){border-top-color:#6B8F71}
 .lvsk-pv.kmc.hosp .t{background:#FFFDF8;border-bottom:1px solid #E9E1D3}.lvsk-pv.kmc.hosp .s{background:#FFFDF8}.lvsk-pv.kmc.hosp .s i{background:#E4DAC7}.lvsk-pv.kmc.hosp .s i:nth-child(2){background:#1F6F4A}
 .lvsk-pv.kmc.hosp .m{background:#F8F4EC}.lvsk-pv.kmc.hosp .k i:first-child{background:#1F6F4A}.lvsk-pv.kmc.hosp .p i{border-top-color:#B9803A}
+.lvsk-pv.crm.trav .s{background:#fff;border-right:1px solid #DFE7F0}.lvsk-pv.crm.trav .s i{background:#D3DFEC}.lvsk-pv.crm.trav .s i:nth-child(2),.lvsk-pv.crm.trav .k i:first-child{background:#0B63B6}
 .lvsk-pv.crm.ecomcrm .s{background:#1E1637}.lvsk-pv.crm.ecomcrm .s i:nth-child(2),.lvsk-pv.crm.ecomcrm .k i:first-child{background:#7C3AED}
 .lvsk-pv.crm.clean .s{background:#0F3843}.lvsk-pv.crm.clean .s i:nth-child(2){background:#fff}.lvsk-pv.crm.clean .k i:first-child{background:#0E7490}
 .lvsk-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:16px;flex-wrap:wrap}
@@ -101,6 +105,7 @@ body.dark .lvsk-btn,html.dark .lvsk-btn{background:#1c2938;color:#E6EDF5;border-
     if(kind==='hosp') return prev('kmc').replace('lvsk-pv kmc','lvsk-pv kmc hosp');
     if(kind==='scallops') return '<div class="lvsk-pv scallops"><div class="t"></div><div class="w"><div class="s"><i></i><i></i><i></i><i></i><i></i></div><div class="m"><div class="k"><i></i><i></i><i></i><i></i></div><div class="r"></div><div class="r"></div><div class="d"></div></div></div></div>';
     if(kind==='cleaning') return prev('crm').replace('lvsk-pv crm','lvsk-pv crm clean');
+    if(kind==='travel') return prev('crm').replace('lvsk-pv crm','lvsk-pv crm trav');
     if(kind==='ecomcrm') return prev('crm').replace('lvsk-pv crm','lvsk-pv crm ecomcrm');
     return kind==='crm'
       ? '<div class="lvsk-pv crm"><div class="s"><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="m"><div class="k"><i></i><i></i><i></i></div><div class="r"></div><div class="r"></div><div class="r"></div><div class="r"></div></div></div>'

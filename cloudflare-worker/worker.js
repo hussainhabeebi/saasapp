@@ -2373,7 +2373,8 @@ export function safeClient(rec){
 // refused by NocoDB, and the choice was then silently lost. A client with no D1 row keeps any
 // value the old NocoDB column still has.
 const CLIENT_DASHBOARDS_DDL=`CREATE TABLE IF NOT EXISTS client_dashboards (client_id INTEGER PRIMARY KEY, custom_dashboard TEXT NOT NULL DEFAULT '', updated_at TEXT, updated_by TEXT)`;
-const CUSTOM_DASHBOARD_VALUES=new Set(['', 'flight-crm', 'scallops', 'kmc', 'hospitality', 'ecom-crm', 'cleaning']);
+const TRAVEL_SKIN='travel-agency';
+const CUSTOM_DASHBOARD_VALUES=new Set(['', 'flight-crm', 'scallops', 'kmc', 'hospitality', 'travel-agency', 'ecom-crm', 'cleaning']);
 const _clientDashboardsReady=new WeakMap();
 function ensureClientDashboards(env){
   const p=onceForKey(_clientDashboardsReady, env.DB, ()=>env.DB.prepare(CLIENT_DASHBOARDS_DDL).run().catch(e=>{ _clientDashboardsReady.delete(env.DB); throw e; }));
@@ -2405,7 +2406,24 @@ async function hilloraFlowForSkin(env, skin, c, clientId){
   try{ await hilloraUseFlow(env, HOSP_SKIN_DEPS, c, clientId); return {chat_flow:'hillora'}; }
   catch(e){ await reportOpsError(env, 'Hospitality Skin — chat flow not switched', e, {clientId}).catch(()=>{}); return {chat_flow_error:'The dashboard is saved, but the Hillora chat flow could not be switched on. Switch it on in Hospitality Settings.'}; }
 }
-// POST /admin/custom-dashboard {client_id, custom_dashboard: '' | 'flight-crm' | 'scallops' | 'kmc' | 'hospitality' | 'ecom-crm' | 'cleaning'}
+// The Travel Agency skin starts on the Airindia chat flow: picking it switches that flow on for a
+// travel account that has not chosen a chat style. A style already chosen is kept.
+// → {chat_flow:'airindia'} | {chat_flow_kept} | {chat_flow_error} | {}; the skin is saved either way.
+async function airindiaFlowForSkin(env, skin, c, clientId){
+  if(skin!==TRAVEL_SKIN || !c || !ltLiveAgencyEnabled(c)) return {};
+  try{
+    // Read directly: ltTravelSettingsStored falls back to defaults when the read fails, and saving
+    // those would wipe the account's Travel Settings.
+    await ltMenuEnsureSchema(env);
+    const row=await env.DB.prepare(`SELECT travel_settings FROM live_travel_wa_menu WHERE client_id=?`).bind(Number(clientId)).first();
+    const cur=ltTravelSettingsNormalize(row?.travel_settings?JSON.parse(row.travel_settings):c);
+    if(cur.lt_chat_style) return cur.lt_chat_style==='airindia'?{chat_flow:'airindia'}:{chat_flow_kept:cur.lt_chat_style};
+    await ltTravelSettingsSave(env, clientId, {...cur, lt_chat_style:'airindia'}, 'travel-agency-skin');
+    return {chat_flow:'airindia'};
+  }catch(e){ await reportOpsError(env, 'Travel Agency skin — chat flow not switched', e, {clientId}).catch(()=>{}); return {chat_flow_error:'The dashboard is saved, but the Airindia chat flow could not be switched on. Switch it on in Travel Chat Style.'}; }
+}
+const skinChatFlow=(env, skin, c, clientId)=>skin===TRAVEL_SKIN?airindiaFlowForSkin(env, skin, c, clientId):hilloraFlowForSkin(env, skin, c, clientId);
+// POST /admin/custom-dashboard {client_id, custom_dashboard: '' | 'flight-crm' | 'scallops' | 'kmc' | 'hospitality' | 'travel-agency' | 'ecom-crm' | 'cleaning'}
 async function handleAdminCustomDashboardSet(request, env){
   if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
   const {client_id, custom_dashboard}=await request.json().catch(()=>({}));
@@ -2417,10 +2435,10 @@ async function handleAdminCustomDashboardSet(request, env){
   await env.DB.prepare(`INSERT INTO client_dashboards (client_id, custom_dashboard, updated_at, updated_by) VALUES (?,?,?,'admin')
     ON CONFLICT(client_id) DO UPDATE SET custom_dashboard=excluded.custom_dashboard, updated_at=excluded.updated_at, updated_by=excluded.updated_by`).bind(cid, val, new Date().toISOString()).run();
   await kvDelClient(env, cid).catch(()=>{});
-  const flow=val===HOSPITALITY_SKIN?await hilloraFlowForSkin(env, val, await getClientById(env, cid).catch(()=>null), cid):{};
+  const flow=[HOSPITALITY_SKIN,TRAVEL_SKIN].includes(val)?await skinChatFlow(env, val, await getClientById(env, cid).catch(()=>null), cid):{};
   return json({ok:true, client_id:cid, custom_dashboard:val, ...flow});
 }
-// POST /dashboard-skin {skin: '' | 'flight-crm' | 'scallops' | 'kmc' | 'hospitality' | 'ecom-crm' | 'cleaning'} — the account owner / admin / general manager picks
+// POST /dashboard-skin {skin: '' | 'flight-crm' | 'scallops' | 'kmc' | 'hospitality' | 'travel-agency' | 'ecom-crm' | 'cleaning'} — the account owner / admin / general manager picks
 // the account's dashboard skin from the app itself (dashboard.html profile menu, Flight CRM settings).
 // Same D1 row as Leadvyne Admin's "Custom dashboard"; everyone on the account opens that skin.
 async function handleDashboardSkinSet(request, env){
@@ -2437,7 +2455,7 @@ async function handleDashboardSkinSet(request, env){
   await env.DB.prepare(`INSERT INTO client_dashboards (client_id, custom_dashboard, updated_at, updated_by) VALUES (?,?,?,?)
     ON CONFLICT(client_id) DO UPDATE SET custom_dashboard=excluded.custom_dashboard, updated_at=excluded.updated_at, updated_by=excluded.updated_by`).bind(Number(payload.cid), val, new Date().toISOString(), String(payload.email||'owner')).run();
   await kvDelClient(env, Number(payload.cid)).catch(()=>{});
-  return json({ok:true, skin:val, ...await hilloraFlowForSkin(env, val, c, payload.cid)});
+  return json({ok:true, skin:val, ...await skinChatFlow(env, val, c, payload.cid)});
 }
 // GET /admin/custom-dashboard — every client's saved choice (Admin's client list and edit form).
 async function handleAdminCustomDashboardList(request, env){
