@@ -310,6 +310,21 @@ button.guest{width:100%;background:none;border-width:0 0 1px;text-align:left}
 .wa-prev{background:#E9F6DF;border-radius:4px 14px 14px 14px;padding:11px 13px;font-size:13px;line-height:1.5;white-space:pre-line;overflow-wrap:anywhere;max-width:460px}
 .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
 .msgs{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:14px}.msgs .card{display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+/* Side menu: a click in the page folds it to icons (body.nav-mini, travel-skin.js); pointing at it, or
+   reaching it with the keyboard, opens it over the page so nothing behind it moves. Not on touch
+   screens: they have no hover to open it again. */
+aside{position:relative;scrollbar-width:thin;scrollbar-color:#C6D3E1 transparent}
+@media(min-width:901px) and (hover:hover){
+  .nav-mini aside{width:65px;overflow-x:hidden;z-index:30;transition:width .16s ease .08s,margin-right .16s ease .08s}
+  .nav-mini aside:hover,.nav-mini aside:has(:focus-visible){width:var(--side);margin-right:calc(65px - var(--side));box-shadow:0 0 28px rgba(11,37,69,.18)}
+  .nav-mini nav.side button{white-space:nowrap;overflow:hidden;flex-shrink:0}
+  .nav-mini nav.side .ic{flex:0 0 20px}
+  .nav-mini .side-foot{white-space:nowrap;overflow:hidden;flex-shrink:0}
+  .nav-mini aside:not(:hover):not(:has(:focus-visible)){scrollbar-width:none}
+  .nav-mini aside:not(:hover):not(:has(:focus-visible)) .grp-b button{gap:24px}
+  .nav-mini aside:not(:hover):not(:has(:focus-visible)) :is(.cnt,.side-foot){visibility:hidden}
+  .nav-mini aside:not(:hover):not(:has(:focus-visible)) .grp{color:transparent;background:linear-gradient(var(--line),var(--line)) center/24px 1px no-repeat}
+}
 @media(min-width:1200px){.kpis{grid-template-columns:repeat(6,1fr)}}
 @media(max-width:700px){.hero{padding:18px;min-height:0}.hero h1{font-size:22px}.hero .btn{flex:1;justify-content:center;min-height:42px}}
 </style>
@@ -346,7 +361,7 @@ button.guest{width:100%;background:none;border-width:0 0 1px;text-align:left}
 </div>
 <div id="printArea"></div>
 <div class="toasts" id="toasts"></div>
-<script src="travel-skin.js?v=1"></script>
+<script src="travel-skin.js?v=2"></script>
 <script src="dashboard-skins.js?v=7"></script>
 <script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
 </body>

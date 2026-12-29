@@ -135,3 +135,18 @@ test('Travel Chat Style opens on its own, without the Live Agency menu', async (
   await expect(page.locator('#main')).toContainText('Airindia');
   await expect(page.locator('#nav')).toBeHidden(); await expect(page.locator('.top')).toBeHidden();
 });
+
+test('a click in the page or inside a module folds the side menu to icons; it opens on hover only', async ({ page }) => {
+  await boot(page);
+  const w = () => page.locator('aside').evaluate(a => Math.round(a.getBoundingClientRect().width));
+  await page.mouse.move(800, 600); expect(await w()).toBe(252);
+  await nav(page, 'inbox'); expect(await w()).toBe(252);                    // choosing a page is not a click in it
+  await page.frameLocator('#frames iframe.on').locator('body').click();
+  await expect.poll(w).toBe(65);
+  const left = () => page.locator('.main').evaluate(m => Math.round(m.getBoundingClientRect().left));
+  await expect.poll(left).toBe(65);
+  await page.locator('aside').hover(); await expect.poll(w).toBe(252); expect(await left()).toBe(65);   // opens over the page
+  await nav(page, 'dashboard'); await page.mouse.move(800, 600); await expect.poll(w).toBe(65);
+  await page.reload(); await expect(page.locator('#app')).toBeVisible(); await page.mouse.move(800, 600); await expect.poll(w).toBe(65);
+  if (process.env.SHOT) { await page.screenshot({ path: process.env.SHOT + 'a.png' }); await page.locator('aside').hover(); await page.waitForTimeout(400); await page.screenshot({ path: process.env.SHOT + 'b.png' }); }
+});

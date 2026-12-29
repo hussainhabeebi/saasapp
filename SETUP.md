@@ -10521,6 +10521,8 @@ account: Leadvyne Admin → Edit client → **Custom dashboard → Travel Agency
   did in the last 7 days, questions it skipped), Enquiries, Follow-ups.
 - **Enquiries** use the Status Board's statuses (`TravelStatus` + `Stage`, renamed or added stages
   included), so the Inbox, the Classic dashboard and the reports show the same status.
+- **Side menu:** a click anywhere in the page (or inside a module) folds it to icons, remembered on that
+  device; it then opens on hover. Touch screens keep it open.
 - **Opened inside it as they are:** Inbox, every `travel-agency.html` module, Live Flights,
   Travellers, Umrah & Visa Ops, Trip Accounts, Accounting, Campaigns, Auto Follow-ups, Proposals,
   Calendar, General Settings. Optional modules show once they are switched on.
