@@ -1335,6 +1335,7 @@ function openEditModal(clientId) {
   document.getElementById('e-followup-messages').value = c.followup_messages || '';
   document.getElementById('e-ai-assistant-enabled').value = c.ai_assistant_enabled === 'Yes' ? 'Yes' : 'No';
   document.getElementById('e-ceo-bot-enabled').value = c.ceo_bot_enabled === 'Yes' ? 'Yes' : 'No';
+  document.getElementById('e-image-read-enabled').value = c.image_read_enabled === 'Yes' ? 'Yes' : 'No';
   const accSel = document.getElementById('e-accounting-enabled'), accPlan = accInPlan(c);
   accSel.value = accPlan || c.accounting_enabled === 'Yes' ? 'Yes' : 'No';
   accSel.disabled = accPlan;
@@ -1475,6 +1476,19 @@ document.getElementById('btn-save-modal').addEventListener('click', async () => 
       if (data.chat_flow_error) alert(data.chat_flow_error);
     }
     await apiPatch(`${cfg.base}/api/v2/tables/${cfg.clients}/records`, cfg.token, patch);
+    // Reading customer photos with AI (off by default): its own admin route, only when changed.
+    const imgVal = document.getElementById('e-image-read-enabled').value;
+    const imgPrev = (allClients.find(c => c.Id == editingId) || {}).image_read_enabled === 'Yes' ? 'Yes' : 'No';
+    if (imgVal !== imgPrev) {
+      const res = await fetch(`${CONFIG.WORKER_BASE}/admin/image-read`, {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + adminSessionToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_id: editingId, enabled: imgVal }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error('Photo reading: ' + (data.error || `HTTP ${res.status}`));
+      patch.image_read_enabled = imgVal;
+    }
     // CEO Bot flag goes through its own admin route (creates the column on first use) and only
     // when it actually changed, so saving any other field never touches it.
     const ceoVal = document.getElementById('e-ceo-bot-enabled').value;

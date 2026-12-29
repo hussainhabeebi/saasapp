@@ -389,6 +389,15 @@
       </div>
 
       <div class="modal-form-group">
+        <label>Read customer photos with AI</label>
+        <select id="e-image-read-enabled">
+          <option value="No">Off (default)</option>
+          <option value="Yes">On</option>
+        </select>
+        <small style="color:var(--muted);display:block;margin-top:4px">On: the bot reads each photo a customer sends (uses AI tokens on every photo). Off: the bot asks the customer what the photo is; the team still sees it in Chats.</small>
+      </div>
+
+      <div class="modal-form-group">
         <label>Banner on client dashboard</label>
         <select id="e-dashboard-notice">
           <option value="">Automatic — payment failed / pending, trial running / expired, AI agents off when they apply</option>

@@ -28496,6 +28496,11 @@ async function engineGeminiDescribeImage(env, mediaUrl, prompt=ENGINE_IMAGE_DESC
 // What the bot sees when a customer's photo couldn't be read at all. Never a bare "(image
 // received)": the reply must not claim it can't see or receive images (it can — this was a
 // one-off failure); it asks which product they mean or to resend.
+// Customer photos are read by AI only for accounts Admin switched it on for (image_read_enabled =
+// 'Yes', Admin → Edit client → "Read customer photos with AI"). Off (the default): no AI call — the
+// bot is told a photo arrived and asks the customer to say what it is; the team sees the photo in Chats.
+export const ENGINE_IMAGE_OFF_NOTE='(SYSTEM NOTE — NOT THE CUSTOMER\'S WORDS: the customer sent a photo. Photos are not read automatically for this business. Thank them, and ask them to tell you in a few words what it is or what they need (for example the product name) — the team will also look at the photo. Do NOT say you cannot receive images.)';
+export const engineImageReadOn=c=>String(c?.image_read_enabled||'').trim()==='Yes';
 export const ENGINE_IMAGE_UNREADABLE_NOTE='(SYSTEM NOTE — NOT THE CUSTOMER\'S WORDS: the customer sent a photo, but it could not be opened due to a technical issue. Thank them, and ask them to tell you which product it is or to resend the photo. Do NOT say you cannot see, view or receive images — photos are supported.)';
 
 // Domain-vocabulary hint for engineGeminiTranscribeVoice — the business's own name plus its
@@ -28552,7 +28557,11 @@ async function engineFetchImageForAi(mediaUrl){
 }
 // imagePrompt: Human-like chat → "Understand stickers and images" asks for a TAG line as well
 // (bot-persona.js BP_IMAGE_TAG_PROMPT); the caller reads it with bpParseImageTag.
-async function engineResolveUserText(env, c, mediaType, mediaUrl, text, imagePrompt=ENGINE_IMAGE_DESCRIBE_PROMPT, {clientId=c.Id, history=[]}={}){
+export async function engineResolveUserText(env, c, mediaType, mediaUrl, text, imagePrompt=ENGINE_IMAGE_DESCRIBE_PROMPT, {clientId=c.Id, history=[]}={}){
+  if(mediaType==='image' && mediaUrl && !engineImageReadOn(c)){
+    botTrace(c, 'image_read_off', {reason:'reading customer photos with AI is off for this account (Admin → Edit client)'});
+    return ENGINE_IMAGE_OFF_NOTE;
+  }
   if(mediaType==='image' && mediaUrl){
     const imageTokens=imagePrompt===ENGINE_IMAGE_DESCRIBE_PROMPT?100:140;
     // The client's own AI Models provider reads the photo when it can see images (Claude, Gemini,
@@ -55298,6 +55307,17 @@ async function handleAiReplyStatus(request, env){
   const s=await aiReplyStatus(env, c);
   return json({status:s.status, allowed:s.allowed, policy:s.policy, free_until:s.free_until, days_left:s.days_left, in_grace:s.in_grace, channel_limit:s.channel_limit, channels_used:s.channels_used, plan_tier:s.plan_tier});
 }
+// POST /admin/image-read {client_id, enabled:'Yes'|'No'} — reading customer photos with AI (off by default).
+async function handleAdminImageReadToggle(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  const {client_id, enabled}=await request.json().catch(()=>({}));
+  const cid=Number(client_id);
+  if(!cid) return json({error:'client_id required'}, 400);
+  const val=enabled==='Yes'?'Yes':'No';
+  await ensureClientColumns(env, ['image_read_enabled']).catch(()=>{});   // D1 keeps it either way
+  await patchClientFields(env, cid, {image_read_enabled:val});
+  return json({ok:true, image_read_enabled:val});
+}
 async function handleAdminCeoBotToggle(request, env){
   if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
   const {client_id, enabled}=await request.json().catch(()=>({}));
@@ -62499,6 +62519,7 @@ export default {
       else if(url.pathname==='/admin/billing-refresh' && request.method==='POST'){ res=await handleAdminBillingRefresh(request, env); }
       else if(url.pathname==='/admin/billing-portal-link' && request.method==='POST'){ res=await handleAdminBillingPortalLink(request, env); }
       else if(url.pathname==='/admin/ceo-bot' && request.method==='POST'){ res=await handleAdminCeoBotToggle(request, env); }
+      else if(url.pathname==='/admin/image-read' && request.method==='POST'){ res=await handleAdminImageReadToggle(request, env); }
       else if(url.pathname==='/admin/ai-reply'){ res=await handleAdminAiReply(request, env, url); }
       else if(url.pathname==='/admin/ai-reply/overview' && request.method==='GET'){ res=await handleAdminAiReplyOverview(request, env); }
       else if(url.pathname==='/billing/ai-reply-status' && request.method==='GET'){ res=await handleAiReplyStatus(request, env); }
