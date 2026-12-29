@@ -28,6 +28,11 @@
   try{ Object.assign(STAGE_NAMES,{new:'New enquiry',human_handover:'Details received',contacted:'In conversation',quote_sent:'Options sent',dates_confirmed:'Stay chosen',advance_pending:'Advance pending',won:'Booked',lost:'Lost'}); stageCache={}; }catch(_){}
   const stage=l=>{ const s=lcs(l?._v2?.stage||l?.Stage); return s==='converted'?'won':s||'new'; };
 
+  // A client whose flow_json is null (never set) has no pipeline of its own: read it as blank, or
+  // stagePipeline() throws and neither the chat rows nor the folders can be drawn.
+  const pipeline=window.stagePipeline;
+  window.stagePipeline=function(){ if(clientRecord&&clientRecord.flow_json===null) clientRecord.flow_json=''; return pipeline(); };
+
   /* ── Bookings ── */
   let A=null, noAccess=false, at=0, loading=null, byLead={}, byPhone={};
   const today=()=>A?.today||(d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`)(new Date());
