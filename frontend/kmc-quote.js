@@ -10,13 +10,17 @@
   const day = v => isDay(v) ? new Date(v + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
   const cash = (n, cur) => { try { return new Intl.NumberFormat('en-IN', { style: 'currency', currency: cur || 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(n); } catch (_) { return `${cur} ${n}`; } };
   const auth = () => { const h = { ...headers({}) }; delete h['Content-Type']; return h; };
-  const F = ['dest', 'dep', 'pax', 'price', 'cur', 'adv', 'valid', 'inc', 'exc'];
+  const F = ['dest', 'dep', 'pax', 'rate', 'cur', 'adv', 'valid', 'inc', 'exc'];
+
+  // What each traveller pays. Quotations and trips from before the rate was kept have only a total.
+  const rateOf = q => q.rate || (q.price ? num(q.price / (q.pax || 1)) : '');
+  const sums = q => `${q.pax} × ${cash(q.rate, q.cur)}`;
 
   function text(name, q) {
     const extra = q.charges || [], total = KmcDocs.chargeTotal(q.price, extra);
     return [`Hi ${String(name || 'there').trim().split(/\s+/)[0]} 😊 Here is your quotation:`, `🏔️ *${q.dest}*${isDay(q.dep) ? ' · ' + day(q.dep) : ''} · ${q.pax} traveller${q.pax === 1 ? '' : 's'}`,
-      ...(extra.length ? [`Package price: ${cash(q.price, q.cur)}`, ...extra.map(x => `${x.type === 'deduct' ? '−' : '+'} ${x.name}: ${cash(x.amount, q.cur)}`)] : []),
-      `💰 ${extra.length ? 'Final total' : 'Total'}: *${cash(total, q.cur)}*${q.pax > 1 && !extra.length ? ` (${cash(q.price / q.pax, q.cur)} per person)` : ''}`, q.inc ? `✅ Includes: ${q.inc}` : '',
+      ...(extra.length ? [`Package price: ${cash(q.price, q.cur)}${q.pax > 1 ? ` (${sums(q)} per person)` : ''}`, ...extra.map(x => `${x.type === 'deduct' ? '−' : '+'} ${x.name}: ${cash(x.amount, q.cur)}`)] : []),
+      `💰 ${extra.length ? 'Final total' : 'Total'}: *${cash(total, q.cur)}*${q.pax > 1 && !extra.length ? ` (${sums(q)} per person)` : ''}`, q.inc ? `✅ Includes: ${q.inc}` : '',
       q.adv ? `To confirm, an advance of ${cash(q.adv, q.cur)} is needed.` : '', isDay(q.valid) ? `This price is valid till ${day(q.valid)}.` : '', 'Shall I go ahead and book it for you?'].filter(Boolean).join('\n');
   }
 
@@ -24,11 +28,11 @@
   function open(l, start = {}) {
     if (!l) return;
     if (isIg(l)) { toast('Quotations go out on WhatsApp — this is an Instagram chat.'); return; }
-    const name = who(l) || l.Name || '', v0 = { pax: 1, cur: 'INR', valid: inDays(3), ...start };
-    const read = root => { const v = k => String(root.querySelector('.q-' + k)?.value || '').trim(); return { dest: v('dest'), dep: v('dep'), pax: parseInt(v('pax'), 10) || 1, price: num(v('price')), cur: v('cur').toUpperCase() || 'INR', adv: num(v('adv')), valid: v('valid'), inc: v('inc'), exc: v('exc'), ...(extra?.get().length ? { charges: extra.get() } : {}) }; };
+    const name = who(l) || l.Name || '', v0 = { pax: 1, cur: 'INR', valid: inDays(3), ...start }; v0.rate = rateOf(v0);
+    const read = root => { const v = k => String(root.querySelector('.q-' + k)?.value || '').trim(); return { dest: v('dest'), dep: v('dep'), pax: parseInt(v('pax'), 10) || 1, rate: num(v('rate')), price: num(num(v('rate')) * (parseInt(v('pax'), 10) || 1)), cur: v('cur').toUpperCase() || 'INR', adv: num(v('adv')), valid: v('valid'), inc: v('inc'), exc: v('exc'), ...(extra?.get().length ? { charges: extra.get() } : {}) }; };
     let extra = null;
     const check = q => {
-      if (!q.dest) throw new Error('Add the package or destination.'); if (!(q.price > 0)) throw new Error('Add the price.');
+      if (!q.dest) throw new Error('Add the package or destination.'); if (!(q.price > 0)) throw new Error('Add the rate per person.');
       const wrong = extra?.problem(); if (wrong) throw new Error(wrong);
       if (q.adv > KmcDocs.chargeTotal(q.price, q.charges || [])) throw new Error('The advance is more than the total price.'); return { ...q, lead_id: l.Id };
     };
@@ -37,8 +41,8 @@
       fields: `<label class="w q-from" hidden>Start from<select class="q-pick"></select></label>
         <label class="w">Package / destination<input class="q-dest" value="${val('dest')}" placeholder="e.g. Everest Base Camp 12D" maxlength="120"></label>
         <label>Travel date<input class="q-dep" type="date" value="${val('dep')}"></label><label>Travellers<input class="q-pax" type="number" inputmode="numeric" min="1" max="99" value="${val('pax')}"></label>
-        <label>Package price (total)<input class="q-price" type="number" inputmode="decimal" min="0" step="any" value="${val('price')}"></label><label>Currency<input class="q-cur" value="${val('cur')}" maxlength="3"></label>
-        <div class="w q-extra"></div>
+        <label>Rate per person<input class="q-rate" type="number" inputmode="decimal" min="0" step="any" value="${val('rate')}"></label><label>Currency<input class="q-cur" value="${val('cur')}" maxlength="3"></label>
+        <div class="w q-total" aria-live="polite" style="font-weight:700"></div><div class="w q-extra"></div>
         <label>Advance to book<input class="q-adv" type="number" inputmode="decimal" min="0" step="any" placeholder="optional" value="${val('adv')}"></label><label>Valid till<input class="q-valid" type="date" value="${val('valid')}"></label>
         <label class="w">Includes<textarea class="q-inc" rows="2" maxlength="600" placeholder="Permits, guide, tents, meals…">${val('inc')}</textarea></label><label class="w">Not included<textarea class="q-exc" rows="2" maxlength="400" placeholder="optional">${val('exc')}</textarea></label>`,
       compose: r => { const q = read(r); return q.dest && q.price > 0 ? text(name, q) : ''; },
@@ -47,38 +51,37 @@
       send: ({ root: r, message }) => KmcDocs.send(url('/send'), auth(), { ...check(read(r)), message, record: 1 }),
       done: (r, message) => sent(l, r, message) });
     extra = KmcDocs.charges(root.querySelector('.q-extra'), { list: v0.charges, base: () => read(root).price, cur: () => read(root).cur });
-    root.querySelector('.kd-g').addEventListener('input', extra.refresh);
-    choices(root, l, url, extra);
+    const old = q => q && !q.rate && q.price > 0 && q.pax > 1 ? q : null; let was = old(start);
+    const total = () => { const q = read(root); root.querySelector('.q-total').innerHTML = q.price > 0 ? `${q.pax} traveller${q.pax === 1 ? '' : 's'} × ${e(cash(q.rate, q.cur))} = ${e(cash(q.price, q.cur))}${was ? `<div style="font-weight:400;font-size:12px;margin-top:3px">⚠️ Taken from an earlier total of ${e(cash(was.price, q.cur))} for ${was.pax}. Check the rate per person.</div>` : ''}` : ''; };
+    root.querySelector('.kd-g').addEventListener('input', ev => { if (ev.target.classList.contains('q-rate')) was = null; total(); extra.refresh(); }); total();
+    choices(root, l, url, extra, v0, q => { was = old(q); });
   }
 
   // The list arrives after the sheet is open, so writing never waits for it.
-  async function choices(root, l, url, extra) {
+  async function choices(root, l, url, extra, v0, from) {
     let d; try { d = await apiJson(url('/list?lead_id=' + encodeURIComponent(l.Id))); } catch (_) { return; }
     const opts = [], add = (label, q) => `<option value="${opts.push(q) - 1}">${e(label)}</option>`;
     const line = q => `${q.dest} · ${cash(KmcDocs.chargeTotal(q.price, q.charges || []), q.cur)}`, grp = (t, xs) => xs.length ? `<optgroup label="${t}">${xs.join('')}</optgroup>` : '';
     const html = grp('Sent to this customer', (d.mine || []).map(x => add(`${x.quote_no} · ${line(x.q)}`, x.q)))
-      + grp('Packages', (d.packages || []).map(p => add(p.price ? `${p.name} · ${cash(p.price, p.cur)} per person` : p.name, { dest: p.name, cur: p.cur, each: p.price })))
+      + grp('Packages', (d.packages || []).map(p => add(p.price ? `${p.name} · ${cash(p.price, p.cur)} per person` : p.name, { dest: p.name, cur: p.cur, rate: p.price || '' })))
       + grp('Recent quotations', (d.recent || []).map(q => add(line(q), { ...q, dep: '', valid: '' })));
     if (!html || !root.isConnected) return;
     const pick = root.querySelector('.q-pick'); pick.innerHTML = `<option value="">New quotation</option>${html}`; pick.closest('.q-from').hidden = false;
-    let each = 0; const box = k => root.querySelector('.q-' + k), pax = () => parseInt(box('pax').value, 10) || 1;
+    const box = k => root.querySelector('.q-' + k);
     pick.addEventListener('change', () => {
-      const q = opts[pick.value]; each = q?.each || 0; if (!q) return;
-      for (const k of F) if (q[k] !== undefined) box(k).value = q[k] || '';
+      const q = opts[pick.value]; if (!q) return;
+      from(q); const x = 'rate' in q ? q : { ...q, rate: rateOf(q) };
+      for (const k of F) if (x[k] !== undefined) box(k).value = x[k] || '';
       extra.set(q.charges);
-      if (each) box('price').value = each * pax(); else if (q.each === 0) box('price').value = '';
       if (!box('pax').value) box('pax').value = 1;
       // An old "valid till" would go out already expired.
       if (!isDay(box('valid').value) || box('valid').value < inDays(0)) box('valid').value = inDays(3);
       if (box('dep').value && box('dep').value < inDays(0)) box('dep').value = '';
       box('dest').dispatchEvent(new Event('input', { bubbles: true }));
     });
-    // A package's price is per person: it follows the number of travellers until the total is typed by hand.
-    box('price').addEventListener('input', () => { each = 0; });
-    box('pax').addEventListener('input', () => { if (each) { box('price').value = each * pax(); extra.refresh(); } });
     // The customer's trip holds only the final total. When it came from their last quotation, open that one,
-    // so its charges show as charges instead of hiding inside the package price.
-    const last = (d.mine || [])[0]?.q, same = last?.charges?.length && !extra.get().length && box('dest').value === last.dest && num(box('price').value) === KmcDocs.chargeTotal(last.price, last.charges);
+    // so its rate and charges show as they were instead of hiding inside one figure.
+    const last = (d.mine || [])[0]?.q, same = last && (last.charges?.length || last.rate) && !extra.get().length && box('dest').value === last.dest && num(v0.price) === KmcDocs.chargeTotal(last.price, last.charges || []);
     if (same) { pick.value = '0'; pick.dispatchEvent(new Event('change')); }
   }
 

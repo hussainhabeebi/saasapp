@@ -107,11 +107,11 @@ for (const [where, skin, size] of [['phone app', 'm', PHONE], ['desktop', 'trave
   await page.goto(file('chats.html') + `?client=9&token=t${skin ? '&skin=' + skin : ''}`, { waitUntil: 'domcontentloaded' });
   await page.locator('#list .contact', { hasText: 'Asha' }).click(); await page.locator('#attachBtn').click(); await page.locator('#kmcQuoteBtn').click();
   const kd = page.getByRole('dialog', { name: 'Send a quotation' }), sendBtn = kd.getByRole('button', { name: 'Send message + PDF' });
-  await kd.locator('.q-dest').fill('Everest Base Camp'); await kd.locator('.q-price').fill('');
+  await kd.locator('.q-dest').fill('Everest Base Camp'); await kd.locator('.q-rate').fill('');
   await sendBtn.click(); await expect(kd.getByRole('alert')).not.toBeEmpty(); expect(sent).toHaveLength(0);
-  // A package fills the form; its per-person price follows the travellers until the total is typed.
+  // A package fills the form; its price is the rate per person, times the travellers.
   await kd.locator('.q-pick').selectOption({ label: 'Hampta Pass 5D · ₹9,000 per person' }); await kd.locator('.q-pax').fill('2');
-  await expect(kd.locator('.q-price')).toHaveValue('18000'); await kd.locator('.q-price').fill('17000'); await kd.locator('.q-inc').fill('Permits, guide');
+  await expect(kd.locator('.q-rate')).toHaveValue('9000'); await expect(kd.locator('.q-total')).toContainText('₹18,000'); await kd.locator('.q-rate').fill('8500'); await kd.locator('.q-inc').fill('Permits, guide');
   await expect(kd.locator('[data-kd-msg]')).toHaveValue(/Hampta Pass 5D[\s\S]*₹17,000[\s\S]*Permits, guide/);
   // The page itself, inside the sheet.
   await kd.getByRole('button', { name: 'Preview' }).click(); const img = kd.getByRole('img', { name: /preview/ });
@@ -127,7 +127,7 @@ for (const [where, skin, size] of [['phone app', 'm', PHONE], ['desktop', 'trave
   expect(patches.flat().filter(p => p.TravelStatus === 'quote_sent')).toHaveLength(1);
   if (process.env.QUOTE_SHOT) { await page.screenshot({ path: `${process.env.QUOTE_SHOT}-${skin || 'full'}-sent.png` }); }
   // Next time it is there to pick; the same one again asks first.
-  await page.locator('#attachBtn').click(); await page.locator('#kmcQuoteBtn').click(); await kd.locator('.q-pick').selectOption({ index: 1 }); await expect(kd.locator('.q-price')).toHaveValue('17000');
+  await page.locator('#attachBtn').click(); await page.locator('#kmcQuoteBtn').click(); await kd.locator('.q-pick').selectOption({ index: 1 }); await expect(kd.locator('.q-rate')).toHaveValue('8500'); await expect(kd.locator('.q-total')).toHaveText('2 travellers × ₹8,500 = ₹17,000');
   page.once('dialog', d => d.dismiss()); await sendBtn.click(); await expect(kd.getByRole('alert')).toContainText('Not sent again'); expect(sent).toHaveLength(1);
   expect(errors).toEqual([]);
 });
@@ -190,6 +190,23 @@ test('Inbox quotation: additional charges in the sheet, the message, the PDF and
   expect(sent[0].pdf).toMatch(/Rs\. 20,000[\s\S]*First-class train upgrade[\s\S]*Rs\. 19,500/); expect(filed[0].sell_price).toBe(19500);
   // The trip now says 19,500: the sheet opens the sent quotation instead of taking that as the package price.
   await page.evaluate(() => { window.lvKmcQuoteStart = () => ({ dest: 'Rajasthan 6D', price: 19500, cur: 'INR' }); lvKmcQuote(); });
-  await expect(kd.locator('.kc-r')).toHaveCount(3); await expect(kd.locator('.q-price')).toHaveValue('20000'); await kd.locator('.kc-x').nth(2).click(); await expect(kd.locator('.kc-s')).toContainText('22,500');
+  await expect(kd.locator('.kc-r')).toHaveCount(3); await expect(kd.locator('.q-rate')).toHaveValue('20000'); await kd.locator('.kc-x').nth(2).click(); await expect(kd.locator('.kc-s')).toContainText('22,500');
   expect(errors).toEqual([]);
+});
+
+test('Inbox quotation for 8: rate per person × travellers, in the sheet, the message, the PDF and the trip; an old total is pointed out', async ({ page }) => {
+  const { sent, filed, errors } = await server(page); await page.setViewportSize(PHONE);
+  await page.goto(file('chats.html') + '?client=9&token=t&skin=m', { waitUntil: 'domcontentloaded' }); await page.waitForFunction(() => window.lvKmcQuote && window.KmcDocs);
+  await page.locator('#list .contact', { hasText: 'Asha' }).click(); await page.waitForFunction(() => typeof current !== 'undefined' && current);
+  // The trip filed by the old sheet: 25,000 typed for each person was kept as the total for 8.
+  await page.evaluate(() => { window.lvKmcQuoteStart = () => ({ dest: 'Kashmir Tulip bloom', pax: 8, price: 25000, cur: 'INR' }); lvKmcQuote(); });
+  const kd = page.getByRole('dialog', { name: 'Send a quotation' }), total = kd.locator('.q-total');
+  await expect(total).toContainText('8 travellers × ₹3,125 = ₹25,000'); await expect(total).toContainText('earlier total of ₹25,000 for 8');
+  await kd.getByLabel('Rate per person').fill('25000'); await expect(total).toHaveText('8 travellers × ₹25,000 = ₹2,00,000');
+  await expect(kd.locator('[data-kd-msg]')).toHaveValue(/Total: \*₹2,00,000\* \(8 × ₹25,000 per person\)/);
+  await kd.getByLabel('Travellers').fill('10'); await expect(total).toHaveText('10 travellers × ₹25,000 = ₹2,50,000'); await kd.getByLabel('Travellers').fill('8');
+  await kd.getByRole('button', { name: 'Send message + PDF' }).click(); await expect(kd).toHaveCount(0);
+  expect(sent[0].pdf).toMatch(/Rate per person[\s\S]*Rs\. 25,000[\s\S]*Total price for 8 travellers[\s\S]*Rs\. 2,00,000/); expect(filed[0].sell_price).toBe(200000); expect(filed[0].pax).toBe(8);
+  await page.evaluate(() => { window.lvKmcQuoteStart = () => ({ dest: 'Kashmir Tulip bloom', pax: 8, price: 200000, cur: 'INR' }); lvKmcQuote(); });
+  await expect(kd.locator('.q-rate')).toHaveValue('25000'); await expect(total).toHaveText('8 travellers × ₹25,000 = ₹2,00,000'); expect(errors).toEqual([]);
 });

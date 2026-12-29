@@ -617,6 +617,7 @@ export function kmcReceiptPdf({receipt:r,settings:s}){
   let y=690;
   const row=(k,v,bold)=>{ t(44,y,k,9.5,false,'0.42 0.46 0.5'); t(220,y,clip(v,68),10,bold); y-=18; };
   row('Traveller',r.passenger.name,true); row('Traveller ID',r.traveller_no||'',true); row('Phone',r.passenger.phone||'-'); row('Booking ID',r.passenger.booking_no);
+  if(r.group) row('Group booking',`${r.group.group_no} | ${r.group.pax} passengers${r.group.each?` | ${money(r.group.each)} each from this payment`:''}`,true);
   row('Trip',`${r.trip?.name||''}${r.passenger.plan?` - ${r.passenger.plan}`:''}`); row('Departure',`${day(r.departure?.depart_date)}  ${r.departure?.code||''}`);
   row('Payment',`${r.instalment_label} | ${r.payment.method||''}${r.payment.reference?` | ${r.payment.reference}`:''}`); row('Paid on',day(r.payment.paid_on));
   y-=8; box(44,y-6,507,22,'0.93 0.96 0.94'); t(54,y,'Previous payments',10,true); t(420,y,money(r.previous_total),10,true); y-=22;
@@ -626,7 +627,7 @@ export function kmcReceiptPdf({receipt:r,settings:s}){
   for(const p of shown){ t(54,y,`${day(p.paid_on)}   ${p.receipt_no||''}   ${p.label||''}`,9.5); t(420,y,money(p.amount),9.5); y-=16; }
   y-=12;
   const sum=(k,v,rgb,bold)=>{ box(44,y-8,507,26,rgb); t(54,y,k,11,bold); t(420,y,v,12,true); y-=30; };
-  sum('Total package amount',money(r.package_cost),'0.97 0.97 0.97'); sum('This payment',money(r.amount),'0.86 0.95 0.89',true);
+  sum(r.group?`Group package amount (${r.group.pax} passengers)`:'Total package amount',money(r.package_cost),'0.97 0.97 0.97'); sum('This payment',money(r.amount),'0.86 0.95 0.89',true);
   sum('Total paid to date',money(r.cumulative),'0.97 0.97 0.97'); sum('Remaining balance',money(r.balance),'0.99 0.93 0.86',true);
   if(r.overpaid) { t(54,y,`Overpaid by ${money(r.overpaid)}`,9.5); y-=16; }
   if(s.tax_enabled&&s.tax_rate){ t(54,y,`Includes ${s.tax_label} @ ${s.tax_rate}%: ${money(Math.round(r.amount*s.tax_rate/(100+s.tax_rate)*100)/100)}`,9); y-=14; }
