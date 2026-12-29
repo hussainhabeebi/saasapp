@@ -429,7 +429,7 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
     <div class="modal-body">
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Package Name *</label><input class="form-input" id="pkgName" placeholder="e.g. Dubai 5 Nights City Tour"></div>
-        <div class="form-group"><label class="form-label">Type</label><select class="form-input" id="pkgType"><option value="tour">Tour</option><option value="umrah">Umrah</option><option value="hajj">Hajj</option><option value="hotel">Hotel Only</option><option value="visa">Visa Package</option><option value="custom">Custom</option></select></div>
+        <div class="form-group"><label class="form-label">Type</label><select class="form-input" id="pkgType"><option value="tour">Tour</option><option value="farm stay">🏡 Farm Stay</option><option value="desert safari">🐪 Desert Safari</option><option value="dhow cruise">⛵ Dhow Cruise</option><option value="umrah">Umrah</option><option value="hajj">Hajj</option><option value="hotel">Hotel Only</option><option value="visa">Visa Package</option><option value="custom">Custom</option></select></div>
         <div class="form-group"><label class="form-label">Region</label><select class="form-input" id="pkgRegion"><option value="">— Not set —</option><option value="international">🌍 International</option><option value="domestic">🏠 Domestic</option></select></div>
         <div class="form-group"><label class="form-label">Destination</label><input class="form-input" id="pkgDest" placeholder="Dubai, UAE"></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">🔑 WhatsApp keywords</label><input class="form-input" id="pkgKeywords" placeholder="e.g. ladies only, women only, girls trip"><div style="font-size:11.5px;color:var(--muted);margin-top:4px">Separate with commas. When a customer's message contains all the words of one keyword, the bot sends <b>this</b> package — e.g. "Ladies only Georgia trip details pls" gets your ladies-only Georgia trip, not the regular one. Words like "trip" or "package" alone are ignored.</div></div>
@@ -2263,9 +2263,39 @@ function taOpenLeadCategory(cat){
 
 /* ── TA: PACKAGES ── */
 // Purely a visual grouping (accent bar + badge color per package type) — no effect on data.
-const PKG_TYPE_COLORS={tour:'#0D9C93',umrah:'#7C3AED',hajj:'#B45309',hotel:'#0369A1',visa:'#EA580C',custom:'#64748B'};
+const PKG_TYPE_COLORS={tour:'#0D9C93',umrah:'#7C3AED',hajj:'#B45309',hotel:'#0369A1',visa:'#EA580C',custom:'#64748B','farm stay':'#15803D','desert safari':'#C2410C','dhow cruise':'#0E7490'};
 function pkgTypeColor(type){ return PKG_TYPE_COLORS[type]||PKG_TYPE_COLORS.tour; }
 const PKG_REGIONS={international:{label:'International',emoji:'🌍'},domestic:{label:'Domestic',emoji:'🏠'}};
+// Farm stays, desert safaris and dhow cruises: groups of their own, as in the bot's WhatsApp menu.
+// Same rule as the bot (live-travel-wa-menu.js ltPackageKind) — change both together: the Type
+// field, else the name, else the keywords. A trip of 3+ nights that includes a safari is a holiday.
+const PKG_GROUPS={'farm stay':{label:'Farm Stay',emoji:'🏡'},'desert safari':{label:'Desert Safari',emoji:'🐪'},'dhow cruise':{label:'Dhow Cruise',emoji:'⛵'}};
+function pkgGroup(p){
+  const type=String(p?.type||'').trim().toLowerCase();
+  if(PKG_GROUPS[type]) return type;
+  const long=Number(p?.nights)>=3;
+  const of=v=>{
+    const t=String(v||'').toLowerCase(),hit=[];
+    if(/\bfarm(?:s|\s*(?:stays?|house))?\b/.test(t)) hit.push('farm stay');
+    if(!long&&/\b(?:safari|dune\s*bash\w*)\b/.test(t)) hit.push('desert safari');
+    if(!long&&/\b(?:dhow|cruise)\b/.test(t)) hit.push('dhow cruise');
+    return hit;
+  };
+  const name=of(`${p?.name||''} ${type}`),hit=name.length?name:of(p?.keywords);
+  return hit.length===1?hit[0]:'';
+}
+// The type a package counts as on this page.
+function pkgTypeOf(p){ return pkgGroup(p)||p?.type||'tour'; }
+// Visa Change (inside country, by bus, by flight, A2A …) or an ordinary visa — the bot's ltVisaKind.
+const VISA_CHANGE_RE=/\b(?:visa\s*change|change\s*(?:of\s*)?(?:visa|status)|status\s*change|change\s*(?:by|via|through)\s*(?:bus|flight|air|road)|a2a|airport\s*to\s*airport|inside\s*(?:country\s*)?change|exit\s*(?:by|via)\s*(?:bus|flight|air|road))\b/i;
+function visaIsChange(r){ return VISA_CHANGE_RE.test([r?.visa_category,r?.category,r?.visa_country,r?.visa_type,r?.entry_type,r?.name,r?.title].filter(Boolean).join(' ')); }
+// Every package: each group under its own heading, then the rest.
+function pkgAllHtml(list){
+  const groups=Object.keys(PKG_GROUPS).map(k=>[`${PKG_GROUPS[k].emoji} ${PKG_GROUPS[k].label}`,list.filter(p=>pkgGroup(p)===k)]).filter(g=>g[1].length);
+  if(!groups.length) return list.map(p=>renderPkgCard(p)).join('');
+  const rest=list.filter(p=>!pkgGroup(p)); if(rest.length) groups.push(['📦 Other Packages',rest]);
+  return groups.map(([title,items])=>`<div class="pkg-group-hd" style="grid-column:1/-1;font-family:var(--disp);font-size:15px;font-weight:700;margin-top:4px">${title} <span style="color:var(--muted);font-weight:500">(${items.length})</span></div>${items.map(p=>renderPkgCard(p)).join('')}`).join('');
+}
 // Same rule as the bot (travel-itinerary.js taPackageRegion): the Region field, else the words
 // "international" / "domestic" in the package name or type.
 function pkgRegion(p){
@@ -2273,6 +2303,12 @@ function pkgRegion(p){
   return /\binternational\b/.test(hay)?'international':/\bdomestic\b/.test(hay)?'domestic':'';
 }
 
+function pkgFilterTabs(){
+  const n=k=>_taPackages.filter(p=>pkgGroup(p)===k).length,visas=pkgVisaItems();
+  const change=visas.filter(x=>visaIsChange(x.v||x.p)).length;
+  return [['','All'],...Object.keys(PKG_GROUPS).filter(n).map(k=>[k,`${PKG_GROUPS[k].emoji} ${PKG_GROUPS[k].label} (${n(k)})`]),
+    ['tour','Tour'],['umrah','Umrah'],['hajj','Hajj'],['hotel','Hotel'],['visa',`Visa Services (${visas.length-change})`],['visa:change',`Visa Change (${change})`],['custom','Custom']];
+}
 function renderTaPackages() {
   return `
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;flex-wrap:wrap;gap:10px">
@@ -2284,12 +2320,12 @@ function renderTaPackages() {
     </div>
   </div>
   <div style="display:flex;gap:8px;margin-bottom:18px;flex-wrap:wrap">
-    ${['','tour','umrah','hajj','hotel','visa','custom'].map((t,i)=>`<button class="pkg-filter-pill${i===0?' active':''}" onclick="filterPkgs('${t}')" id="pkgF_${t||'all'}">${t?cap(t):'All'}${t==='visa'?` (${pkgVisaItems().length})`:''}</button>`).join('')}
+    ${pkgFilterTabs().map(([t,label],i)=>`<button class="pkg-filter-pill${i===0?' active':''}" onclick="filterPkgs('${t}')" id="pkgF_${(t||'all').replace(/[ :]/g,'_')}">${label}</button>`).join('')}
     <span style="width:1px;background:var(--line);margin:0 4px"></span>
     ${Object.entries(PKG_REGIONS).map(([k,r])=>`<button class="pkg-filter-pill" onclick="filterPkgs('region:${k}')" id="pkgF_region_${k}">${r.emoji} ${r.label} (${_taPackages.filter(p=>pkgRegion(p)===k).length})</button>`).join('')}
   </div>
   <div id="pkgGrid" style="display:grid;gap:18px;grid-template-columns:repeat(auto-fill,minmax(250px,300px))">
-    ${_taPackages.length ? _taPackages.map((p,i) => renderPkgCard(p,i)).join('') : '<div style="grid-column:1/-1;text-align:center;padding:60px 24px;color:var(--muted);font-size:13px"><div style="font-size:38px;margin-bottom:12px">📦</div>No packages yet.<br>Create your first package to get started.</div>'}
+    ${_taPackages.length ? pkgAllHtml(_taPackages) : '<div style="grid-column:1/-1;text-align:center;padding:60px 24px;color:var(--muted);font-size:13px"><div style="font-size:38px;margin-bottom:12px">📦</div>No packages yet.<br>Create your first package to get started.</div>'}
   </div>`;
 }
 
@@ -2297,11 +2333,11 @@ function renderPkgCard(p) {
   const inc = safeJson(p.inclusions, p.inclusions instanceof Array ? p.inclusions : []).slice(0,3);
   const incArr = safeJson(p.inclusions, p.inclusions instanceof Array ? p.inclusions : []);
   const margin = p.sell_price && p.base_price && parseFloat(p.sell_price)>parseFloat(p.base_price) ? Math.round((parseFloat(p.sell_price)-parseFloat(p.base_price))/parseFloat(p.sell_price)*100) : 0;
-  const color=pkgTypeColor(p.type);
+  const type=pkgTypeOf(p),color=pkgTypeColor(type);
   return `
   <div class="pkg-card" style="--pkg-accent:${color};--pkg-accent-soft:${color}1a" onclick="openPkgModal('${p.Id}')">
     <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:10px">
-      <span style="display:flex;gap:4px;flex-wrap:wrap"><span class="pkg-type-badge">${esc(p.type||'tour')}</span>${pkgRegion(p)?`<span class="pkg-type-badge" style="background:#EEF3F5;color:#334155;text-transform:none">${PKG_REGIONS[pkgRegion(p)].emoji} ${PKG_REGIONS[pkgRegion(p)].label}</span>`:''}</span>
+      <span style="display:flex;gap:4px;flex-wrap:wrap"><span class="pkg-type-badge">${esc(type)}</span>${pkgRegion(p)?`<span class="pkg-type-badge" style="background:#EEF3F5;color:#334155;text-transform:none">${PKG_REGIONS[pkgRegion(p)].emoji} ${PKG_REGIONS[pkgRegion(p)].label}</span>`:''}</span>
       <div style="display:flex;gap:2px;flex-shrink:0;align-items:center">
         <button onclick="event.stopPropagation();pkgAiItinerary('${p.Id}')" style="background:none;border:1px solid var(--line);border-radius:6px;cursor:pointer;color:var(--accent-ink);font-size:11px;font-weight:600;padding:1px 6px;margin-right:2px;white-space:nowrap" title="AI Itinerary — draft the day-by-day plan with photos, then review and save">✨ AI Itinerary</button>
         <button onclick="event.stopPropagation();pkgCreateItin('${p.Id}')" style="background:none;border:none;cursor:pointer;color:var(--muted);font-size:13px;padding:0 2px" title="Create Itinerary">🗺️</button>
@@ -2344,17 +2380,18 @@ function renderVisaPkgCard(v){
 }
 function filterPkgs(type) {
   document.querySelectorAll('[id^="pkgF_"]').forEach(b=>b.classList.remove('active'));
-  const active=$id('pkgF_'+(type||'all').replace(':','_'));
+  const active=$id('pkgF_'+(type||'all').replace(/[ :]/g,'_'));
   if(active) active.classList.add('active');
   const grid=$id('pkgGrid');if(!grid)return;
   const region=String(type||'').startsWith('region:')?type.slice(7):'';
-  if(type==='visa'){
-    const items=pkgVisaItems();
+  if(type==='visa'||type==='visa:change'){
+    const items=pkgVisaItems().filter(x=>visaIsChange(x.v||x.p)===(type==='visa:change'));
     grid.innerHTML=`<div style="grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12.5px;color:var(--muted)"><span>🛂 These are your <b>Visa Catalogue</b> visas — the same list your WhatsApp bot and menu offer. Add or edit them here or in Visa Catalogue.</span><button class="btn btn-primary btn-sm" onclick="openVisaModal()">+ New Visa</button></div>`
       +(items.length?items.map(x=>x.kind==='visa'?renderVisaPkgCard(x.v):renderPkgCard(x.p)).join(''):'<div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--muted);font-size:13px">No visas yet — tap <b>+ New Visa</b>.</div>');
     return;
   }
-  const filtered=region?_taPackages.filter(p=>pkgRegion(p)===region):type?_taPackages.filter(p=>p.type===type):_taPackages;
+  if(!type&&_taPackages.length){ grid.innerHTML=pkgAllHtml(_taPackages); return; }
+  const filtered=region?_taPackages.filter(p=>pkgRegion(p)===region):type?_taPackages.filter(p=>pkgTypeOf(p)===type):_taPackages;
   grid.innerHTML=filtered.length?filtered.map(p=>renderPkgCard(p)).join(''):'<div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--muted);font-size:13px">No packages in this category</div>';
 }
 
@@ -2392,7 +2429,7 @@ function openPkgModal(id){
   _editPkgId=id||null;
   const p=id?(_taPackages.find(x=>String(x.Id)===String(id))||{}):{};
   $id('pkgModalTitle').textContent=id?'Edit Package':'New Package';
-  $id('pkgName').value=p.name||''; $id('pkgType').value=p.type||'tour';
+  $id('pkgName').value=p.name||''; $id('pkgType').value=pkgTypeOf(p);
   $id('pkgDest').value=p.destination||''; $id('pkgNights').value=p.nights||'';
   $id('pkgRegion').value=id?pkgRegion(p):'';
   $id('pkgKeywords').value=p.keywords||'';

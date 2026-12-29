@@ -436,6 +436,9 @@ export const LT_PACKAGE_KINDS={
   other:{title:'Other Packages',emoji:'🏝️',noun:'package',many:'packages'},
 };
 export function ltPackageKind(r){
+  // Chosen in the Package form (frontend/travel-agency.html pkgGroup has the same rule).
+  const set={'farm stay':'farm','desert safari':'safari','dhow cruise':'dhow'}[String(r?.type||'').trim().toLowerCase()];
+  if(set)return set;
   const long=Number(r?.nights)>=3; // "Dubai 4N with desert safari and dhow cruise" is a holiday
   const of=v=>{
     const t=String(v||'').toLowerCase(),hit=[];

@@ -203,3 +203,10 @@ test('group / special fare route: from its cities, else its sector', async () =>
   for (const x of ['CCJ-DXB', 'CCJ → DXB', 'CCJ to DXB', 'CCJ/DXB']) assert.deepEqual(ltFareRoute({ sector: x }), { from: 'CCJ', to: 'DXB' });
   assert.deepEqual(ltFareRoute({ sector: 'Offer', from_city: 'Abu Dhabi', to_city: 'Kochi' }), { from: 'Abu Dhabi', to: 'Kochi' });
 });
+
+test('package groups: the chosen Type wins, else the name, else the keywords', async () => {
+  const { ltPackageKind } = await import('./live-travel-wa-menu.js');
+  for (const [p, kind] of [[{ name: 'RAK FARM', type: 'custom', nights: 1 }, 'farm'], [{ name: 'DESERT SAFARI-110 AED', type: 'custom' }, 'safari'], [{ name: 'FUJAIRAH DIBBA DHOW CRUISE', type: 'custom' }, 'dhow'],
+    [{ name: 'Al Ain Villa', type: 'farm stay' }, 'farm'], [{ name: 'Safari & dhow evening', type: 'Dhow Cruise' }, 'dhow'], [{ name: 'SALALAH NEW YEAR TRIP', type: 'tour', nights: 4 }, 'other'], [{ name: 'Dubai with desert safari', nights: 4 }, 'other']])
+    assert.equal(ltPackageKind(p), kind, p.name);
+});
