@@ -26993,6 +26993,20 @@ export const XI_DEPS={
     add('attest', 'attestation', at.results||[], r=>({title:r.name, iso:XI_DEPS.place(r.country).iso, price:r.fee, note:String(r.turnaround_time||'').slice(0,60)}));
     return out;
   },
+  // ✨ Travel Copilot: the Live Agency's own handlers, with this person's session, so plan, suppliers,
+  // markup, currency and the audit log all work exactly as on the Live Flights page.
+  airports:(from, to)=>{
+    const code=v=>/^[A-Za-z]{3}$/.test(v)&&tiAirportCountry(v.toUpperCase()).iso?v.toUpperCase():'', a=code(from), b=code(to); if(a&&b) return {from:a, to:b};
+    const r=TI_DEPS.routeCodes(`${from} to ${to}`); return {from:a||r?.origin||'', to:b||r?.destination||''};
+  },
+  liveCall:async (fn, env, request, path, body)=>{
+    const r=await fn(new Request(new URL(path, request.url), {method:'POST', headers:{'Authorization':request.headers.get('Authorization')||'', 'Content-Type':'application/json'}, body:JSON.stringify(body)}), env), d=await r.json().catch(()=>({}));
+    return r.ok?d:{error:d.error||'HTTP '+r.status, status:r.status};
+  },
+  fares:(env, request, body)=>XI_DEPS.liveCall(handleLtSearch, env, request, '/live-travel/search', body),
+  recheckFare:(env, request, offer_id)=>XI_DEPS.liveCall(handleLtRevalidate, env, request, '/live-travel/offers/revalidate', {offer_id}),
+  quote:(env, request, body)=>XI_DEPS.liveCall(handleLtQuotes, env, request, '/live-travel/quotes', body),
+  packageDetail:async (env, c, id)=>{ const p=await taChatPackage(env, c, Number(c.Id), id); if(!p) return ''; return `${ltPortalRows('packages', [p])[0]?.detail||''}\n\n${taPackageItineraryText(p, taMatchItinerary(p, await taReadRecords(env, c, Number(c.Id), 'itineraries').catch(()=>[])))}`.trim(); },
   windowOpen:async (env, cid, leadId)=>{
     const r=await env.DB.prepare(`SELECT MAX(ts) AS at FROM lead_messages WHERE client_id=? AND lead_id=? AND role='user'`).bind(Number(cid), Number(leadId)).first().catch(()=>null);
     return !!(r?.at&&Date.now()-Date.parse(r.at)<WA_WINDOW_MS);

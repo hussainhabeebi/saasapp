@@ -31,7 +31,7 @@ function xiHomeInner(){
   const b=_xi.cid===clientId?_xi.board:null; if(!b) return '<div class="card-title">🧠 Call now</div><div class="tv-empty">Loading…</div>';
   const list=(b.calls||b.rescue||[]).slice(0,5);
   return `<div class="card-title">🧠 Call now</div><div class="tv-list">${list.length?list.map(x=>`<div class="tv-row" onclick="xiGo('${b.calls?'calls':'rescue'}',${Number(x.id)})"><span class="xi-lv ${x.level||''}">${x.score}</span><div class="tv-main">${esc(x.name||x.phone||'Enquiry')}${x.label?' · '+esc(x.label):''}<div class="tv-meta">${esc(x.why?.find?.(w=>w.p>0)?.t||x.label||'')}</div></div></div>`).join(''):'<div class="tv-empty">Nobody needs a call right now.</div>'}</div>
-    <div class="tv-meta" style="margin-top:8px"><a href="#" onclick="navigate('tvintel');return false">Open Travel Intelligence</a></div>`;
+    <div class="tv-meta" style="margin-top:8px"><a href="#" onclick="navigate('tvintel');return false">Open Travel Intelligence</a>${b.config?.features?.copilot?` · <a href="#" onclick="xiGo('copilot');return false">✨ Ask Copilot</a>`:''}</div>`;
 }
 async function xiFillHome(){ if(!xiEnabled()||!$id('xiHome')) return; XI.styles(); try{ await xiLoad(); }catch(e){ const el=$id('xiHome'); if(el) el.innerHTML=`<div class="card-title">🧠 Call now</div><div class="tv-empty">${esc(e.message)}</div>`; return; } const el=$id('xiHome'); if(el) el.innerHTML=xiHomeInner(); }
 function xiGo(tab,id){ _xi.tab=tab; _xi.open=id||0; navigate('tvintel'); }
@@ -45,6 +45,7 @@ function xiLoad(force){
 /* ── The page ── */
 function xiTabs(b){
   const f=b.config.features, n=a=>a?.length||0, t=[];
+  if(f.copilot&&window.XC) t.push(['copilot','✨ Copilot']);
   if(f.calls) t.push(['calls','📞 Call now',n(b.calls)]);
   if(f.rescue) t.push(['rescue','🛟 Deal rescue',n(b.rescue)]);
   if(b.care) t.push(['care','💙 Customer care',n(b.care)]);
@@ -74,6 +75,7 @@ const XI_HELP={care:'Booked customers who need something now: from Trips, Umrah 
 const XI_EMPTY={care:'Every booked customer is taken care of.',calls:'Nobody needs a call right now.',rescue:'No stopped deals. Good.',chosen:'No choices yet. Make an option page from any enquiry.',guardian:'No problems found for trips in the next 60 days.',winback:'No repeat trips expected soon.',watches:'No price watches. Add one from any enquiry.'};
 function xiDrawTab(){
   const el=$id('xiList'), k=_xi.tab, b=_xi.board; if(!el||!k) return;
+  if(k==='copilot') return xiCopilotTab(el);
   if(k==='care') return xiCareTab(el,b); if(k==='fares') return xiFares(); if(k==='radar') return xiRadarTab(); if(k==='results') return xiResultsTab();
   const line={ calls:x=>(x.why||[]).filter(w=>w.p>0).slice(0,3).map(w=>esc(w.t)).join(' · ')+(x.best_agent?` · best closer: ${esc(x.best_agent.email.split('@')[0])}`:''),
     chosen:x=>[x.choice&&`Chose “${esc(x.choice)}”${x.by?' · '+esc(x.by):''}`,x.question&&`Asked: “${esc(x.question)}”`].filter(Boolean).join(' · '),
@@ -85,6 +87,15 @@ function xiDrawTab(){
     <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" onclick="xiOpen(${Number(x.id)})">${k==='rescue'||k==='winback'?'Write message':'Open brief'}</button><button class="btn btn-secondary btn-sm" onclick="openLeadChat(${Number(x.id)})">Chat</button>${['calls','rescue','winback'].includes(k)?`<button class="btn btn-secondary btn-sm" onclick="xiSnooze(${Number(x.id)})" title="Hide from these lists for 3 days">Snooze</button>`:''}</div></div>
     <div class="xi-slot"></div></div>`).join(''):`<div class="card">${XI_EMPTY[k]}</div>`}`;
   if(_xi.open){ const id=_xi.open; _xi.open=0; xiOpen(id); }
+}
+// ✨ Travel Copilot: the conversation stays while other tabs are opened.
+let _xc=null;
+function xiCopilotTab(el){
+  if(!_xc||_xc.cid!==clientId||_xc.me!==myEmail){ const box=document.createElement('div'); _xc={cid:clientId,me:myEmail,box}; }
+  if(!_xc.box.className) _xc.box.className='card';
+  el.innerHTML=''; el.appendChild(_xc.box); if(!_xc.p) _xc.p=XC.mount(_xc.box,xiOpts({onSent:()=>{ _xi.at=0; }})); else _xc.p.redraw();
+  if(_xi.board.admin){ const d=document.createElement('details'); d.style.marginTop='10px'; d.innerHTML='<summary class="tv-meta" style="cursor:pointer">What the team approved here</summary><div class="tv-meta">Loading…</div>'; el.appendChild(d);
+    d.ontoggle=async()=>{ if(!d.open) return; const x=d.lastChild; try{ const r=await xiApi('copilot/log'); x.innerHTML=r.log.length?r.log.map(l=>`<div style="padding:4px 0;border-top:1px solid var(--line)">${XI.ago(l.at)} · ${esc(l.by.split('@')[0])} · ${esc(l.type.replace(/_/g,' '))}${l.name?' · '+esc(l.name):''} · ${esc(l.status)}${l.note?' · '+esc(l.note):''}</div>`).join(''):'Nothing yet.'; }catch(e){ x.textContent=e.message; } }; }
 }
 function xiCareTab(el,b){
   el.innerHTML=`<div class="tv-meta" style="margin-bottom:8px">${XI_HELP.care}</div>${b.care.length?b.care.map((x,i)=>`<div class="card" style="margin-bottom:8px;padding:12px 14px" data-care="${i}"><div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap"><div style="flex:1;min-width:200px"><div style="font-weight:700">${esc(x.name||x.phone||'Customer')} <span class="tv-meta">· ${esc(x.label)}${x.depart?' · '+XI.day(x.depart):''}</span></div>
