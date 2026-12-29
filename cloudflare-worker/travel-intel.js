@@ -49,12 +49,14 @@ export function xiConfig(c){
     winback_days:int(raw.winback_days,DEF.winback_days,7,120), link_days:int(raw.link_days,DEF.link_days,1,30),
     template:clip(raw.template,120), template_lang:clip(raw.template_lang,10)||'en',
     visa_notes:String(raw.visa_notes||'').slice(0,6000),
+    // ✨ Travel Copilot has its own switch: off until someone turns it on, also where Travel Intelligence is on.
+    copilot:{on:raw.copilot?.on===true, who:raw.copilot?.who==='admins'?'admins':'all', per_day:int(raw.copilot?.per_day,100,5,1000)},
   };
 }
 export function xiSettingsPatch(body, c){
   if(!xiIsTravel(c)) return {error:'Travel Intelligence is for travel agency accounts.'};
   const b=body&&typeof body==='object'?body:{};
-  const now=xiConfig(c), cfg=xiConfig({travel_intel_config:{...now, ...(b.config||{}), features:{...now.features, ...(b.config?.features||{})}}});
+  const now=xiConfig(c), cfg=xiConfig({travel_intel_config:{...now, ...(b.config||{}), features:{...now.features, ...(b.config?.features||{})}, copilot:{...now.copilot, ...(b.config?.copilot||{})}}});
   if(cfg.template&&!/^[a-z0-9_]+$/.test(cfg.template)) return {error:'A WhatsApp template name has only small letters, numbers and _.'};
   const on=b.enabled===undefined?yes(c?.travel_intel_enabled):!!b.enabled;
   return {fields:{travel_intel_enabled:on?'Yes':'No', travel_intel_config:JSON.stringify(cfg)}};
@@ -408,7 +410,7 @@ export function xiBestAgent(f, learn){
 export function xiResults(actions){
   const m={}; let sent=0,replied=0,won=0;
   for(const a of actions||[]){ sent++; if(a.replied_at) replied++; if(a.won_at) won++;
-    const r=(m[a.reason||a.kind]||={key:a.reason||a.kind, label:XI_STALL[a.reason]||{winback:'Next-trip message',watch:'Price watch',group:'Group offer',link:'Option link',care_balance:'Balance to pay',care_hold:'Seat hold ending',care_passport:'Passport details',care_visa_ready:'Visa is ready',care_depart:'Before travel',care_back:'Welcome back'}[a.reason||a.kind]||a.reason||a.kind, sent:0, replied:0, won:0});
+    const r=(m[a.reason||a.kind]||={key:a.reason||a.kind, label:XI_STALL[a.reason]||{winback:'Next-trip message',watch:'Price watch',group:'Group offer',link:'Option link',copilot:'Travel Copilot',care_balance:'Balance to pay',care_hold:'Seat hold ending',care_passport:'Passport details',care_visa_ready:'Visa is ready',care_depart:'Before travel',care_back:'Welcome back'}[a.reason||a.kind]||a.reason||a.kind, sent:0, replied:0, won:0});
     r.sent++; if(a.replied_at) r.replied++; if(a.won_at) r.won++; }
   return {sent, replied, won, by:Object.values(m).sort((a,b)=>b.sent-a.sent)};
 }

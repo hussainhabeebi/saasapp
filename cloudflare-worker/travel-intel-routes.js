@@ -3,6 +3,7 @@
    GET     /travel-intel/board                    call-now list, rescue, guardian, next trips, watches
    GET     /travel-intel/lead?lead_id=            the trip brief for one enquiry
    POST    /travel-intel/context {lead_id}        read the chat with AI (kept until there is a new message)
+   *       /travel-intel/copilot/…                ✨ Travel Copilot (travel-copilot.js; its own switch, off by default)
    POST    /travel-intel/draft  {lead_id, kind?, reason?, ai?}   a message to review (nothing is sent)
    POST    /travel-intel/send   {lead_id, kind, reason, text}    a person pressed Send
    POST    /travel-intel/snooze {lead_id, days}   hide from the lists for a while
@@ -29,6 +30,7 @@ import { XI_FEATURES, xiIsTravel, xiOn, xiConfig, xiSettingsPatch, xiVisaNote, x
   xiPhoneKey, xiAddDays, xiDays, xiMoney, xiNum } from './travel-intel.js';
 import { tiAirportCountry, tiAddFollowup, tiListFollowups } from './travel-insights.js';
 import { xcRecords, xcProfiles, xcExtras, xcMessage, xcMaySee, xcPhone, XC_MODULES, XC_CARE } from './travel-intel-connect.js';
+import { copRoute, copOn, COP_SCHEMA } from './travel-copilot.js';
 import { ppTravelCheck } from './passenger-profiles.js';
 
 const nowIso=()=>new Date().toISOString();
@@ -43,6 +45,7 @@ export const XI_REFRESH_MS=30*6e4;
 const LEAD_CAP=5000;
 
 const SCHEMA=[
+  ...COP_SCHEMA,
   `CREATE TABLE IF NOT EXISTS int_leads (client_id INTEGER NOT NULL, lead_id INTEGER NOT NULL, outcome TEXT NOT NULL DEFAULT 'open', active_at TEXT NOT NULL DEFAULT '', facts_json TEXT NOT NULL, snooze_until TEXT NOT NULL DEFAULT '', PRIMARY KEY (client_id, lead_id))`,
   `CREATE INDEX IF NOT EXISTS idx_int_leads_open ON int_leads(client_id, outcome, active_at)`,
   `CREATE TABLE IF NOT EXISTS int_signals (client_id INTEGER NOT NULL, lead_id INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY (client_id, lead_id))`,
@@ -445,7 +448,7 @@ async function draft(env, c, cfg, f, b, deps, x){
   return {...out,text,ai:true,learned:past.learned,used_context:!!ctx};
 }
 async function sendMessage(env, c, cfg, f, b, deps, payload){
-  const cid=Number(c.Id), text=String(b.text||'').trim().slice(0,1500), kind=KINDS.includes(b.kind)?b.kind:'rescue';
+  const cid=Number(c.Id), text=String(b.text||'').trim().slice(0,1500), kind=KINDS.includes(b.kind)||b.kind==='copilot'?b.kind:'rescue';
   if(!text) throw err(400,'Write a message first.');
   if(f.opt) throw err(400,'This customer opted out of WhatsApp messages.');
   const at=nowIso();
@@ -501,6 +504,25 @@ async function publicRoute(request, env, deps, url){
 }
 
 /* ── Routes ── */
+async function addWatch(env, cid, f, b, email, today){
+  const target=xiNum(b.target), currency=String(b.currency||'').trim().toUpperCase();
+  if(!(target>0)) throw err(400,'Enter the target price per person.'); if(!/^[A-Z]{3}$/.test(currency)) throw err(400,'Enter a 3-letter currency, for example AED.');
+  if(!xiDestKey(f)) throw err(400,'Add a destination to this enquiry first.');
+  const kind=['fare','package'].includes(b.kind)?b.kind:'any', pax=(await loadSignals(env,cid,[f.id])).get(f.id)?.pax||1;
+  await env.DB.prepare(`UPDATE int_watch SET status='closed' WHERE client_id=? AND lead_id=? AND status IN ('open','hit')`).bind(cid,f.id).run();
+  const hit=xiWatchHit({target,currency,kind,pax},await loadOffers(env,cid),f,today);
+  await env.DB.prepare(`INSERT INTO int_watch(client_id,lead_id,target,currency,kind,pax,status,hit_json,created_by,created_at,hit_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(cid,f.id,target,currency,kind,pax,hit?'hit':'open',hit?JSON.stringify(hit):'',email,nowIso(),hit?nowIso():'').run();
+  return {ok:true, hit};
+}
+async function makeLink(env, cid, cfg, f, b, email, today){
+  const o=xiCleanOptions(b.options); if(o.error) throw err(400,o.error);
+  const token=[...crypto.getRandomValues(new Uint8Array(16))].map(z=>z.toString(16).padStart(2,'0')).join('');
+  const data={options:o.options, pax:Math.min(99,Math.max(1,Math.round(xiNum(b.pax))||1)), note:String(b.note||'').trim().slice(0,600), documents:clip(b.documents,300), name:clip(f.name,80).split(' ')[0]};
+  const until=day(b.valid_until)||xiAddDays(today,cfg.link_days); if(until<today) throw err(400,'The “valid until” date has passed.');
+  await env.DB.prepare(`UPDATE int_links SET status='replaced' WHERE client_id=? AND lead_id=? AND status='active'`).bind(cid,f.id).run();
+  await env.DB.prepare(`INSERT INTO int_links(token,client_id,lead_id,title,data_json,valid_until,created_by,created_at) VALUES(?,?,?,?,?,?,?,?)`).bind(token,cid,f.id,clip(b.title,90)||(f.label?`${f.label} trip`:'Your trip options'),JSON.stringify(data),until,email,nowIso()).run();
+  return {ok:true, token, valid_until:until, text:xiMessage(f,'link')};
+}
 export async function xiHandleRoute(request, env, deps, ctx){
   const url=new URL(request.url), path=url.pathname.slice('/travel-intel/'.length), m=request.method, {json}=deps, qp=k=>url.searchParams.get(k)||'';
   try{
@@ -522,6 +544,7 @@ export async function xiHandleRoute(request, env, deps, ctx){
     const cfg=xiConfig(c), all_=deps.seesAll(c,payload.email), mine=f=>all_||!f.owner||f.owner===email, now=Date.now(), today=nowIso().slice(0,10), travel=xcMaySee(c,payload.email), x={today,now,travel};
     const need=k=>{ if(!cfg.features[k]) throw err(403,`“${XI_FEATURES.find(z=>z[0]===k)[1]}” is switched off in Travel Settings.`,{code:'feature_off'}); };
     const b=m==='GET'?{}:await request.json().catch(()=>({}));
+    cfg.features.copilot=copOn(cfg,all_);
 
     if(path==='board'&&m==='GET'){
       const st=await env.DB.prepare(`SELECT refreshed_at FROM int_state WHERE client_id=?`).bind(cid).first();
@@ -540,6 +563,15 @@ export async function xiHandleRoute(request, env, deps, ctx){
     if(path==='send'&&m==='POST') return json(await sendMessage(env,c,cfg,await getFacts(env,cid,b.lead_id,mine),b,deps,payload));
     // A staff reminder in the team's own Follow-ups; nothing goes to the customer.
     if(path==='remind'&&m==='POST'){ need('connect'); const f=await getFacts(env,cid,b.lead_id,mine), r=await tiAddFollowup(env,cid,f.id,{due_at:b.due_at,note:b.note,assignee:email},email); if(r.error) throw err(400,r.error); return json({ok:true, due_at:r.due_at}); }
+    if(path.startsWith('copilot/')){
+      if(!cfg.features.copilot) throw err(403,cfg.copilot.on?'Travel Copilot is for the account owner and admins here.':'Travel Copilot is off. Turn it on in Travel Settings → Travel Intelligence.',{code:'copilot_off'});
+      const k={env,c,cid,cfg,email,all:all_,mine,today,travel,request,deps,cur:String(c.deal_currency||'').toUpperCase(),
+        getFacts:id=>getFacts(env,cid,id,mine), brief:f=>brief(env,c,cfg,f,x), board:()=>board(env,c,cfg,{mine,today,now,travel,everyone:all_}), offers:()=>loadOffers(env,cid), signals:()=>loadSignals(env,cid), band:(f,kind)=>bandFor(env,cid,f,kind),
+        extras:async()=>parse((await env.DB.prepare(`SELECT json FROM int_extras WHERE client_id=?`).bind(cid).first())?.json,[]), chat:async(id,n)=>chatOf(env,cid,id,await chatCols(env),n),
+        send:(f,body)=>sendMessage(env,c,cfg,f,body,deps,payload), makeLink:(f,body)=>makeLink(env,cid,cfg,f,body,email,today), addWatch:(f,body)=>addWatch(env,cid,f,body,email,today),
+        allow:t=>t==='option_page'?cfg.features.links:t==='price_watch'?cfg.features.fares:t==='create_quote'?travel&&!!deps.quote:t==='open_record'?travel:true};
+      const r=await copRoute(k,path.slice(8),m,b,qp); return r?json(r):json({error:'Not found'},404);
+    }
     if(path==='snooze'&&m==='POST'){
       const f=await getFacts(env,cid,b.lead_id,mine), d=Math.min(90,Math.max(0,Math.round(Number(b.days))||0));
       await env.DB.prepare(`UPDATE int_leads SET snooze_until=? WHERE client_id=? AND lead_id=?`).bind(d?xiAddDays(today,d):'',cid,f.id).run();
@@ -563,14 +595,7 @@ export async function xiHandleRoute(request, env, deps, ctx){
       return json({ok:true, per_person:per, verdict:xiVerdict(per,band,currency), band});
     }
     if(path==='watch'&&m==='POST'){
-      need('fares'); const f=await getFacts(env,cid,b.lead_id,mine), target=xiNum(b.target), currency=String(b.currency||'').trim().toUpperCase();
-      if(!(target>0)) throw err(400,'Enter the target price per person.'); if(!/^[A-Z]{3}$/.test(currency)) throw err(400,'Enter a 3-letter currency, for example AED.');
-      if(!xiDestKey(f)) throw err(400,'Add a destination to this enquiry first.');
-      const kind=['fare','package'].includes(b.kind)?b.kind:'any', pax=(await loadSignals(env,cid,[f.id])).get(f.id)?.pax||1;
-      await env.DB.prepare(`UPDATE int_watch SET status='closed' WHERE client_id=? AND lead_id=? AND status IN ('open','hit')`).bind(cid,f.id).run();
-      const hit=xiWatchHit({target,currency,kind,pax},await loadOffers(env,cid),f,today);
-      await env.DB.prepare(`INSERT INTO int_watch(client_id,lead_id,target,currency,kind,pax,status,hit_json,created_by,created_at,hit_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(cid,f.id,target,currency,kind,pax,hit?'hit':'open',hit?JSON.stringify(hit):'',email,nowIso(),hit?nowIso():'').run();
-      return json({ok:true, hit});
+      need('fares'); return json(await addWatch(env,cid,await getFacts(env,cid,b.lead_id,mine),b,email,today));
     }
     const wm=/^watch\/(\d+)$/.exec(path);
     if(wm&&m==='PATCH'){
@@ -586,13 +611,7 @@ export async function xiHandleRoute(request, env, deps, ctx){
       return json({ok:true, days, ...learn, results:xiResults(await all(env.DB.prepare(`SELECT kind,reason,replied_at,won_at FROM int_actions WHERE client_id=? AND status='sent' AND at>=?`).bind(cid,since)))});
     }
     if(path==='link'&&m==='POST'){
-      need('links'); const f=await getFacts(env,cid,b.lead_id,mine), o=xiCleanOptions(b.options); if(o.error) throw err(400,o.error);
-      const token=[...crypto.getRandomValues(new Uint8Array(16))].map(z=>z.toString(16).padStart(2,'0')).join('');
-      const data={options:o.options, pax:Math.min(99,Math.max(1,Math.round(xiNum(b.pax))||1)), note:String(b.note||'').trim().slice(0,600), documents:clip(b.documents,300), name:clip(f.name,80).split(' ')[0]};
-      const until=day(b.valid_until)||xiAddDays(today,cfg.link_days); if(until<today) throw err(400,'The “valid until” date has passed.');
-      await env.DB.prepare(`UPDATE int_links SET status='replaced' WHERE client_id=? AND lead_id=? AND status='active'`).bind(cid,f.id).run();
-      await env.DB.prepare(`INSERT INTO int_links(token,client_id,lead_id,title,data_json,valid_until,created_by,created_at) VALUES(?,?,?,?,?,?,?,?)`).bind(token,cid,f.id,clip(b.title,90)||(f.label?`${f.label} trip`:'Your trip options'),JSON.stringify(data),until,email,nowIso()).run();
-      return json({ok:true, token, valid_until:until, text:xiMessage(f,'link')});
+      need('links'); return json(await makeLink(env,cid,cfg,await getFacts(env,cid,b.lead_id,mine),b,email,today));
     }
     if(path==='link/revoke'&&m==='POST'){
       const r=await env.DB.prepare(`SELECT lead_id FROM int_links WHERE client_id=? AND token=?`).bind(cid,String(b.token||'')).first(); if(!r) throw err(404,'Not found');

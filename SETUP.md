@@ -2915,6 +2915,26 @@ card, request, scheduled work or database table, and customer links answer 404. 
 - **Limits:** the newest 5,000 enquiries; chat reasons are recognised in English unless Learn from chats is on; visa notes are the ones you
   type; prices come from your own data (no automatic supplier search, no flight-disruption feed).
 
+### ✨ Travel Copilot — `cloudflare-worker/travel-copilot.js`, `frontend/travel-copilot-panel.js`
+
+A staff assistant inside Travel Intelligence with its **own switch, off by default** (same settings page; for the
+whole team, or the owner and admins only). While off, its button, tab and requests do not exist.
+
+- **Where:** Sales → Travel Intelligence → ✨ Copilot, and "Ask Copilot" in any trip brief (enquiry profile, Inbox).
+- **Looks up:** enquiries, chats, bookings and balances, traveller checks, live fares (the account's own suppliers
+  and markup), packages, group and special fares, visas, attestation, cars, past prices, today's work lists; results
+  for owners and admins.
+- **Prepares, for approval:** WhatsApp message, Live Flights quote (the fare is checked with the supplier first), option page,
+  staff reminder, price watch. Each card runs once, only for the person who asked, and expires after a day.
+- **Cannot:** book, issue tickets, take payment, refund, cancel or delete. There is no tool for these.
+- **Prices:** checked by code. An answer, message, quote or option page with a price that no tool returned (and staff did not
+  type) is refused. A price the customer named is never offered as yours.
+- **Access:** each person reaches only the enquiries they can already see; bookings and live fares need the Travel Agency module.
+- **Cost:** a daily question limit per account (100 by default), up to 9 AI steps and 6 fare searches a question, 150
+  fare searches a day. Uses the account's own AI provider if set, else the shared one.
+- **Data:** D1 `int_copilot` (conversations, private to each person, removed after 90 days without use) and
+  `int_copilot_acts` (every card and who approved it; owners and admins see the approved ones).
+
 ## 🎯 Closing Mode (`cloudflare-worker/closing-mode.js`, 🔁 Follow-ups → 🎯 Closing)
 Takes over a lead once it has a price in front of it. **Off until the account switches it on**; with it
 off, nothing in the bot, the follow-up engines or the dashboard changes.

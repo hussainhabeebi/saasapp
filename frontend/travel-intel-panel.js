@@ -45,6 +45,7 @@
       const sig=d.signals||{}, know=[sig.budget&&`Budget ${money(sig.budget,sig.budget_cur)}${sig.budget_pp?' per person':''}`,sig.pax&&`${sig.pax} traveller${sig.pax>1?'s':''}`,sig.flex&&'Flexible dates',...(sig.prefs||[])].filter(Boolean);
       const H=[];
       H.push(`<div class="xi-h">🧠 Trip brief ${s?`<span class="xi-lv ${s.level}">${s.score} · ${s.level==='hot'?'Hot':s.level==='warm'?'Warm':'Cool'}</span>`:!open?`<span class="xi-lv">${d.lead.out==='won'?'Booked':'Closed'}</span>`:''}</div>`);
+      if(f.copilot&&window.XC) H.push('<div class="xi-row" style="margin:0 0 6px"><button type="button" class="xi-btn" data-a="copilot">✨ Ask Copilot</button></div><div data-x="copilot"></div>');
       if(s?.why?.length) H.push(`<ul>${s.why.slice(0,5).map(x=>`<li class="${x.p<0?'xi-m':''}">${e(x.t)}</li>`).join('')}</ul>`);
       if(d.checks?.length) H.push(`<div class="xi-b"><div class="xi-t">🛂 Check before travel</div>${d.checks.map(c=>`<div class="${c.level==='error'?'xi-err':'xi-warn'}">${e(c.message)}</div>`).join('')}</div>`);
       if(l?.choice||l?.question) H.push(`<div class="xi-b"><div class="xi-t">🔗 From the option link</div>${l.choice?`<div class="xi-ok">Chose “${e(l.choice_title)}”${l.choice_by?` · ${e(l.choice_by)}`:''} · ${ago(l.chosen_at)}</div>`:''}${l.question?`<div>Asked: “${e(l.question)}”</div>`:''}</div>`);
@@ -73,6 +74,7 @@
       if(d.actions?.length) H.push(`<div class="xi-b"><div class="xi-t">Sent from here</div>${d.actions.map(a=>`<div class="xi-m">${ago(a.at)}${a.by?' by '+e(a.by.split('@')[0]):''}: ${e((a.via==='template'?'Template sent. ':'')+a.text).slice(0,120)}${a.won_at?' · <span class="xi-ok">booked</span>':a.replied_at?' · <span class="xi-ok">replied</span>':''}</div>`).join('')}</div>`);
       el.innerHTML=`<div class="xi">${H.join('')}</div>`;
       if(S.draft) drawDraft();
+      if(S.cop) q('[data-x=copilot]')?.replaceWith(S.cop); // a conversation survives a redraw of the brief
     }
     // The same customer in Trips, Umrah, Packages Pro, flights, Travellers and Follow-ups.
     function connHtml(c,hasSlot,opt){
@@ -112,6 +114,7 @@
       <input class="w" data-k="note" placeholder="Good and bad points, baggage, hotel…" value="${e(a.note||'')}" data-date="${e(a.date||'')}" data-ret="${e(a.ret||'')}"></div>`;
     const copy=async t=>{ try{ await navigator.clipboard.writeText(t); o.toast('✓ Copied'); }catch(_){ const x=document.createElement('textarea'); x.value=t; document.body.appendChild(x); x.select(); try{ document.execCommand('copy'); o.toast('✓ Copied'); }catch(__){ o.toast('Could not copy'); } x.remove(); } };
     const acts={
+      copilot(){ if(S.cop){ S.cop.hidden=!S.cop.hidden; return; } const x=q('[data-x=copilot]'); x.className='xi-b'; S.cop=x; XC.mount(x,{api:o.api,toast:o.toast,open:o.open,leadId,onSent:o.onSent}); x.querySelector('textarea').focus(); },
       open(b){ o.open(JSON.parse(b.dataset.open)); },
       async care(b){ S.care={module:b.dataset.m,record:b.dataset.id,issue:b.dataset.key}; S.kind='care'; await acts.draft(); q('[data-x=draft]')?.scrollIntoView({block:'nearest'}); },
       async remind(){ const t=new Date(); t.setDate(t.getDate()+1); t.setHours(10,0,0,0); await call('remind',{due_at:t.toISOString(),note:(D.context?.next_step||(D.stall?'Follow up: '+(REASONS[D.stall.reason]||''):'Follow up')).slice(0,300)}); o.toast('✓ Reminder set for tomorrow 10:00'); if(!S.draft) await load(); },
