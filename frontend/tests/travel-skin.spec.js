@@ -150,3 +150,97 @@ test('a click in the page or inside a module folds the side menu to icons; it op
   await page.reload(); await expect(page.locator('#app')).toBeVisible(); await page.mouse.move(800, 600); await expect.poll(w).toBe(65);
   if (process.env.SHOT) { await page.screenshot({ path: process.env.SHOT + 'a.png' }); await page.locator('aside').hover(); await page.waitForTimeout(400); await page.screenshot({ path: process.env.SHOT + 'b.png' }); }
 });
+
+// Leads API with a held full read, a change list and rows by Id, on top of boot()'s other answers.
+async function bootLeads(page, { rows, hold = false, me = OWNER, extra = {}, hash = '' }) {
+  const st = { rows, changed: [], removed: [], reads: [], since: [], saved: false, release: null };
+  const gate = hold ? new Promise(r => { st.release = r; }) : null;
+  await page.addInitScript(me => { localStorage.setItem('lv_session', 't'); localStorage.setItem('lv_me_email', me); }, me);
+  await page.route('**/*', async route => {
+    const req = route.request(), u = new URL(req.url()), p = u.pathname, json = (j, headers) => route.fulfill({ json: j, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': '*', 'Access-Control-Allow-Headers': 'authorization, content-type', 'Access-Control-Expose-Headers': '*', ...headers } });
+    if (u.protocol === 'file:') return /travel-skin\.(html|js)|dashboard-skins\.js|twa\.js|lv-impersonate\.js/.test(p) ? route.continue() : route.fulfill({ contentType: 'text/html', body: '<!DOCTYPE html><body>embedded' });
+    if (!req.url().startsWith(WORKER)) return route.abort();
+    if (p === '/session/me') return json({ client_id: '7', client: client(extra), email: me });
+    if (p === '/live-travel/travel-settings') return json({ lt_chat_style: 'flyindo' });
+    if (p === '/leads/changes') { const s = u.searchParams.get('since'); if (!s) return json({ cursor: 'c0' }); st.since.push(s); return json({ cursor: 'c' + st.since.length, changed: st.changed, removed: st.removed }); }
+    if (p.includes('/meta/')) return json({ columns: ['Id', 'Name', 'Phone', 'Owner', 'Date', 'Stage', 'TravelStatus', 'TravelStatusAt', 'TravelStatusBy', 'TravelStatusLog'].map(title => ({ title })) });
+    if (p.includes('/tables/mtrips/')) return json({ list: TRIPS });
+    if (p.includes('/records') && req.method() === 'GET') {
+      const w = u.searchParams.get('where'), off = Number(u.searchParams.get('offset') || 0), lim = Number(u.searchParams.get('limit')), ids = w.match(/Id,in,([\d,]+)/)?.[1].split(',').map(Number);
+      const list = (ids ? st.rows.filter(l => ids.includes(l.Id)) : st.rows.slice(off, off + lim)).map(l => ({ ...l }));   // as it was when asked
+      st.reads.push(ids ? 'ids:' + ids : 'all:' + off);
+      if (!ids && off && gate) await gate;
+      return json({ list }, st.saved ? { 'x-lv-offline': '1' } : {});
+    }
+    return json({ ok: true });
+  });
+  await page.goto(file('travel-skin.html') + hash);
+  await expect(page.locator('#app')).toBeVisible();
+  return st;
+}
+const many = n => Array.from({ length: n }, (_, i) => ({ Id: n - i, Name: 'Lead ' + (n - i), Phone: '9715' + (n - i), Date: day(0), Stage: '', TravelStatus: 'quote_sent' }));
+
+test('opens before the leads are in: … instead of a wrong number, newest enquiries first, and an edit made meanwhile is kept', async ({ page }) => {
+  const st = await bootLeads(page, { rows: many(1500), hold: true });
+  await expect(kpi(page, 'Quote sent')).toContainText('…');
+  await expect(kpi(page, 'New trip requests')).toContainText('1');          // trips are not held up by the leads
+  await nav(page, 'pipeline');
+  await expect(page.locator('#page-pipeline [data-loading]')).toContainText('Older ones are still loading');
+  await page.fill('#pfQ', 'Lead 1500');
+  await expect(page.locator('.lc')).toHaveCount(1);
+  await page.evaluate(() => setStatus(1500, 'negotiating')).then(ok => expect(ok).toBe(true));   // saved while the old rows are still on their way
+  await page.locator('#pfQ').focus(); st.release();
+  await expect(page.locator('#page-pipeline [data-loading]')).toHaveCount(0);
+  await expect(page.locator('#pfQ')).toHaveValue('Lead 1500'); await expect(page.locator('#pfQ')).toBeFocused();
+  await expect(page.locator('.col[data-col="negotiating"]')).toContainText('Lead 1500');
+  expect(await page.evaluate(() => leads.length + ' ' + leads.filter(l => l.Id && l.Name && l.Phone).length)).toBe('1500 1500');
+  await nav(page, 'dashboard'); await expect(kpi(page, 'Quote sent')).toContainText('1499');
+  expect(st.reads).toEqual(['all:0', 'all:300', 'all:1300']);
+});
+
+test('a refresh reads only the leads that changed; new ones appear, removed ones leave', async ({ page }) => {
+  const st = await bootLeads(page, { rows: many(5) });
+  await expect(kpi(page, 'Quote sent')).toContainText('5');
+  st.rows = [{ Id: 6, Name: 'New one', Phone: '97156', Date: day(0), Stage: '', TravelStatus: 'quote_sent' }, ...st.rows.filter(l => l.Id !== 1).map(l => l.Id === 2 ? { ...l, TravelStatus: 'payment_pending' } : l)];
+  st.changed = [2, 6]; st.removed = [1]; st.reads.length = 0;
+  await page.evaluate(() => refresh(true));
+  expect(st.reads).toEqual(['ids:2,6']);
+  expect(await page.evaluate(() => leads.map(l => l.Id))).toEqual([6, 5, 4, 3, 2]);
+  await expect(kpi(page, 'Payment pending')).toContainText('1');
+  st.changed = []; st.removed = []; st.reads.length = 0;
+  await page.evaluate(() => refresh(true));
+  expect(st.reads).toEqual([]); expect(st.since).toEqual(['c0', 'c1']);
+  // The device's older copy (server slow) is not taken as the new state: the same changes are asked for again.
+  st.changed = [3]; st.saved = true; await page.evaluate(() => refresh(true));
+  st.saved = false; st.rows = st.rows.map(l => l.Id === 3 ? { ...l, TravelStatus: 'negotiating' } : l); await page.evaluate(() => refresh(true));
+  expect(st.since).toEqual(['c0', 'c1', 'c2', 'c2']);
+  expect(await page.evaluate(() => findLead(3).TravelStatus)).toBe('negotiating');
+});
+
+test('a light refresh never shows a teammate a lead that is not theirs', async ({ page }) => {
+  const st = await bootLeads(page, { rows: many(3).map(l => ({ ...l, Owner: STAFF })), me: STAFF });
+  await expect(kpi(page, 'Quote sent')).toContainText('3');
+  st.rows = [{ ...st.rows[0], Id: 9, Owner: OWNER }, { ...st.rows[0], Owner: OWNER }, ...st.rows.slice(1)]; st.changed = [9, 3];
+  await page.evaluate(() => refresh(true));
+  expect(await page.evaluate(() => leads.map(l => l.Id))).toEqual([2, 1]);
+});
+
+test('modules open from the device copy and refresh quietly when newer data arrives, not while in use', async ({ page }) => {
+  await boot(page);
+  for (const p of ['trips', 'live', 'proposals', 'campaigns', 'chatstyle', 'inbox']) { await nav(page, p); const src = await page.locator('#frames iframe.on').getAttribute('src'); expect(src.match(/fcframe=1/g)).toHaveLength(1); }
+});
+
+test('an open module refreshes when newer data arrives, but not while someone is typing in it', async ({ page }) => {
+  // On a real web address: the skin looks inside the module, which file:// pages do not allow.
+  await boot(page);
+  await page.route('http://skin.test/**', route => { const f = new URL(route.request().url()).pathname.slice(1);
+    return /^(travel-skin|dashboard-skins|twa|lv-impersonate)\./.test(f) ? route.fulfill({ path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../' + f) }) : route.fulfill({ contentType: 'text/html', body: '<!DOCTYPE html><input id="i">' }); });
+  await page.goto('http://skin.test/travel-skin.html'); await expect(page.locator('#app')).toBeVisible();
+  await nav(page, 'proposals');
+  await page.frameLocator('#frames iframe.on').locator('#i').waitFor(); const f = page.frames().find(x => /proposals\.html/.test(x.url()));
+  await f.evaluate(() => { window.mark = 1; document.getElementById('i').focus(); });
+  const changed = () => page.evaluate(u => dataChanged(u), f.url()), mark = () => f.evaluate(() => window.mark).catch(() => 'loading');
+  await changed(); await page.waitForTimeout(1600); expect(await mark()).toBe(1);
+  await f.evaluate(() => document.getElementById('i').blur()); await changed();
+  await expect.poll(mark).toBeUndefined();
+});

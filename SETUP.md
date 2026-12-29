@@ -10526,6 +10526,11 @@ account: Leadvyne Admin → Edit client → **Custom dashboard → Travel Agency
 - **Opened inside it as they are:** Inbox, every `travel-agency.html` module, Live Flights,
   Travellers, Umrah & Visa Ops, Trip Accounts, Accounting, Campaigns, Auto Follow-ups, Proposals,
   Calendar, General Settings. Optional modules show once they are switched on.
+- **Speed:** the page opens right after sign-in and fills in as data arrives (`…` until a number is
+  final). Leads: newest 300, then 1,000 at a time; after that a refresh reads only what changed
+  (`GET /leads/changes`), with a full read every 30 minutes. Modules open with `fcframe=1`, so `sw.js`
+  serves them from the device and says when newer data arrives (`lv-data-changed`); the module then
+  refreshes unless someone is working in it.
 - **Travel Chat Style, WhatsApp Menu, Travel Settings** are tabs of `live-travel-agency.html`, opened
   with `?only=settings&tab=chatstyle|whatsapp|fares` and moved with `{type:'lt:goto', tab}`.
 

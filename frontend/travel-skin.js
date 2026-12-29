@@ -31,6 +31,7 @@ const FLOW_NAMES={'':'Default',flyindo:'Flyindo',greeting:'Greetings only',resor
 let sessionToken=localStorage.getItem('lv_session')||'';
 let myEmail=(localStorage.getItem('lv_me_email')||'').toLowerCase();
 let clientId='', clientRecord=null, leadCols=new Set(), leads=[], trips=[], tripsErr='';
+let leadsLoading=true, tripsLoading=true;        // first load still running: numbers show … instead of a wrong 0
 let FL=null, REP=null;                          // the chat style, and the bot's last 7 days
 let page='dashboard';
 const PF={q:'',mine:false,stage:''};
@@ -61,11 +62,12 @@ async function copyText(t){ try{ await navigator.clipboard.writeText(t); toast('
 function authH(extra){ return {'Authorization':'Bearer '+sessionToken,...(extra||{})}; }
 async function api(url,opts={}){
   const r=await fetch(url,{...opts,headers:authH(opts.body&&typeof opts.body==='string'?{'Content-Type':'application/json',...(opts.headers||{})}:opts.headers)});
+  if(r.headers.get('x-lv-offline')==='1') opts.onSaved?.();   // sw.js: the server was slow, this is the device's older copy
   const d=await r.json().catch(()=>({}));
   if(!r.ok) throw Object.assign(new Error(d.error||d.msg||d.message||('HTTP '+r.status)),{status:r.status, code:d.code, data:d});
   return d;
 }
-const ncGet=url=>api(url);
+const ncGet=(url,o)=>api(url,o);
 const ncPatch=(url,body)=>api(url,{method:'PATCH',body:JSON.stringify(body)});
 const ncPost=(url,body)=>api(url,{method:'POST',body:JSON.stringify(body)});
 
@@ -85,21 +87,75 @@ function staffName(e){
 /* ═════════ Enquiries (LEADS) ═════════ */
 const LEAD_FIELDS=['Id','Name','Phone','Owner','SharedWith','Date','CreatedAt','LastMsgAt','LastCustomerMsgAt','Stage','QualAnswers','CallLog','Destination','TravelRoute','ServiceCategory','ReminderDate','TravelStatus','TravelStatusAt','TravelStatusBy','TravelStatusLog','TravelFollowUpAt','TravelLostReason','Handover','HandoverAt'];
 const LONG=['TravelStatusLog'];
-async function loadLeadCols(){ const m=await ncGet(`${NC}/api/v2/meta/tables/${LEADS_TABLE}`); leadCols=new Set((m.columns||[]).map(c=>c.title)); }
+let _colsP=null;                                // one read at a time, shared by whoever asks meanwhile
+const loadLeadCols=()=>_colsP=_colsP||ncGet(`${NC}/api/v2/meta/tables/${LEADS_TABLE}`).then(m=>{ leadCols=new Set((m.columns||[]).map(c=>c.title)); }).finally(()=>{ _colsP=null; });
 async function ensureLeadCol(name){
   if(!leadCols.size) await loadLeadCols(); if(leadCols.has(name)) return;
   try{ await ncPost(`${NC}/api/v2/meta/tables/${LEADS_TABLE}/columns`,{column_name:name,title:name,uidt:LONG.includes(name)?'LongText':'SingleLineText'}); leadCols.add(name); }
   catch(e){ await loadLeadCols(); if(!leadCols.has(name)) throw e; }
 }
-async function loadLeads(){
-  if(!leadCols.size) await loadLeadCols();
-  const out=[];
-  for(let pg=0; pg<15; pg++){
-    const qs=new URLSearchParams({where:`(ClientId,eq,${clientId})`,limit:'1000',offset:String(pg*1000),sort:'-Id',fields:LEAD_FIELDS.filter(f=>leadCols.has(f)).join(',')});
-    const l=(await ncGet(`${NC}/api/v2/tables/${LEADS_TABLE}/records?${qs}`)).list||[]; out.push(...l);
-    if(l.length<1000) break;
+const leadsUrl=o=>`${NC}/api/v2/tables/${LEADS_TABLE}/records?${new URLSearchParams({fields:LEAD_FIELDS.filter(f=>leadCols.has(f)).join(','),...o})}`;
+const mineOnly=list=>seesAll()?list:list.filter(l=>{ const o=lc(l.Owner); return !o||o===myEmail||lc(l.SharedWith).includes(myEmail); });
+// Every lead of the account: a short first page (onFirst), then the rest 1,000 at a time.
+async function loadLeads(onFirst,onSaved){
+  const byId=new Map(), FIRST=300;
+  for(let pg=0, off=0; pg<16; pg++){
+    const limit=pg?1000:FIRST, d=await ncGet(leadsUrl({where:`(ClientId,eq,${clientId})`,limit:String(limit),offset:String(off),sort:'-Id'}),{onSaved}), l=d.list||[];
+    l.forEach(x=>byId.set(Number(x.Id),x)); off+=limit;
+    if(l.length<limit||d.pageInfo?.isLastPage) break;
+    if(!pg) onFirst?.(mineOnly([...byId.values()]));
   }
-  return seesAll()?out:out.filter(l=>{ const o=lc(l.Owner); return !o||o===myEmail||lc(l.SharedWith).includes(myEmail); });
+  return mineOnly([...byId.values()]);
+}
+// Changes made here while a list is being read: laid over that list, which may be older than them.
+let _edits=[];
+const noteEdit=(id,patch,at=Infinity)=>{ const e={id:Number(id),patch,at}; _edits=_edits.filter(x=>x.at>Date.now()-10*60e3); _edits.push(e); return e; };
+// Rows read from the server, put into the objects already on screen (a save in progress keeps working on them).
+function freshLeads(rows,since){
+  const have=new Map(leads.map(l=>[Number(l.Id),l])), edits=_edits.filter(e=>e.at>=since);
+  return rows.map(row=>{
+    const id=Number(row.Id), l=have.get(id)||row;
+    if(l!==row){ Object.keys(l).forEach(k=>delete l[k]); Object.assign(l,row); }   // the first page's rows are already the ones on screen
+    edits.forEach(e=>{ if(e.id===id) Object.assign(l,e.patch); });
+    return l;
+  });
+}
+/* Light refresh, as on the Classic dashboard: after one full read, GET /leads/changes says which leads
+   were written or removed since, and only those are read. The full read runs again every 30 minutes and
+   whenever the Worker answers {full:true} (too many changes, or the account's leads are not on D1). */
+const LEADS_FULL_EVERY=30*60e3, LEADS_CHUNK=200;
+let _cursor='', _fullAt=0;
+async function syncLeadsNow(){
+  const since=Date.now();
+  if(_cursor&&since-_fullAt<LEADS_FULL_EVERY&&await applyChanges(since)) return;
+  // The cursor is taken before the read, so a change made during it is picked up next time.
+  const [c]=await Promise.all([api(WORKER+'/leads/changes').catch(()=>null), leadCols.size?null:loadLeadCols()]);
+  let saved=false;
+  const all=await loadLeads(first=>{ if(!leads.length){ leads=freshLeads(first,since); paint(); } },()=>{ saved=true; });
+  leads=freshLeads(all,since);
+  _cursor=!saved&&!c?.full&&c?.cursor||''; _fullAt=since;
+}
+async function applyChanges(since){
+  let d; try{ d=await api(`${WORKER}/leads/changes?since=${encodeURIComponent(_cursor)}`); }catch(e){ if(e.status===404) return false; throw e; }
+  if(d.full||!Array.isArray(d.changed)||!d.cursor) return false;
+  const ids=d.changed.map(Number).filter(Boolean), got=new Map(); let saved=false;
+  for(let i=0;i<ids.length;i+=LEADS_CHUNK){
+    const part=ids.slice(i,i+LEADS_CHUNK);
+    const r=await ncGet(leadsUrl({where:`(ClientId,eq,${clientId})~and(Id,in,${part.join(',')})`,limit:String(part.length)}),{onSaved:()=>{ saved=true; }});
+    mineOnly(r.list||[]).forEach(l=>got.set(Number(l.Id),l));
+  }
+  if(saved) throw new Error('the server is slow');           // keep the list and the cursor; asked again next time
+  // Asked for but not returned: deleted, or no longer this person's.
+  const gone=new Set([...(d.removed||[]).map(Number),...ids].filter(id=>!got.has(id))), have=new Set(leads.map(l=>Number(l.Id)));
+  const rows=freshLeads([...got.values()],since);
+  leads=[...rows.filter(l=>!have.has(Number(l.Id))).sort((a,b)=>b.Id-a.Id),...leads.filter(l=>!gone.has(Number(l.Id)))];
+  _cursor=d.cursor; return true;
+}
+// One read at a time; a refresh asked for meanwhile runs once after it.
+let _sync=null, _syncNext=null;
+function syncLeads(){
+  if(!_sync) return _sync=syncLeadsNow().finally(()=>{ _sync=null; });
+  return _syncNext=_syncNext||_sync.catch(()=>{}).then(()=>{ _syncNext=null; return syncLeads(); });
 }
 const findLead=id=>leads.find(l=>Number(l.Id)===Number(id));
 const isIg=l=>String(l?.Phone||'').startsWith('ig:');
@@ -139,12 +195,12 @@ function tripOf(l){
 }
 const tripLine=t=>[t.route,t.date?(fmtShort(t.date)||t.date)+(t.back?` – ${fmtShort(t.back)||t.back}`:''):'',t.pax?`${t.pax} pax`:'',t.topic].filter(Boolean).join(' · ');
 async function saveLead(l,patch,msg){
-  const before={...l}; Object.assign(l,patch); render(); buildNav();
+  const before=Object.fromEntries(Object.keys(patch).map(k=>[k,l[k]])), edit=noteEdit(l.Id,patch); Object.assign(l,patch); render(); buildNav();
   try{
     for(const k of Object.keys(patch)) await ensureLeadCol(k);
-    await ncPatch(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,{Id:Number(l.Id),...patch});
+    await ncPatch(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,{Id:Number(l.Id),...patch}); edit.at=Date.now();
     if(_ready.chats) tell('chats',{source:'lv-dashboard',leadPatch:{leadId:l.Id,patch}}); if(msg) toast(msg); return true;
-  }catch(e){ Object.keys(l).forEach(k=>delete l[k]); Object.assign(l,before); render(); buildNav(); toast('Not saved: '+e.message,'err'); return false; }
+  }catch(e){ _edits=_edits.filter(x=>x!==edit); Object.assign(l,before); render(); buildNav(); toast('Not saved: '+e.message,'err'); return false; }
 }
 
 /* ═════════ Trips (Trips & Bookings) ═════════ */
@@ -172,20 +228,37 @@ function watchMobileChrome(){
   const kb=()=>{ const h=vv?vv.height:innerHeight; tallest=Math.max(tallest,h); document.body.classList.toggle('kb-open',h<tallest*0.75); };
   (vv||window).addEventListener('resize',kb); addEventListener('orientationchange',()=>{ tallest=0; setTimeout(kb,300); }); kb();
 }
+let _flowAt=0;
 async function loadFlow(){
   FL=await api(WORKER+'/live-travel/travel-settings');
   REP=FL.lt_chat_style==='airindia'?await api(WORKER+'/live-travel/airindia/report?days=7').catch(()=>null):null;
+  _flowAt=Date.now();
 }
-async function loadAll(){
-  const [l,t,f]=await Promise.allSettled([loadLeads(), loadTrips(), isTravel()?loadFlow():Promise.resolve()]);
-  if(l.status==='fulfilled') leads=l.value;
-  if(t.status==='fulfilled'){ trips=t.value; tripsErr=''; } else tripsErr=t.reason?.message||'error';
+// Each part is drawn as it arrives. quiet: the chat style and the bot's week are read at most every 5 minutes.
+async function loadAll(quiet){
+  const part=(p,done)=>Promise.resolve(p).finally(done).finally(paint);
+  const [l,t,f]=await Promise.allSettled([
+    part(syncLeads(),()=>{ leadsLoading=false; }),
+    part(loadTrips().then(x=>{ trips=x; tripsErr=''; },e=>{ tripsErr=e.message||'error'; throw e; }),()=>{ tripsLoading=false; }),
+    isTravel()&&!(quiet&&Date.now()-_flowAt<5*60e3)?part(loadFlow()):null]);
   return [[l,'enquiries'],[t,'trips'],[f,'chat style']].filter(([r])=>r.status==='rejected').map(([r,n])=>`${n} (${esc(r.reason?.message||'error')})`);
+}
+// Draw now, or once the person has finished typing or closed the window they have open. The search box
+// keeps its text and cursor, so new data shows while it has the focus.
+let _paintT=0;
+function paint(){
+  clearTimeout(_paintT); buildNav();
+  const a=document.activeElement, q=a?.id==='pfQ'&&!document.querySelector('.modal-bg,.overlay')?a:null;
+  if(busy()&&!q){ _paintT=setTimeout(paint,1500); return; }
+  if(!q) return render();
+  const at=[q.selectionStart,q.selectionEnd]; PF.q=q.value; render();
+  const n=$('pfQ'); if(n){ n.focus(); n.setSelectionRange(...at); }
 }
 const failed=bad=>bad.length?`Could not load ${bad.join(', ')}. <button class="btn sm" data-act="retry">Try again</button>`:'';
 async function boot(){
   watchMobileChrome();
   if(!sessionToken){ location.replace('dashboard.html'); return; }
+  loadLeadCols().catch(()=>{});            // needs no account id, so it doesn't wait for the session
   let me;
   try{ const r=await fetch(`${WORKER}/session/me`,{headers:authH()}); me=await r.json().catch(()=>({})); if(!r.ok||!me.client_id) throw new Error('session'); }
   catch(e){ if(!navigator.onLine){ $('splash').innerHTML='<div class="empty">📴 You are offline. Connect to the internet and reload.</div>'; return; } location.replace('dashboard.html'); return; }
@@ -194,10 +267,12 @@ async function boot(){
   if(me.session_token&&!window.LV_IMPERSONATING){ sessionToken=me.session_token; localStorage.setItem('lv_session',sessionToken); }
   if(me.email){ myEmail=lc(me.email); localStorage.setItem('lv_me_email',myEmail); }
   if(leaveSkin()) return;
-  banner(failed(await loadAll()));
+  // The dashboard opens now; enquiries, trips and the bot's week fill in as they arrive.
   applyBrand(); buildNav(); wire();
   $('splash').classList.add('hidden'); $('app').classList.remove('hidden');
   go(location.hash.slice(1)||'dashboard');
+  loadAll().then(bad=>banner(failed(bad)));
+  keepModulePages();
   setInterval(()=>{ if(document.visibilityState==='visible'&&!busy()) refresh(true); },90000);
 }
 // Never redraw under someone who is typing or has a window open.
@@ -208,8 +283,8 @@ function leaveSkin(){
   location.replace('dashboard.html'); return true;
 }
 async function refresh(quiet){
-  const bad=await loadAll(); if(!quiet) banner(failed(bad));
-  if(!quiet||!busy()) render(); buildNav(); if(!quiet) toast(bad.length?'Some data could not be refreshed':'Up to date',bad.length?'err':'');
+  const bad=await loadAll(quiet); if(!quiet) banner(failed(bad));
+  if(!quiet) toast(bad.length?'Some data could not be refreshed':'Up to date',bad.length?'err':'');
 }
 async function refreshAccount(){ try{ const d=await api(`${WORKER}/session/me`); if(String(d.client_id)!==clientId||!d.client) return; clientRecord=d.client; if(leaveSkin()) return; if(isTravel()) await loadFlow(); applyBrand(); buildNav(); if(!busy()) render(); }catch(e){} }
 function banner(html){ $('loadBanner').innerHTML=html; $('loadBanner').classList.toggle('hidden',!html); }
@@ -231,12 +306,12 @@ function openSkinPicker(){
 }
 
 /* ═════════ Menu and pages ═════════ */
-const qsAuth=()=>`client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1`;
+const qsAuth=()=>`client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1&fcframe=1`;   // fcframe: sw.js opens the page and its data from the device, as in the other skins
 // Same test as the server (ltLiveAgencyEnabled).
 const isTravel=()=>lc(clientRecord?.industry).includes('travel')||yes(clientRecord?.ta_enabled);
 //  ta: a travel-agency.html page (one shared frame)   lt: a Travel Settings tab (one shared frame)   src: its own page
 const MODULES={
-  inbox:      {label:'WhatsApp Inbox',      icon:'💬', src:()=>`chats.html?${qsAuth()}&fcframe=1&skin=travel`, frame:'chats', perm:'chats'},
+  inbox:      {label:'WhatsApp Inbox',      icon:'💬', src:()=>`chats.html?${qsAuth()}&skin=travel`, frame:'chats', perm:'chats'},
   trips:      {label:'Trips & Bookings',    icon:'🎫', ta:'bookings'},
   quotes:     {label:'Quotes & Itineraries',icon:'🗺️', ta:'itineraries'},
   live:       {label:'Live Flights',        icon:'🔴', src:()=>`live-travel-agency.html?${qsAuth()}`, perm:'agency', travel:true},
@@ -255,8 +330,8 @@ const MODULES={
   finance:    {label:'Reports & P&L',       icon:'💰', ta:'finance'},
   accounts:   {label:'Trip Accounts',       icon:'💼', src:()=>`travel-accounts.html?${qsAuth()}`, perm:'agency', travel:true},
   accounting: {label:'Accounting (books)',  icon:'📒', src:()=>`accounting.html?${qsAuth()}`, perm:'accounting', admin:true, on:c=>yes(c.accounting_enabled)||['business_intelligence','marketing_pro'].includes(String(c.plan_tier||'').trim())},
-  campaigns:  {label:'Campaigns',           icon:'📣', src:()=>'broadcast.html?embed=1&view=campaigns', frame:'bc', ws:'campaigns', perm:'broadcast'},
-  autofu:     {label:'Auto Follow-ups',     icon:'💧', src:()=>'broadcast.html?embed=1&view=followups', frame:'bc', ws:'followups', perm:'broadcast'},
+  campaigns:  {label:'Campaigns',           icon:'📣', src:()=>'broadcast.html?embed=1&fcframe=1&view=campaigns', frame:'bc', ws:'campaigns', perm:'broadcast'},
+  autofu:     {label:'Auto Follow-ups',     icon:'💧', src:()=>'broadcast.html?embed=1&fcframe=1&view=followups', frame:'bc', ws:'followups', perm:'broadcast'},
   proposals:  {label:'Proposals',           icon:'📄', src:()=>`proposals.html?${qsAuth()}`},
   calendar:   {label:'Meetings Calendar',   icon:'📅', src:()=>`meetings-calendar.html?${qsAuth()}`},
   chatstyle:  {label:'Travel Chat Style',   icon:'🧭', lt:'chatstyle', admin:true},
@@ -286,6 +361,7 @@ function pageOn(p){
   const perm=m.ta||m.lt?'agency':m.perm; return !perm||hasModule(perm);
 }
 function navCount(p){
+  if(p==='trips'?tripsLoading:leadsLoading) return '';
   if(p==='pipeline') return leads.filter(l=>statusOf(l)==='new').length||'';
   if(p==='followups') return leads.filter(l=>['over','today'].includes(fuState(l))).length||'';
   if(p==='trips') return trips.filter(b=>tripSt(b)==='requested').length||'';
@@ -325,9 +401,10 @@ function showModule(p,o){
   const fresh=!f;
   if(fresh){
     f=_frames[key]=document.createElement('iframe'); f.title=m.label; f.setAttribute('allow','clipboard-write; microphone; camera; geolocation'); _ready[key]=false;
-    f.src=frameSrc(m,o); f.onload=()=>{ if(key!=='chats') frameReady(key); };
+    f.src=frameSrc(m,o); f.onload=()=>{ watchFrame(f); if(key!=='chats') frameReady(key); };
     $('frames').appendChild(f);
   }
+  f._page=p;
   Object.values(_frames).forEach(x=>x.classList.toggle('on',x===f));
   if(!fresh&&m.ta) tell(key,{type:'ta:goto',page:m.ta,...(o.action?{action:o.action}:{}),...(o.open?{open:o.open}:{})});
   if(!fresh&&m.lt) tell(key,{type:'lt:goto',tab:m.lt});
@@ -337,6 +414,41 @@ function showModule(p,o){
 }
 function frameReady(key){ _ready[key]=true; const m=_pending[key]; delete _pending[key]; if(m) tell(key,m); }
 function tell(key,msg){ const f=_frames[key]; if(!f) return; if(!_ready[key]){ _pending[key]=msg; return; } try{ f.contentWindow.postMessage(msg,location.protocol==='file:'?'*':location.origin); }catch(e){} }
+/* A module opens from the device's copy; sw.js reads the live answer behind it and says when it differs
+   (lv-data-changed). The module then refreshes quietly, never while someone is working in it. Same as
+   the Flight CRM (flight-crm.js liveRefresh). The Inbox has its own live updates. */
+function watchFrame(f){
+  try{ const d=f.contentDocument; if(!d||d._lvWatched) return; d._lvWatched=true;
+    ['pointerdown','keydown','input','wheel'].forEach(t=>d.addEventListener(t,()=>{ f._lastAct=Date.now(); },true)); }catch(e){}
+}
+function frameBusy(f){
+  if(Date.now()-(f._lastAct||0)<15000) return true;
+  try{
+    const d=f.contentDocument, a=d?.activeElement; if(!d) return false;
+    if(a&&(a.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return true;
+    return [...d.querySelectorAll('.modal.open,.modal.show,.modal-bg.show,.overlay.show,.ov,.tk-ov,dialog[open],[role="dialog"],[aria-modal="true"]')].some(el=>el.offsetParent!==null||getComputedStyle(el).position==='fixed'&&getComputedStyle(el).display!=='none');
+  }catch(e){ return true; }
+}
+function dataChanged(url){
+  const f=Object.entries(_frames).find(([k,x])=>{ if(k==='chats') return false; try{ return x.contentWindow.location.href===url; }catch(e){ return x.src===url; } })?.[1];
+  if(f){ clearTimeout(f._liveT); f._liveT=setTimeout(()=>liveRefresh(f),1200); }   // several reads change together
+}
+function liveRefresh(f){
+  if(!f.isConnected) return;
+  const again=ms=>{ clearTimeout(f._liveT); f._liveT=setTimeout(()=>liveRefresh(f),ms); };
+  if(frameBusy(f)) return again(5000);
+  try{ const w=f.contentWindow; if(typeof w.taRetryLoad==='function') return void w.taRetryLoad(null,{quiet:true}); }catch(e){}
+  // Any other page reloads on the tab it is on, at most once a minute.
+  const wait=(f._reloadAt||0)+60e3-Date.now(); if(wait>0) return again(wait);
+  f._reloadAt=Date.now(); _ready[frameKey(f._page)]=false; f.src=frameSrc(MODULES[f._page],{});
+}
+navigator.serviceWorker?.addEventListener('message',e=>{ if(e.data?.type==='lv-data-changed') dataChanged(e.data.frame); });
+// Ask sw.js to keep the module pages this login can open, so their first open is quick too.
+function keepModulePages(){
+  const sw=navigator.serviceWorker; if(!sw) return;
+  const send=()=>sw.controller?.postMessage({type:'lv-cache-pages',pages:[...new Set(Object.keys(MODULES).filter(pageOn).map(p=>'/'+frameSrc(MODULES[p],{}).split('?')[0]))]});
+  setTimeout(()=>{ sw.controller?send():sw.addEventListener('controllerchange',send,{once:true}); },3000);
+}
 // Page names the embedded pages use (travel-view.js, dashboard.html) → this skin's.
 const TV_TO={tvlive:'live',tvumrahops:'umrahops',tvumrahfin:'umrahops',tvquotes:'quotes',tvaccounts:'accounts',tvtrips:'trips',tvpackages:'packages',tvpkgpro:'pkgpro',tvvisa:'visas',tvumrah:'umrah',tvfinance:'finance',tvmodules:'tamodules'};
 window.addEventListener('message',e=>{
@@ -346,7 +458,7 @@ window.addEventListener('message',e=>{
   if(d.source==='lv-chats'){
     if(d.type==='ready') frameReady('chats'); else if(d.type==='openLead') openLeadAnywhere(d.leadId); else if(d.type==='home') go('dashboard'); else if(d.type==='menu') openMore();
     else if(d.type==='channels') go('gensettings',{sub:'channels'});
-    else if(d.type==='lead_patch'){ const l=findLead(d.leadId); if(l&&d.patch){ Object.assign(l,d.patch); buildNav(); } }
+    else if(d.type==='lead_patch'){ const l=findLead(d.leadId); if(l&&d.patch){ noteEdit(l.Id,d.patch,Date.now()); Object.assign(l,d.patch); buildNav(); } }
   }
   else if(d.type==='ta:openLead'||d.type==='pc:openLead') openLeadAnywhere(d.leadId);
   else if(d.type==='pc:openChat') openChat(d.leadId);
@@ -489,6 +601,7 @@ async function useFlow(btn){
   catch(e){ toast('Not saved: '+e.message,'err'); btn.disabled=false; }
 }
 function renderDashboard(){
+  const n=v=>leadsLoading?'…':v, m=v=>tripsLoading?'…':v;      // still loading: … , never a number that is not final
   const t=todayStr(), h=new Date().getHours(), T=pageOn('trips');
   const cnt=k=>leads.filter(l=>statusOf(l)===k).length, open=leads.filter(isOpen), S=k=>`data-act="pipe" data-s="${k}"`;
   const fu=leads.filter(l=>['over','today'].includes(fuState(l))), over=fu.filter(l=>fuState(l)==='over').length, wait=open.filter(waitingReply);
@@ -499,27 +612,28 @@ function renderDashboard(){
   const cat=NAV.find(n=>n[0]==='Catalogue')[1].filter(pageOn);
   draw('dashboard',`
     <div class="hero">${ROUTE}<div><h1>${h<12?'Good morning':h<17?'Good afternoon':'Good evening'}, ${esc(isOwner()?staffName(myEmail):staffName(myEmail).split(' ')[0])}</h1>
-      <p>${esc(fmtDate(t))} · ${wait.length} waiting for a reply${T&&!tripsErr?`, ${soon.length} departing in the next 14 days`:''}</p></div>
+      <p>${esc(fmtDate(t))} · ${n(wait.length)} waiting for a reply${T&&!tripsErr?`, ${m(soon.length)} departing in the next 14 days`:''}</p></div>
       <div class="acts">${pageOn('live')?'<button class="btn" data-page="live">🔴 Search flights</button>':''}${pageOn('quotes')?'<button class="btn" data-act="newQuote">🗺️ New quote</button>':''}${T?'<button class="btn sun" style="color:#fff" data-act="newTrip">＋ New trip</button>':''}</div></div>
     ${flowNote()}
     <div class="card"><div class="card-h"><h3>Enquiries</h3><button class="btn sm" data-page="pipeline">Open enquiries</button></div><div class="kpis">
-      ${kpi('New today',leads.filter(l=>localDay(l.Date||l.CreatedAt)===t).length,'','#64748B',S('new'))}
-      ${kpi('Waiting for our reply',wait.length,'','#C2410C','data-page="inbox"')}
-      ${kpi('Follow-ups due',fu.length,over?`<b style="color:var(--red)">${over} overdue</b>`:'','#CA8A04','data-page="followups"')}
-      ${kpi('Quote sent',cnt('quote_sent'),'customer is deciding','#7C3AED',S('quote_sent'))}
-      ${kpi('Payment pending',cnt('payment_pending'),'','#B4233C',S('payment_pending'))}
-      ${kpi('Booked this month',won,'','#15803D',S('booking_closed'))}</div></div>
+      ${kpi('New today',n(leads.filter(l=>localDay(l.Date||l.CreatedAt)===t).length),'','#64748B',S('new'))}
+      ${kpi('Waiting for our reply',n(wait.length),'','#C2410C','data-page="inbox"')}
+      ${kpi('Follow-ups due',n(fu.length),over&&!leadsLoading?`<b style="color:var(--red)">${over} overdue</b>`:'','#CA8A04','data-page="followups"')}
+      ${kpi('Quote sent',n(cnt('quote_sent')),'customer is deciding','#7C3AED',S('quote_sent'))}
+      ${kpi('Payment pending',n(cnt('payment_pending')),'','#B4233C',S('payment_pending'))}
+      ${kpi('Booked this month',n(won),'','#15803D',S('booking_closed'))}</div></div>
     ${T?`<div class="card"><div class="card-h"><h3>Trips</h3><button class="btn sm" data-page="trips">Open trips</button></div>${tripsErr?`<div class="err-box">Trips could not be loaded: ${esc(tripsErr)}</div>`:`<div class="kpis">
-      ${kpi('New trip requests',req.length,'','#E08A1E','data-page="trips"')}${kpi('Departing in 14 days',soon.length,'','#0B63B6','data-page="trips"')}
-      ${kpi('Balance to collect',sumMoney(owe,due),`${owe.length} trip${owe.length===1?'':'s'}`,'#B4233C','data-page="trips"')}</div>`}</div>`:''}
-    <div class="row"><div class="card"><div class="card-h"><h3>Needs your team</h3><span class="small muted">${need.length}</span></div>${list(need.slice(0,6),l=>personRow(l,withTeam(l)?'<span class="pill violet">With team</span>':'<span class="pill amber">Reply</span>'),'No customer is waiting.')}</div>
-      ${T&&!tripsErr?`<div class="card"><div class="card-h"><h3>Next departures</h3></div>${list(soon.slice(0,6),b=>`<div class="guest"><div><b>${esc(b.client_name||'Customer')}</b><span class="small muted">${esc([b.package_name||b.destination,fmtShort(depart(b)),`${b.pax||1} pax`].filter(Boolean).join(' · '))}${due(b)?` · <span style="color:var(--red)">${money(due(b),b.currency)} due</span>`:''}</span></div>${tripPill(b)}</div>`,'No confirmed departures in the next 14 days.')}</div>`:''}</div>
+      ${kpi('New trip requests',m(req.length),'','#E08A1E','data-page="trips"')}${kpi('Departing in 14 days',m(soon.length),'','#0B63B6','data-page="trips"')}
+      ${kpi('Balance to collect',m(sumMoney(owe,due)),tripsLoading?'':`${owe.length} trip${owe.length===1?'':'s'}`,'#B4233C','data-page="trips"')}</div>`}</div>`:''}
+    <div class="row"><div class="card"><div class="card-h"><h3>Needs your team</h3><span class="small muted">${n(need.length)}</span></div>${list(need.slice(0,6),l=>personRow(l,withTeam(l)?'<span class="pill violet">With team</span>':'<span class="pill amber">Reply</span>'),leadsLoading?'Loading…':'No customer is waiting.')}</div>
+      ${T&&!tripsErr?`<div class="card"><div class="card-h"><h3>Next departures</h3></div>${list(soon.slice(0,6),b=>`<div class="guest"><div><b>${esc(b.client_name||'Customer')}</b><span class="small muted">${esc([b.package_name||b.destination,fmtShort(depart(b)),`${b.pax||1} pax`].filter(Boolean).join(' · '))}${due(b)?` · <span style="color:var(--red)">${money(due(b),b.currency)} due</span>`:''}</span></div>${tripPill(b)}</div>`,tripsLoading?'Loading…':'No confirmed departures in the next 14 days.')}</div>`:''}</div>
     ${REP?`<div class="row"><div class="card" id="botWeek"><div class="card-h"><h3>WhatsApp bot, last 7 days</h3></div>${F.map(x=>`<div style="display:flex;gap:10px;align-items:center;margin:7px 0"><span style="flex:1">${esc(x.label)}</span><div class="bar" style="width:110px"><i style="width:${Math.min(100,Number(x.pct)||0)}%"></i></div><b style="width:34px;text-align:right">${Number(x.n)||0}</b></div>`).join('')}</div>
       <div class="card" id="botSkipped"><div class="card-h"><h3>Questions the bot skipped</h3>${pageOn('chatstyle')&&Q.length?'<button class="btn sm" data-page="chatstyle">Teach the bot</button>':''}</div>${list(Q.slice(0,6),q=>`<div class="guest"><div><b>${esc(q.question)}</b>${q.count>1?`<span class="small muted">asked ${Number(q.count)} times</span>`:''}</div></div>`,'None this week.')}</div></div>`:''}
     ${cat.length?`<div class="card"><div class="card-h"><h3>Catalogue</h3><span class="small muted">What the bot offers customers</span></div><div class="flt">${cat.map(p=>`<button class="btn" data-page="${p}">${infoOf(p).icon} ${esc(infoOf(p).label)}</button>`).join('')}</div></div>`:''}`);
 }
 
 /* ═════════ Enquiries board ═════════ */
+const stillLoading=()=>leadsLoading?`<div class="notice" data-loading>${leads.length?'Showing the newest enquiries. Older ones are still loading…':'Loading enquiries…'}</div>`:'';
 function renderPipeline(){
   const q=lc(PF.q), d=digits(q), all=leads.filter(l=>(!PF.mine||lc(l.Owner)===myEmail)&&(!q||lc(leadName(l)).includes(q)||(d.length>2&&digits(l.Phone).includes(d))||lc(tripLine(tripOf(l))).includes(q)));
   const by={}; all.forEach(l=>(by[statusOf(l)]=by[statusOf(l)]||[]).push(l));
@@ -531,7 +645,7 @@ function renderPipeline(){
     <div class="meta">${f?`<span class="pill ${f==='over'?'red':f==='today'?'amber':'blue'}">⏰ ${esc(fuText(nextFu(l)))}</span>`:''}${withTeam(l)&&isOpen(l)?'<span class="pill violet">With team</span>':''}${waitingReply(l)&&isOpen(l)?'<span class="pill amber">Reply to customer</span>':''}${statusInfo(k).outcome==='lost'&&l.TravelLostReason?`<span class="pill gray">${esc(l.TravelLostReason)}</span>`:''}</div>
     <div class="acts"><select data-stage="${l.Id}" aria-label="Move ${esc(leadName(l))} to">${opts(k)}</select><button class="btn sm" data-act="chat" data-id="${l.Id}" aria-label="Open the chat">💬</button></div></div>`; };
   const el=draw('pipeline',`${head('🧾','Enquiries','The same statuses as your Inbox and Status Board',`<div class="flt"><input class="inp" type="search" id="pfQ" placeholder="Name, phone, route" aria-label="Search enquiries" value="${esc(PF.q)}"><label class="ckl"><input type="checkbox" id="pfMine" ${PF.mine?'checked':''}> Mine</label><select class="inp" id="pfStage" aria-label="Status"><option value="">All statuses</option>${opts(PF.stage)}</select></div>`)}
-    <div class="board">${shown.map(s=>{ const l=(by[s.key]||[]).sort((a,b)=>String(b.LastMsgAt||b.Date||'').localeCompare(String(a.LastMsgAt||a.Date||''))); return `<div class="col" style="--c:${s.c}" data-col="${esc(s.key)}"><div class="col-h">${esc(s.icon)} ${esc(s.label)}<span class="n">${l.length}</span></div><div class="col-b">${l.slice(0,max).map(card).join('')||'<div class="more">None</div>'}${l.length>max?`<div class="more">+${l.length-max} more. Pick this status above to see them.</div>`:''}</div></div>`; }).join('')}</div>`);
+    ${stillLoading()}<div class="board">${shown.map(s=>{ const l=(by[s.key]||[]).sort((a,b)=>String(b.LastMsgAt||b.Date||'').localeCompare(String(a.LastMsgAt||a.Date||''))); return `<div class="col" style="--c:${s.c}" data-col="${esc(s.key)}"><div class="col-h">${esc(s.icon)} ${esc(s.label)}<span class="n">${l.length}</span></div><div class="col-b">${l.slice(0,max).map(card).join('')||'<div class="more">None</div>'}${l.length>max?`<div class="more">+${l.length-max} more. Pick this status above to see them.</div>`:''}</div></div>`; }).join('')}</div>`);
   searchBox('pfQ',v=>PF.q=v); $('pfMine').onchange=e=>{ PF.mine=e.target.checked; render(); }; $('pfStage').onchange=e=>{ PF.stage=e.target.value; render(); };
   el.querySelectorAll('[data-stage]').forEach(s=>s.onchange=async()=>{ await setStatus(s.dataset.stage,s.value); if(s.isConnected) s.value=statusOf(findLead(s.dataset.stage)); });
   el.querySelectorAll('.lc').forEach(c=>c.ondragstart=e=>e.dataTransfer.setData('text/plain',c.dataset.id));
@@ -569,7 +683,7 @@ function openLead(id){
       <div class="kv">${kv('Route',t.route)}${kv('Travel date',fmtDate(t.date)||t.date)}${t.back?kv('Return',fmtDate(t.back)||t.back):''}${kv('Travellers',t.pax||'')}${t.topic?kv('Service',t.topic):''}${kv('Handled by',l.Owner?staffName(l.Owner):'')}</div>
       <div class="flt" style="margin-top:12px">${pageOn('trips')?`<button class="btn primary" data-act="newTrip" data-id="${l.Id}">＋ Create trip</button>`:''}${pageOn('quotes')?'<button class="btn" data-act="newQuote">🗺️ New quote</button>':''}<button class="btn" data-act="fu" data-id="${l.Id}">⏰ ${nextFu(l)?`Follow-up ${esc(fuText(nextFu(l)))}`:'Set follow-up'}</button></div></div>
     <div class="card"><div class="card-h"><h3>Status</h3></div><div class="chips">${statuses().filter(x=>!x.hidden||x.key===k).map(x=>`<button class="chip ${x.key===k?'on':''}" data-mv="${esc(x.key)}">${esc(x.icon)} ${esc(x.label)}</button>`).join('')}</div>${l.TravelLostReason&&statusInfo(k).outcome==='lost'?`<p class="small muted" style="margin-top:8px">Reason: ${esc(l.TravelLostReason)}</p>`:''}</div>
-    ${pageOn('trips')?`<div class="card"><div class="card-h"><h3>Trips</h3></div>${mine.length?mine.map(b=>`<div class="guest"><div><b>${esc(b.package_name||b.destination||'Trip')}</b><span class="small muted">${esc([fmtDate(depart(b)),`${b.pax||1} pax`].filter(Boolean).join(' · '))}${due(b)?` · ${money(due(b),b.currency)} due`:''}</span></div>${tripPill(b)}</div>`).join(''):'<div class="empty">No trips for this customer yet.</div>'}</div>`:''}`,
+    ${pageOn('trips')?`<div class="card"><div class="card-h"><h3>Trips</h3></div>${mine.length?mine.map(b=>`<div class="guest"><div><b>${esc(b.package_name||b.destination||'Trip')}</b><span class="small muted">${esc([fmtDate(depart(b)),`${b.pax||1} pax`].filter(Boolean).join(' · '))}${due(b)?` · ${money(due(b),b.currency)} due`:''}</span></div>${tripPill(b)}</div>`).join(''):`<div class="empty">${tripsLoading?'Loading…':'No trips for this customer yet.'}</div>`}</div>`:''}`,
     `<button class="btn sm" data-act="chat" data-id="${l.Id}">💬 Chat</button>${n?`<a class="btn sm wa" target="_blank" rel="noopener" href="https://wa.me/${n}">WhatsApp</a>`:''}`);
   o.querySelectorAll('[data-mv]').forEach(b=>b.onclick=async()=>{ if(await setStatus(id,b.dataset.mv)&&o.isConnected) openLead(id); });
 }
@@ -577,8 +691,8 @@ function openLead(id){
 /* ═════════ Follow-ups ═════════ */
 function renderFollowups(){
   const L=leads.filter(fuState).sort((a,b)=>nextFu(a).localeCompare(nextFu(b)));
-  draw('followups',`${head('⏰','Follow-ups','Customers to get back to')}<div class="card"><div class="card-h"><h3>${L.length} follow-up${L.length===1?'':'s'}</h3><span class="small muted">${L.filter(l=>fuState(l)==='over').length} overdue</span></div>
-    ${L.length?L.map(l=>{ const f=fuState(l); return personRow(l,`<span class="pill ${f==='over'?'red':f==='today'?'amber':'blue'}">${esc(fuText(nextFu(l)))}</span><button class="btn sm" data-act="fu" data-id="${l.Id}">Change</button><button class="btn sm" data-act="fuDone" data-id="${l.Id}">Done</button>`); }).join(''):'<div class="empty">No follow-ups set. Open an enquiry to set one.</div>'}</div>`);
+  draw('followups',`${head('⏰','Follow-ups','Customers to get back to')}${stillLoading()}<div class="card"><div class="card-h"><h3>${L.length} follow-up${L.length===1?'':'s'}</h3><span class="small muted">${L.filter(l=>fuState(l)==='over').length} overdue</span></div>
+    ${L.length?L.map(l=>{ const f=fuState(l); return personRow(l,`<span class="pill ${f==='over'?'red':f==='today'?'amber':'blue'}">${esc(fuText(nextFu(l)))}</span><button class="btn sm" data-act="fu" data-id="${l.Id}">Change</button><button class="btn sm" data-act="fuDone" data-id="${l.Id}">Done</button>`); }).join(''):leadsLoading?'':'<div class="empty">No follow-ups set. Open an enquiry to set one.</div>'}</div>`);
 }
 
 boot();
