@@ -2894,9 +2894,17 @@ card, request, scheduled work or database table, and customer links answer 404. 
 - **Messages:** sent only when a person presses Send, through the same send as Chats. Outside WhatsApp's
   24-hour window only the approved template named in the settings can go out. An AI rewrite containing a price
   that is not in the account's data is dropped and the standard message kept.
+- **Learns from chats** (its own switch): AI reads an open enquiry's chat when someone opens it, and a few
+  quiet quoted chats at each refresh (up to 200 readings a day per account), and keeps notes for staff: what they
+  want, worries, unanswered questions, promises, next step. A worry, budget or number of travellers is kept only
+  with the customer's exact words. Long numbers and emails are removed before the AI sees the chat. Messages are
+  written from these notes plus your team's own past replies that led to bookings, with names, numbers and links
+  removed. Learning stays inside the account.
+- **Does not touch flows:** the bot, flows, follow-ups and automations never read `int_*`, and reading or
+  learning writes nowhere else. Pressing Send is the same as a teammate replying in Chats, with the same effects.
 - **Data:** D1 tables `int_*`, created on first use. Enquiries, trips, packages and fares are only read. The
   15-minute cron refreshes each account that has it on, at most every 30 minutes; ↻ Refresh does it at once.
-- **Limits:** the newest 5,000 enquiries; chat reasons are recognised in English; visa notes are the ones you
+- **Limits:** the newest 5,000 enquiries; chat reasons are recognised in English unless Learn from chats is on; visa notes are the ones you
   type; prices come from your own data (no automatic supplier search, no flight-disruption feed).
 
 ## 🎯 Closing Mode (`cloudflare-worker/closing-mode.js`, 🔁 Follow-ups → 🎯 Closing)

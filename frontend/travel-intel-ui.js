@@ -90,12 +90,12 @@ async function xiWinback(slot,id){
   slot.innerHTML='<div class="xi xi-m">Writing…</div>';
   try{
     const show=d=>{ slot.innerHTML=`<div class="xi"><textarea aria-label="Message">${esc(d.text)}</textarea>${d.ai_note?`<div class="xi-warn">${esc(d.ai_note)}</div>`:''}${d.window_open?'':`<div class="xi-warn">WhatsApp’s 24-hour window is closed. ${d.template?`Send will use your approved template “${esc(d.template)}”, not this text.`:'Add an approved template in Travel Settings → Travel Intelligence, or copy this text and send it from your phone.'}</div>`}
-      <div class="xi-row"><button class="xi-btn pri" ${d.window_open||d.template?'':'disabled'}>${d.window_open||!d.template?'Send on WhatsApp':'Send template'}</button><button class="xi-btn">Copy</button>${_xi.board.config.features.ai?'<button class="xi-btn">✨ Rewrite with AI</button>':''}</div></div>`;
+      <div class="xi-row"><button class="xi-btn pri" ${d.window_open||d.template?'':'disabled'}>${d.window_open||!d.template?'Send on WhatsApp':'Send template'}</button><button class="xi-btn">Copy</button>${_xi.board.config.features.ai?'<button class="xi-btn">✨ Write again</button>':''}</div></div>`;
       const [send,copy,ai]=slot.querySelectorAll('button'), text=()=>slot.querySelector('textarea').value;
       send.onclick=async()=>{ send.disabled=true; try{ const r=await xiApi('send',{method:'POST',body:JSON.stringify({lead_id:id,kind:'winback',reason:'winback',text:text()})}); showToast(r.note||'✓ Sent'); _xi.board.winback=_xi.board.winback.filter(x=>x.id!==id); renderTravelIntel(); }catch(e){ showToast(e.message); send.disabled=false; } };
       copy.onclick=()=>navigator.clipboard.writeText(text()).then(()=>showToast('✓ Copied'),()=>showToast('Could not copy'));
       if(ai) ai.onclick=async()=>{ ai.disabled=true; try{ show(await get(true)); }catch(e){ showToast(e.message); ai.disabled=false; } }; };
-    const get=ai=>xiApi('draft',{method:'POST',body:JSON.stringify({lead_id:id,kind:'winback',ai})}); show(await get(false));
+    const get=ai=>xiApi('draft',{method:'POST',body:JSON.stringify({lead_id:id,kind:'winback',ai})}); show(await get(!!_xi.board.config.features.ai));
   }catch(e){ slot.innerHTML=`<div class="xi xi-m">${esc(e.message)}</div>`; }
 }
 async function xiSnooze(id){ try{ await xiApi('snooze',{method:'POST',body:JSON.stringify({lead_id:id,days:3})}); for(const k of ['calls','rescue','winback']) if(_xi.board[k]) _xi.board[k]=_xi.board[k].filter(x=>x.id!==id); showToast('Hidden for 3 days'); renderTravelIntel(); }catch(e){ showToast(e.message); } }

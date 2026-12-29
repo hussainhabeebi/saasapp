@@ -26925,8 +26925,9 @@ export const XI_DEPS={
     return r?.destination?{from:from?r.origin||'':'', to:r.guessed?'':r.destination, iso:tiAirportCountry(r.destination).iso}:{from:'', to:'', iso:''};
   },
   listLeads:async (env, cid, cap)=>{
-    await ensureLeadsColumns(env, XI_LEAD_FIELDS.filter(f=>!['Id','CreatedAt'].includes(f)));
-    return xiReadAll(env, DEFAULT_LEADS_TABLE, encodeURIComponent(`(ClientId,eq,${Number(cid)})`), {cap, page:500, extra:`&fields=${XI_LEAD_FIELDS.join(',')}`});
+    // Read only: asks for the columns that exist and never adds one to the Leads table.
+    const {names}=await ncTableMeta(env, DEFAULT_LEADS_TABLE); if(!names.length) throw new Error('Leads table layout not available');
+    return xiReadAll(env, DEFAULT_LEADS_TABLE, encodeURIComponent(`(ClientId,eq,${Number(cid)})`), {cap, page:500, extra:`&fields=${XI_LEAD_FIELDS.filter(f=>names.includes(f)).join(',')}`});
   },
   listTrips:async (env, c)=>{ const t=taResolveTable(c, 'bookings'); return t?xiReadAll(env, t, `(client_id,eq,${Number(c.Id)})`):[]; },
   // What the agency can sell today: packages, Umrah groups, group fares and special fares — the same
@@ -26975,7 +26976,7 @@ export const XI_DEPS={
     if(!r?.ok) fail(502, `WhatsApp did not accept the template “${template}”. Check that it is approved.`);
     return {via:'template'};
   },
-  generate:(env, c, system, user)=>taAiItineraryGenerator(env, c, 'travel-intel')(system, user, {maxOutputTokens:700, timeoutMs:25000}),
+  generate:(env, c, system, user, more={})=>taAiItineraryGenerator(env, c, 'travel-intel')(system, user, {maxOutputTokens:700, timeoutMs:25000, ...more}),
   badPrice:(text, source)=>!!engineFindHallucinatedPrice(text, source),
   notify:async (env, c, emails, {title, body, lead_id})=>{
     const to=[...new Set(emails.filter(Boolean).map(e=>String(e).toLowerCase()))]; if(!to.length&&c.authentik_email) to.push(String(c.authentik_email).toLowerCase());
