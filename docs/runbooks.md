@@ -267,3 +267,12 @@ finishes ("backfilling"), so saves made meanwhile go to NocoDB. Since 2026-12-28
   for ≤ 5 s; a real 4xx refusal is shown as before; NocoDB down / locked / timing out → kept in D1
   `nc_pending_columns`, shown in the layout copy (`pending:true`) and accepted by the D1 lead store,
   then sent by the 15-minute run (ncColumnsFlush; "already exists" counts as sent).
+
+## Customer photo reading (off by default)
+
+The bot reads a customer's photo with AI only when Admin switched it on for that account
+(Admin → Edit client → "Read customer photos with AI", field `image_read_enabled = 'Yes'`,
+POST /admin/image-read). Off (default, from 2026-12-29): no download, no AI call — the bot gets
+ENGINE_IMAGE_OFF_NOTE and asks the customer what the photo is; the team still sees it in Chats.
+Staff-started photo features (cleaning photos, expense receipts, ID scan) are not affected.
+Why: account 144's photos were read on the shared Claude key (`image-read` in ai_usage_daily).
