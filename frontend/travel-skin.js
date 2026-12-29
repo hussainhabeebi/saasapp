@@ -394,6 +394,12 @@ function wire(){
     if(a.tagName!=='BUTTON'&&t.closest('a,select,input,label')) return;   // a row's own controls
     ACTIONS[a.dataset.act]?.(a.dataset,a);
   });
+  // A click anywhere in the page folds the side menu to icons; it opens on hover (travel-skin.html).
+  const mini=()=>{ document.body.classList.add('nav-mini'); localStorage.setItem('tskin_nav_mini','1'); };
+  if(localStorage.getItem('tskin_nav_mini')) mini();
+  document.addEventListener('pointerdown',e=>{ if(e.target.closest('.main')) mini(); });
+  // Clicks inside an embedded page never reach this one, but its frame takes the focus.
+  window.addEventListener('blur',()=>setTimeout(()=>{ if(document.activeElement?.closest?.('#frames')) mini(); }));
   $('btnRefresh').onclick=()=>refresh();
   $('topSearch').onkeydown=e=>{ if(e.key==='Enter') globalSearch(e.target.value); };
   document.addEventListener('keydown',e=>{ if(e.key==='Escape') closeTop(); });
