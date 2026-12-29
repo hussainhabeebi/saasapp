@@ -959,7 +959,7 @@ describe('AI flight label', ()=>{
       await h.say('Hi');h.ai=ai({product:'stays',topic:'camping stay',items:['Year End Farm Trip','DESERT NIGHT TENTS','Invented Resort']});
       const r=await h.say('Any stays available today\nCamping');
       assert.equal(r.turn.text,"Here's what we have 👇\nTap *View list* for details.");
-      assert.equal(r.turn.sentText,"Hi 👋 Here's what we have 👇\nTap *View list* for details.",'Chats keeps the text that was sent');
+      assert.equal(r.turn.sentText,"Here's what we have 👇\nTap *View list* for details.",'Chats keeps the text that was sent');
       assert.ok(!h.cw.some(x=>/Invented/.test(x)));
     }finally{h.done();}
     const n=await quick();

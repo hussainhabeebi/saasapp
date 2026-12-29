@@ -498,7 +498,7 @@ export function airTapValue(input, {human=true}={}){
 }
 export function airIsMenuWord(text){
   // A greeting may end with a polite word or a wave: "good evening sir", "hi bro 👋".
-  return /^(?:menu|main menu|start|restart|start over|(?:hi+|hii+|hello+|hey+|helo|hai|namaste|namaskar|salam|salaam|as+alamu? ?alaikum|as+alam ?alaikum|good ?(?:morning|afternoon|evening|night)|gud ?(?:morning|afternoon|evening|night))(?:[\s,!.]+(?:sir|bro|brother|dear|madam|mam|maam|ji|team|there|all|everyone))?)[\s!.,🙏👋😊🙂]*$/iu.test(String(text||'').trim());
+  return /^(?:menu|main menu|start|restart|start over|(?:hi+|hy+|hai+|hel+o+|hey+|hlo+|hlw|namaste|namaskar|salam|salaam|as+alamu? ?alaikum|as+alam ?alaikum|good ?(?:morning|afternoon|evening|night)|gud ?(?:morning|afternoon|evening|night))(?:[\s,!.]+(?:sir|bro|brother|dear|madam|mam|maam|ji|team|there|all|everyone))?)[\s!.,🙏👋😊🙂]*$/iu.test(String(text||'').trim());
 }
 // A bare greeting ("hi", "heyy", "salam") — not "menu" / "start", which always open the menu.
 export function airIsGreetingOnly(text){

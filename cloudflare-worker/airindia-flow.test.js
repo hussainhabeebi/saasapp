@@ -197,23 +197,30 @@ test('worker: greeting → Booking → form → portal; short answers; out of sc
       assert.match(chatwoot.slice(cw).map(x=>x.body).join('\n'), /the bot did not reply/, type);
     }
     assert.equal(prompts.length, nPrompts, 'no AI call for unreadable media');
-    // A greeting alone ("Good evening", "heyy" after the farm details) gets no reply — the bot waits.
-    // The next message that gets an answer starts with the greeting back; only once.
-    const g1='+971500000123';
-    assert.deepEqual(await engineHandleAirIndia(env,c,9,{...state,convId:77},g1,'','Good evening','text'), {silent:true,reason:'greeting'});
-    assert.deepEqual(await engineHandleAirIndia(env,c,9,{...state,convId:77},g1,'','heyy','text'), {silent:true,reason:'greeting'});
+    // A greeting is always answered: the welcome + Menu on a new chat, a short hello after that.
+    const g1='+971500000123',say=t=>engineHandleAirIndia(env,c,9,{...state,convId:77},g1,'',t,'text');
+    r=await say('Good evening');
+    assert.match(r.turn.text, /^Good evening 👋 Welcome to \*ABC Travels\*!/);
+    await r.turn.deliver();
+    assert.equal(meta.at(-1).interactive.action.button,'Menu');
+    for(const [t,back] of [['Hi','Hi 👋'],['hello','Hello 👋'],['Hlo','Hi 👋'],['salam','Wa alaikum assalam 👋']]) assert.equal((await say(t)).turn.text, `${back} How can I help? Tap *Menu* or just ask.`, t);
+    // The day after: the welcome again.
+    env.DB.db.prepare(`UPDATE lt_airindia_state SET state_json=? WHERE phone=?`).run(JSON.stringify({step:'menu',at:Date.now()-13*3600000}),g1);
+    assert.match((await say('Hi')).turn.text, /^Hi 👋 Welcome to/);
+    // Only an unknown question is skipped.
     aiReply={known:false,answer:'',topic:'night lounge',kind:'business',book:false,agent:false};
-    assert.deepEqual(await engineHandleAirIndia(env,c,9,{...state,convId:77},g1,'','is the lounge open at night?','text'), {silent:true,reason:'not-in-scope'}, 'unknown: still silent');
+    assert.deepEqual(await say('is the lounge open at night?'), {silent:true,reason:'not-in-scope'}, 'unknown: still silent');
+    assert.match((await say('Hi')).turn.text, /^Hi 👋 How can I help/, 'answered after a skipped question too');
     aiReply={known:true,answer:'Economy fares include *30 kg* checked baggage.',book:false,agent:false};
-    r=await engineHandleAirIndia(env,c,9,{...state,convId:77},g1,'','how much baggage can I take?','text');
-    await r.turn.deliver?.();
-    assert.match(r.turn.text+chatwoot.slice(-3).map(x=>x.body).join('\n'), /Hey 👋 Economy fares include/, 'the answer starts with the greeting back');
-    r=await engineHandleAirIndia(env,c,9,{...state,convId:77},g1,'','and for children?','text');
-    assert.doesNotMatch(r.turn.text, /👋/, 'the greeting goes once');
-    // "menu" still opens the menu, with the greeting back when one is waiting.
-    const g2='+971500000124';
-    await engineHandleAirIndia(env,c,9,state,g2,'','Good evening sir','text');
-    assert.match((await engineHandleAirIndia(env,c,9,state,g2,'','menu','text')).turn.text, /^Good evening 👋 Welcome to/);
+    r=await say('how much baggage can I take?');
+    assert.doesNotMatch(r.turn.text, /👋/, 'already greeted');
+    // In the middle of a booking: the greeting back, then the same step again.
+    await say('AIR:book');
+    r=await say('Hi');
+    assert.equal(r.turn.text,'Hi 👋');
+    cw=chatwoot.length;
+    await r.turn.deliver();
+    assert.match(chatwoot.slice(cw).map(x=>x.body).join('\n'), /Hi 👋[\s\S]*where from/);
     // Once the chat is with the team, nothing from the bot.
     assert.deepEqual(await engineHandleAirIndia(env,c,9,{...state,stage:'human_handover'},phone,'','hi','text'), {silent:true});
     await engineHandleAirIndia(env,c,9,state,phone,'','AIR:book','text');
