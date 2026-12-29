@@ -154,3 +154,37 @@ test('the Hospitality Skin switches a hospitality account to the Hillora chat fl
     assert.equal((await call('/admin/custom-dashboard', {method:'POST', token:admin, body:{client_id:221, custom_dashboard:'hospitality'}})).data.chat_flow, 'hillora');
   });
 });
+
+test('the Travel Agency dashboard starts a travel account on the Airindia flow, and keeps a style already chosen', async ()=>{
+  const c=(Id, x)=>({Id, client_name:'Agency '+Id, authentik_email:'boss@x.com', ...x});
+  await run({231:c(231,{industry:'travel'}), 232:c(232,{industry:'travel'}), 233:c(233,{industry:'hospitality', hospitality_enabled:'Yes', hospitality_style:'hotel'}), 234:c(234,{industry:'travel', lt_chat_style:'mountaineers'})}, async ({env, db, nc, call, admin})=>{
+    const tok=cid=>sign(env.SESSION_SIGNING_KEY, {cid, email:'boss@x.com'});
+    const pick=async cid=>call('/dashboard-skin', {method:'POST', token:await tok(cid), body:{skin:'travel-agency'}});
+    const stored=cid=>JSON.parse(db.prepare(`SELECT travel_settings FROM live_travel_wa_menu WHERE client_id=?`).get(cid)?.travel_settings||'{}');
+    // Not a travel account: the skin is saved, the bot is left alone.
+    const hosp=await pick(233);
+    assert.deepEqual([hosp.status, hosp.data.chat_flow, nc.writes], [200, undefined, 0]);
+    // No style chosen yet (other Travel Settings saved): only the style changes.
+    assert.equal((await call('/live-travel/travel-settings', {method:'PUT', token:await tok(231), body:{lt_fare_options:3, lt_airindia_bot_name:'Maya'}})).status, 200);
+    assert.equal((await pick(231)).data.chat_flow, 'airindia');
+    assert.deepEqual([stored(231).lt_chat_style, stored(231).lt_fare_options, stored(231).lt_airindia_bot_name], ['airindia', 3, 'Maya']);
+    assert.equal(db.prepare(`SELECT custom_dashboard FROM client_dashboards WHERE client_id=231`).get().custom_dashboard, 'travel-agency');
+    // Already on another style: kept, in D1 or on the client record.
+    await call('/live-travel/travel-settings', {method:'PUT', token:await tok(232), body:{lt_chat_style:'flyindo'}});
+    const kept=(await call('/admin/custom-dashboard', {method:'POST', token:admin, body:{client_id:232, custom_dashboard:'travel-agency'}})).data;
+    assert.deepEqual([kept.chat_flow, kept.chat_flow_kept, stored(232).lt_chat_style], [undefined, 'flyindo', 'flyindo']);
+    assert.equal((await pick(234)).data.chat_flow_kept, 'mountaineers');
+  });
+});
+
+test('the Travel Agency dashboard is still saved when the chat flow cannot be switched on', async ()=>{
+  await run({235:{Id:235, client_name:'A', industry:'travel', authentik_email:'boss@x.com'}}, async ({env, db, call})=>{
+    const token=await sign(env.SESSION_SIGNING_KEY, {cid:235, email:'boss@x.com'}), body={skin:'travel-agency'};
+    await call('/live-travel/travel-settings', {method:'PUT', token, body:{lt_fare_options:3}});
+    db.prepare(`UPDATE live_travel_wa_menu SET travel_settings='{broken' WHERE client_id=235`).run();
+    const r=await call('/dashboard-skin', {method:'POST', token, body});
+    assert.equal(r.status, 200); assert.match(r.data.chat_flow_error, /Airindia/);
+    assert.equal(db.prepare(`SELECT travel_settings FROM live_travel_wa_menu WHERE client_id=235`).get().travel_settings, '{broken');
+    assert.equal(db.prepare(`SELECT custom_dashboard FROM client_dashboards WHERE client_id=235`).get().custom_dashboard, 'travel-agency');
+  });
+});

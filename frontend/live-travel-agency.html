@@ -367,7 +367,11 @@ async function savePoomasSettings(){try{const body={api_base:$('poomasApi').valu
 // ⚙️ Travel Settings — every travel setting on one page, as tabs: live fares & booking, currency,
 // the WhatsApp menu and itineraries. Each tab keeps its own renderer and save.
 const SETTINGS_TABS=[['fares','✈️ Live fares & booking'],['currency','💱 Currency'],['whatsapp','💬 WhatsApp Menu'],['chatstyle','🧭 Chat Style'],['flows','🧩 Flows'],['itinerary','🗺️ Itineraries'],['crm','📲 Travel CRM'],['umrah','🕌 Umrah Modules'],['pkgpro','📦 Packages Pro'],['intel','🧠 Travel Intelligence']];
-let settingsTab='fares';
+let settingsTab=SETTINGS_TABS.some(t=>t[0]===qs.get('tab'))?qs.get('tab'):'fares';
+// Travel Agency skin (travel-skin.js): ?only=settings shows just Travel Settings; 'lt:goto' opens a tab.
+if(pages.some(p=>p[0]===qs.get('page')))page=qs.get('page');
+if(qs.get('only')==='settings'){page='settings';document.querySelector('.top').style.display='none';$('nav').style.display='none'}
+window.addEventListener('message',e=>{if(e.source!==window.parent||(location.protocol!=='file:'&&e.origin!==location.origin)||e.data?.type!=='lt:goto')return;if(page!=='settings')return;if(SETTINGS_TABS.some(t=>t[0]===e.data.tab)&&e.data.tab!==settingsTab)settingsGo(e.data.tab)});
 function settingsTabs(){return page==='settings'?`<div class="quick" style="margin:0 0 14px">${SETTINGS_TABS.map(([k,l])=>`<button class="btn ${settingsTab===k?'primary':''}" onclick="settingsGo('${k}')">${l}</button>`).join('')}</div>`:''}
 function settingsGo(k){if(k!=='flows'&&tfEdit?._dirty&&!confirm('Leave without saving your flow?'))return;if(k!=='flows')tfEdit=null;settingsTab=k;renderTravelSettings()}
 function renderTravelSettings(){({fares:renderSettings,currency:renderCurrency,whatsapp:renderWhatsappMenu,chatstyle:renderChatStyle,flows:renderFlows,itinerary:renderItinerarySettings,crm:renderTravelCrmSettings,umrah:renderUmrahModules,pkgpro:renderPackagesProModule,intel:renderIntelSettings}[settingsTab]||renderSettings)()}
