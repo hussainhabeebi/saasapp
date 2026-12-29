@@ -33528,12 +33528,13 @@ function airWithGreet(c,text){
   const said=airTakeGreet(c);
   return said?`${airGreetBack(said)} ${t}`:t;
 }
+// at = when the bot last worked on this chat (a greeting then gets a short hello, not the welcome).
 async function airSave(env,clientId,phone,st){
   if(!phone)return;
   await airEnsureSchema(env);
   const now=new Date();
   await env.DB.prepare(`INSERT INTO lt_airindia_state (client_id,phone,state_json,expires_at,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(client_id,phone) DO UPDATE SET state_json=excluded.state_json,expires_at=excluded.expires_at,updated_at=excluded.updated_at`)
-    .bind(Number(clientId),String(phone),JSON.stringify(st),new Date(now.getTime()+AIR_STATE_TTL_MS).toISOString(),now.toISOString()).run();
+    .bind(Number(clientId),String(phone),JSON.stringify({...st,at:now.getTime()}),new Date(now.getTime()+AIR_STATE_TTL_MS).toISOString(),now.toISOString()).run();
 }
 async function airClear(env,clientId,phone){
   if(phone)await env.DB.prepare(`DELETE FROM lt_airindia_state WHERE client_id=? AND phone=?`).bind(Number(clientId),String(phone)).run().catch(()=>{});
@@ -34820,8 +34821,8 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
   // A voice note: the first answer this turn sends goes as a voice note too (engineDeliverReply /
   // ltSendPicker read c._voiceOnce) — the flow itself sends everything as text.
   if(mediaType==='voice') c={...c,_voiceOnce:{used:false,phone}};
-  // A greeting said earlier ("Good evening", no reply then): the first message this turn sends
-  // starts with the greeting back. Kept up to 12 hours, until a message gets an answer.
+  // A greeting an earlier version left unanswered: the first message this turn sends starts with the
+  // greeting back. Kept up to 12 hours. Greetings are answered at once now, so none are added.
   let greet='';
   if(airIsStyle(c)&&phone){
     const s0=await airLoad(env,clientId,phone).catch(()=>null);
@@ -34883,7 +34884,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   let st=await airLoad(env,clientId,phone).catch(()=>null);
   // A greeting kept for the next answer (engineHandleAirIndia) is not part of the flow state: a chat
   // that only said "Good evening" is still a new chat for every decision below.
-  if(st&&('greet' in st||'greetAt' in st)){const {greet,greetAt,...rest}=st;st=Object.keys(rest).length?rest:null;}
+  if(st&&('greet' in st||'greetAt' in st)){const {greet,greetAt,...rest}=st;st=Object.keys(rest).some(k=>k!=='at')?rest:null;}
   // Handed to the team (agent request, repeated question, no portal link): the bot stays silent —
   // no reply and no flow — until the team hands the chat back.
   if(state.stage==='human_handover'||state.lead?.Handover==='Yes')return {silent:true};
@@ -34926,13 +34927,9 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     const lm=await ltMenuLoad(env,clientId).catch(()=>null);
     if(lm?.enabled){const it=ltMenuMatch(lm,menuText);if(it&&(/^TMENU:/i.test(menuText)||ltMenuRowTitle(it).toLowerCase()===menuText.toLowerCase()||it.title.toLowerCase()===menuText.toLowerCase()))menuItem=it;}
   }
-  // A bare greeting ("Good evening", "hi", "salam") gets no reply: the bot waits for the next
-  // message, and its answer to that starts with the greeting back ("Good evening 👋 …" —
-  // engineHandleAirIndia). "menu" / "start" still open the menu.
-  if(!menuItem&&airIsGreetingOnly(text)){
-    await airSave(env,clientId,phone,{...(st||{}),greet:text.slice(0,60),greetAt:Date.now()});
-    return {silent:true,reason:'greeting'};
-  }
+  // A bare greeting ("Good evening", "hi", "salam") is always answered — only unknown questions are
+  // skipped. A new chat gets the welcome + Menu (airDecide → welcome); this is a chat already going.
+  const greetBack=!menuItem&&airIsGreetingOnly(text)&&airChatOngoing(st&&{t:st.at||st.t},null);
   const d0=menuItem?{type:'menu_item'}:airDecide(st,text,{human,today,isPlace:airPlaceKnown,isCountry:v=>!!airPlaceCountry(v),localText:ltLocalTravelText,...AIR_EXACT});
   // A teammate is active: only the named item (or a tapped one) — no welcome, AI or flow step.
   const d=staffOk&&!['portal','enquire'].includes(d0.type)?{type:'staff_item'}:d0;
@@ -34949,6 +34946,14 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
       return null;
     }}};
   };
+  if(greetBack){
+    c._greetOnce=null; // this reply is itself the greeting back
+    // In the middle of a booking: the greeting back, then the same step again. Else a short hello + Menu.
+    if(['form','confirm','flights','chosen','portal','repeat_ask','repeat_date'].includes(keep.step))return backTurn(airGreetBack(text));
+    const t=`${airGreetBack(text)} How can I help? Tap *Menu* or just ask.`;
+    await airSave(env,clientId,phone,{...keep,t:stamp});
+    return {turn:{...base,text:t,deliver:()=>airSendMenu(env,c,clientId,convId,phone,inboxId,t,{human})}};
+  }
   // "Our staff will call you" — the chat goes to the team (hot lead alert, label) and the bot is
   // silent from then on.
   const handoverTurn=async(say='')=>{
