@@ -26925,8 +26925,9 @@ export const XI_DEPS={
     return r?.destination?{from:from?r.origin||'':'', to:r.guessed?'':r.destination, iso:tiAirportCountry(r.destination).iso}:{from:'', to:'', iso:''};
   },
   listLeads:async (env, cid, cap)=>{
-    await ensureLeadsColumns(env, XI_LEAD_FIELDS.filter(f=>!['Id','CreatedAt'].includes(f)));
-    return xiReadAll(env, DEFAULT_LEADS_TABLE, encodeURIComponent(`(ClientId,eq,${Number(cid)})`), {cap, page:500, extra:`&fields=${XI_LEAD_FIELDS.join(',')}`});
+    // Read only: asks for the columns that exist and never adds one to the Leads table.
+    const {names}=await ncTableMeta(env, DEFAULT_LEADS_TABLE); if(!names.length) throw new Error('Leads table layout not available');
+    return xiReadAll(env, DEFAULT_LEADS_TABLE, encodeURIComponent(`(ClientId,eq,${Number(cid)})`), {cap, page:500, extra:`&fields=${XI_LEAD_FIELDS.filter(f=>names.includes(f)).join(',')}`});
   },
   listTrips:async (env, c)=>{ const t=taResolveTable(c, 'bookings'); return t?xiReadAll(env, t, `(client_id,eq,${Number(c.Id)})`):[]; },
   // What the agency can sell today: packages, Umrah groups, group fares and special fares — the same
@@ -26954,6 +26955,16 @@ export const XI_DEPS={
     }
     return out;
   },
+  // What can go with a trip: visas and document attestation by country, and the agency's own cars.
+  extras:async (env, c)=>{
+    const cid=Number(c.Id), out=[], add=(kind,source,rows,f)=>{ const live=new Set(ltPortalRows(source, rows).map(r=>r.id)); for(const r of rows) if(live.has(String(r.Id??r.id))){ const x=f(r); out.push({kind, id:String(r.Id??r.id), ...x, title:String(x.title||'').slice(0,80), price:Number(x.price)||0, currency:String(r.currency||c.deal_currency||'').trim().toUpperCase().slice(0,3)}); } };
+    const read=async kind=>{ const t=taResolveTable(c, kind); return t?xiReadAll(env, t, `(client_id,eq,${cid})`, {cap:300}):[]; };
+    add('visa', 'visas', await read('visas'), r=>({title:`${r.visa_country} ${String(r.visa_type||'').replace(/_/g,' ')} visa`.replace(/\s+/g,' ').replace(/visa visa$/i,'visa'), iso:XI_DEPS.place(r.visa_country).iso, price:r.adult_price, note:String(r.processing_time||'').slice(0,60)}));
+    add('car', 'cars', await read('cars'), r=>({title:r.name||[r.make,r.model].filter(Boolean).join(' '), iso:'', price:r.daily_rate, note:'per day'}));
+    const at=await env.DB.prepare(`SELECT id,name,country,fee,currency,turnaround_time,status FROM attest_services WHERE client_id=? AND status='active' LIMIT 200`).bind(cid).all().catch(e=>{ if(/no such table/i.test(e.message)) return {results:[]}; throw e; });
+    add('attest', 'attestation', at.results||[], r=>({title:r.name, iso:XI_DEPS.place(r.country).iso, price:r.fee, note:String(r.turnaround_time||'').slice(0,60)}));
+    return out;
+  },
   windowOpen:async (env, cid, leadId)=>{
     const r=await env.DB.prepare(`SELECT MAX(ts) AS at FROM lead_messages WHERE client_id=? AND lead_id=? AND role='user'`).bind(Number(cid), Number(leadId)).first().catch(()=>null);
     return !!(r?.at&&Date.now()-Date.parse(r.at)<WA_WINDOW_MS);
@@ -26975,7 +26986,7 @@ export const XI_DEPS={
     if(!r?.ok) fail(502, `WhatsApp did not accept the template “${template}”. Check that it is approved.`);
     return {via:'template'};
   },
-  generate:(env, c, system, user)=>taAiItineraryGenerator(env, c, 'travel-intel')(system, user, {maxOutputTokens:700, timeoutMs:25000}),
+  generate:(env, c, system, user, more={})=>taAiItineraryGenerator(env, c, 'travel-intel')(system, user, {maxOutputTokens:700, timeoutMs:25000, ...more}),
   badPrice:(text, source)=>!!engineFindHallucinatedPrice(text, source),
   notify:async (env, c, emails, {title, body, lead_id})=>{
     const to=[...new Set(emails.filter(Boolean).map(e=>String(e).toLowerCase()))]; if(!to.length&&c.authentik_email) to.push(String(c.authentik_email).toLowerCase());

@@ -37,7 +37,7 @@
     const cur=()=>D?.last_price?.currency||D?.alternatives?.[0]?.currency||o.currency||'';
     async function load(){
       if(!D) el.innerHTML='<div class="xi"><div class="xi-m">🧠 Loading the trip brief…</div></div>';
-      try{ const d=await call('lead?lead_id='+encodeURIComponent(leadId)); if(!live()) return; D=d; draw(); }
+      try{ const d=await call('lead?lead_id='+encodeURIComponent(leadId)); if(!live()) return; D=d; draw(); learn(); }
       catch(err){ if(live()) el.innerHTML=`<div class="xi"><div class="xi-h">🧠 Trip brief</div><div class="xi-m">${e(err.message)}</div></div>`; }
     }
     function draw(){
@@ -48,6 +48,9 @@
       if(s?.why?.length) H.push(`<ul>${s.why.slice(0,5).map(x=>`<li class="${x.p<0?'xi-m':''}">${e(x.t)}</li>`).join('')}</ul>`);
       if(d.checks?.length) H.push(`<div class="xi-b"><div class="xi-t">🛂 Check before travel</div>${d.checks.map(c=>`<div class="${c.level==='error'?'xi-err':'xi-warn'}">${e(c.message)}</div>`).join('')}</div>`);
       if(l?.choice||l?.question) H.push(`<div class="xi-b"><div class="xi-t">🔗 From the option link</div>${l.choice?`<div class="xi-ok">Chose “${e(l.choice_title)}”${l.choice_by?` · ${e(l.choice_by)}`:''} · ${ago(l.chosen_at)}</div>`:''}${l.question?`<div>Asked: “${e(l.question)}”</div>`:''}</div>`);
+      if(d.connected) H.push(connHtml(d.connected,open&&!d.lead.opt,d.lead.opt));
+      const x=d.context;
+      if(f.learn&&open) H.push(`<div class="xi-b" data-x="ctx">${ctxHtml(x)}</div>`);
       const bits=[];
       if(know.length) bits.push(`<div>From the chat: ${know.map(e).join(' · ')}</div>`);
       if(open&&d.missing?.length) bits.push(`<div class="xi-m">Still to ask: ${d.missing.map(e).join(', ')}</div>`);
@@ -71,21 +74,50 @@
       el.innerHTML=`<div class="xi">${H.join('')}</div>`;
       if(S.draft) drawDraft();
     }
+    // The same customer in Trips, Umrah, Packages Pro, flights, Travellers and Follow-ups.
+    function connHtml(c,hasSlot,opt){
+      const link=(x,t)=>o.open&&x?`<button type="button" class="xi-btn" data-a="open" data-open="${e(JSON.stringify(x))}">${t}</button>`:'';
+      const L=[], p=c.profiles||[];
+      for(const r of c.records) L.push(`<div style="padding:6px 0;border-top:1px solid var(--line)"><div class="xi-row" style="margin:0"><div style="flex:1;min-width:150px"><b>${e(r.title)}</b> <span class="xi-m">${e(r.module)} ${e(r.ref)} · ${e(String(r.status).replace(/_/g,' '))}</span></div>${link(r.open,'Open')}</div>
+        <div class="xi-m">${[r.now&&'<span class="xi-ok">Travelling now</span>',r.depart&&day(r.depart)+(r.ret?' – '+day(r.ret):''),r.services&&e(r.services),r.due>0?`${money(r.due,r.currency)} to pay`:''].filter(Boolean).join(' · ')}</div>
+        ${r.issues.map(i=>`<div class="xi-row" style="margin-top:3px"><span class="${i.level==='error'?'xi-err':i.level==='warn'?'xi-warn':''}">${e(i.text)}</span>${i.auto?'<span class="xi-m">The module sends this reminder itself</span>':i.sent?'<span class="xi-m">Message sent</span>':i.say&&!opt?`<button type="button" class="xi-btn" data-a="care" data-m="${e(r.m)}" data-id="${e(r.id)}" data-key="${e(i.key)}">Write message</button>`:''}</div>`).join('')}</div>`);
+      if(p.length) L.push(`<div style="padding:6px 0;border-top:1px solid var(--line)">👤 ${p.map(x=>`${e(x.name)}${x.likes.length?` <span class="xi-m">(${x.likes.map(e).join(', ')})</span>`:''} ${link(x.open,'Open')}`).join('<br>')}</div>`);
+      if(c.extras?.length) L.push(`<div style="padding:6px 0;border-top:1px solid var(--line)"><b>Can add to this trip:</b> ${c.extras.map(x=>`${{visa:'🛂',attest:'📄',car:'🚗'}[x.kind]||''} ${e(x.title)}${x.price?` ${money(x.price,x.currency)}`:''}${x.note?` <span class="xi-m">${e(x.note)}</span>`:''}`).join(' · ')}</div>`);
+      for(const f of c.followups||[]) L.push(`<div class="xi-m">⏰ ${e(new Date(f.due_at).toLocaleString([],{dateStyle:'medium',timeStyle:'short'}))}${f.note?': '+e(f.note):''}</div>`);
+      return `<div class="xi-b" data-x="conn"><div class="xi-t">🔗 With us in other modules</div>${c.failed?'<div class="xi-warn">Could not read the other modules just now.</div>':''}${L.join('')||(c.failed?'':'<div class="xi-m">No bookings, visas or traveller profile yet.</div>')}<div class="xi-row"><button type="button" class="xi-btn" data-a="remind">⏰ Remind me tomorrow</button></div>${hasSlot?'':'<div data-x="draft"></div>'}</div>`;
+    }
+    function ctxHtml(x){
+      const li=(t,a)=>a?.length?`<div><b>${t}:</b> ${a.map(e).join(' · ')}</div>`:'';
+      return `<div class="xi-t">💬 From the chat</div>${x?`<div>${e(x.summary)}</div>${li('Cares about',x.needs)}${x.worries?.length?`<div><b>Worried about:</b> ${x.worries.map(w=>`${e(REASONS[w.type]||w.type)} (“${e(w.quote)}”)`).join(' · ')}</div>`:''}${li('Not answered yet',x.questions)}${li('We promised',x.promised)}${x.next_step?`<div class="xi-ok"><b>Next:</b> ${e(x.next_step)}</div>`:''}<div class="xi-m">AI notes from this chat${x.language?` · writes in ${e(x.language)}`:''}. Check before you rely on them.</div>`:`<div class="xi-m">${S.reading?'Reading the chat…':'Nothing read from this chat yet.'}</div>`}`;
+    }
+    // Read once per opening, only when there is a message the notes do not cover.
+    async function learn(){
+      if(S.read||!D.features.learn||!D.context_stale) return; S.read=S.reading=true;
+      const show=()=>{ const b=q('[data-x=ctx]'); if(b) b.innerHTML=ctxHtml(D.context); }; show();
+      try{ const r=await call('context',{}); if(!live()) return; S.reading=false; D.context=r.context||D.context;
+        // New notes can change the reason; a message or form being written is left alone.
+        if(r.context?.fresh&&!S.draft&&!q('[data-x=opts]')&&!q('[data-x=price] input')) return load(); show(); }
+      catch(_){ S.reading=false; if(live()) show(); }
+    }
     function drawDraft(){
       const x=q('[data-x=draft]'), r=S.draft; if(!x) return;
       const closed=!r.window_open;
       x.innerHTML=`<textarea data-x="text" aria-label="Message" style="margin-top:8px">${e(r.text)}</textarea>
-        ${r.ai_note?`<div class="xi-warn">${e(r.ai_note)}</div>`:''}
+        ${r.ai&&r.learned?`<div class="xi-m">Written from this chat and ${r.learned} past ${r.learned===1?'reply':'replies'} of your team that worked.</div>`:r.ai&&r.used_context?'<div class="xi-m">Written from this chat.</div>':''}${r.ai_note?`<div class="xi-warn">${e(r.ai_note)}</div>`:''}
         ${closed?`<div class="xi-warn">WhatsApp’s 24-hour window is closed. ${r.template?`Send will use your approved template “${e(r.template)}”, not this text. Send this text once the customer replies.`:'Add an approved template in Travel Settings → Travel Intelligence, or copy this text and send it from your phone.'}</div>`:''}
-        <div class="xi-row"><button type="button" class="xi-btn pri" data-a="send" ${closed&&!r.template?'disabled':''}>${closed&&r.template?'Send template':'Send on WhatsApp'}</button><button type="button" class="xi-btn" data-a="copy">Copy</button>${D.features.ai&&r.kind!=='link'?'<button type="button" class="xi-btn" data-a="ai">✨ Rewrite with AI</button>':''}</div>`;
+        <div class="xi-row"><button type="button" class="xi-btn pri" data-a="send" ${closed&&!r.template?'disabled':''}>${closed&&r.template?'Send template':'Send on WhatsApp'}</button><button type="button" class="xi-btn" data-a="copy">Copy</button>${D.features.ai&&r.kind!=='link'?'<button type="button" class="xi-btn" data-a="ai">✨ Write again</button><button type="button" class="xi-btn" data-a="plain">Standard message</button>':''}</div>`;
     }
     const linkUrl=t=>new URL('trip-options.html?t='+t,location.href.split(/[?#]/)[0]).href;
     const optRow=(a={})=>`<div class="xi-o" data-x="opt"><input data-k="title" placeholder="Option name" value="${e(a.title||'')}"><input data-k="price" inputmode="decimal" placeholder="Price" value="${a.price||''}"><input data-k="currency" maxlength="3" placeholder="AED" value="${e(a.currency||cur())}"><button type="button" class="xi-btn" data-a="delopt" aria-label="Remove" style="padding:4px">✕</button>
       <input class="w" data-k="note" placeholder="Good and bad points, baggage, hotel…" value="${e(a.note||'')}" data-date="${e(a.date||'')}" data-ret="${e(a.ret||'')}"></div>`;
     const copy=async t=>{ try{ await navigator.clipboard.writeText(t); o.toast('✓ Copied'); }catch(_){ const x=document.createElement('textarea'); x.value=t; document.body.appendChild(x); x.select(); try{ document.execCommand('copy'); o.toast('✓ Copied'); }catch(__){ o.toast('Could not copy'); } x.remove(); } };
     const acts={
+      open(b){ o.open(JSON.parse(b.dataset.open)); },
+      async care(b){ S.care={module:b.dataset.m,record:b.dataset.id,issue:b.dataset.key}; S.kind='care'; await acts.draft(); q('[data-x=draft]')?.scrollIntoView({block:'nearest'}); },
+      async remind(){ const t=new Date(); t.setDate(t.getDate()+1); t.setHours(10,0,0,0); await call('remind',{due_at:t.toISOString(),note:(D.context?.next_step||(D.stall?'Follow up: '+(REASONS[D.stall.reason]||''):'Follow up')).slice(0,300)}); o.toast('✓ Reminder set for tomorrow 10:00'); if(!S.draft) await load(); },
       async draft(ai){ S.reason=q('[data-x=reason]')?.value; const kind=S.kind||'rescue'; S.kind='';
-        S.draft=await call('draft',{kind,reason:kind==='rescue'?S.reason:'',ai:ai===true}); if(live()) drawDraft(); },
+        S.draft=await call('draft',{kind,...(kind==='care'?S.care:{}),reason:kind==='rescue'?S.reason:'',ai:ai!=='plain'&&!!D.features.ai}); if(live()) drawDraft(); },
+      async plain(){ S.kind=S.draft?.kind||''; await acts.draft('plain'); },
       async ai(){ S.kind=S.draft?.kind||''; await acts.draft(true); },
       async send(){ const text=q('[data-x=text]').value.trim(); if(!text) return o.toast('Write a message first');
         const r=await call('send',{kind:S.draft.kind,reason:S.draft.reason,text}); S.draft=null; o.toast(r.note||'✓ Sent'); o.onSent?.(); await load(); },
@@ -123,7 +155,7 @@
   // The info panel redraws often (every new message); the brief is kept and moved into the new box.
   window.renderInfo=renderInfo=function(){
     const r=draw.apply(this,arguments), box=document.getElementById('xiInfo'), id=typeof current!=='undefined'&&current?String(current.Id):'';
-    if(box&&id){ if(held&&shown===id) box.replaceWith(held); else{ shown=id; held=box; box.style.cssText='margin:6px 16px'; mount(box,Number(id),{api,toast:m=>toast(m),currency:clientRecord?.deal_currency}); } }
+    if(box&&id){ if(held&&shown===id) box.replaceWith(held); else{ shown=id; held=box; box.style.cssText='margin:6px 16px'; mount(box,Number(id),{api,toast:m=>toast(m),currency:clientRecord?.deal_currency,open:typeof embedded!=='undefined'&&embedded?x=>window.parent.postMessage({type:'xi:open',open:x},location.protocol==='file:'?'*':location.origin):null}); } }
     return r;
   };
 })();
