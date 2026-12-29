@@ -25,7 +25,7 @@ test('Package Catalogue → Visa shows the Visa Catalogue', async ({ page }) => 
     // @ts-ignore
     renderAgencySubPage('packages');
   });
-  await expect(page.locator('#pkgF_visa')).toHaveText('Visa (3)');
+  await expect(page.locator('#pkgF_visa')).toHaveText('Visa Services (3)');
   await page.locator('#pkgF_visa').click();
   const grid = page.locator('#pkgGrid');
   await expect(grid).toContainText('Visa Catalogue');
@@ -64,4 +64,43 @@ test('Visa, Umrah group, group fare and special fare forms take photos, video an
   expect(out.v).toMatchObject({ image_url: 'https://drive.google.com/file/d/AAA/view', video_url: 'https://x.test/v.mp4', pdf_url: 'https://x.test/a.pdf' });
   expect(out.bad).toMatch(/not a folder/);
   expect(out.forms).toEqual([true, true, true, true]);
+});
+
+test('Package Catalogue groups farm stays, desert safaris and dhow cruises; Visa Change is its own tab', async ({ page }) => {
+  await page.route('**/*', (route) => (route.request().url().startsWith('file://') ? route.continue() : route.abort()));
+  await page.setViewportSize({ width: 1500, height: 1500 });
+  await page.goto(pageUrl);
+  await page.waitForFunction(() => typeof renderAgencySubPage === 'function');
+  await page.evaluate(() => {
+    const P = [['MALEHA FARM', 'MALEHA', 1, 150], ['RAK FARM', 'RAS AL KHAIMAH', 1, 200], ['SALALAH NEW YEAR TRIP', 'SALALAH', 4, 999, 'tour', 'international'], ['DESERT SAFARI-100 AED', 'DUBAI', 0, 100],
+      ['DESERT SAFARI-110 AED', '', 0, 110], ['MASAFI FARM STAY', 'MASAFI', 1, 150], ['Ajman Farm Helio', 'Ajman', 1, 150], ['FUJAIRAH DIBBA DHOW CRUISE', 'DIBBA', 0, 110]];
+    // @ts-ignore
+    _taPackages = P.map(([name, destination, nights, sell_price, type = 'custom', region = 'domestic'], i) => ({ Id: i + 1, name, destination, nights, sell_price, type, region, currency: 'AED' }));
+    // @ts-ignore
+    _taVisas = [{ Id: 11, visa_country: 'DUBAI', entry_type: 'VISIT VISA', status: 'active' }, { Id: 12, visa_country: 'SALAM AIR', entry_type: 'Visit Visa Change By Flight', status: 'active' }];
+    let host = document.getElementById('agencyContent');
+    if (!host) { host = document.createElement('div'); host.id = 'agencyContent'; document.body.prepend(host); }
+    host.style.display = 'block';
+    // @ts-ignore
+    renderAgencySubPage('packages');
+  });
+  const grid = page.locator('#pkgGrid'), names = grid.locator('.pkg-name');
+  await expect(grid.locator('.pkg-group-hd')).toHaveText(['🏡 Farm Stay (4)', '🐪 Desert Safari (2)', '⛵ Dhow Cruise (1)', '📦 Other Packages (1)']);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  await expect(page.locator('#pkgF_farm_stay')).toHaveText('🏡 Farm Stay (4)');
+  await page.locator('#pkgF_farm_stay').click();
+  await expect(names).toHaveText(['MALEHA FARM', 'RAK FARM', 'MASAFI FARM STAY', 'Ajman Farm Helio']);
+  await expect(page.locator('#pkgF_farm_stay')).toHaveClass(/active/);
+  await page.locator('#pkgF_desert_safari').click();
+  await expect(names).toHaveCount(2);
+  await page.locator('#pkgF_visa_change').click();
+  await expect(grid.locator('[data-visa-id]')).toHaveCount(1);
+  await expect(grid).toContainText('SALAM AIR');
+  await page.locator('#pkgF_visa').click();
+  await expect(grid).not.toContainText('SALAM AIR');
+  await page.locator('#pkgF_all').click();
+  await expect(names).toHaveCount(8);
+  // The form shows the group as the package's type, so saving keeps it.
+  await names.filter({ hasText: 'RAK FARM' }).click();
+  await expect(page.locator('#pkgType')).toHaveValue('farm stay');
 });
