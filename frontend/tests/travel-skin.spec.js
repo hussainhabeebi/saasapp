@@ -20,7 +20,7 @@ const TRIPS = [
   { Id: 2, client_name: 'Fay', client_phone: '971500000009', destination: 'Bali', departure_date: day(6), pax: 1, currency: 'USD', sell_price: 900, deposit: 0, status: 'advance_paid' },
   { Id: 3, client_name: 'Gus', destination: 'Baku', pax: 1, sell_price: 700, status: 'requested' }];
 const report = { days: 7, funnel: [{ step: 'menu', label: 'Menu opened', n: 40, pct: 100 }, { step: 'booked', label: 'Booked', n: 4, pct: 10 }], unanswered: [{ id: 1, question: 'Do you have <b>eSIM</b>?', count: 3 }] };
-async function boot(page, { me = OWNER, extra = {}, style = 'airindia', leadsDown = 0, hash = '', slow = {}, site = '' } = {}) {
+async function boot(page, { me = OWNER, extra = {}, style = 'airindia', leadsDown = 0, hash = '', slow = {}, site = '', copies = null } = {}) {
   const calls = [], errors = []; let st = style, down = leadsDown;
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(me => { localStorage.setItem('lv_session', 't'); localStorage.setItem('lv_me_email', me); window.open = u => { window.opened = u; }; }, me);
@@ -38,6 +38,9 @@ async function boot(page, { me = OWNER, extra = {}, style = 'airindia', leadsDow
     if (p.startsWith('/live-travel/airindia/report')) return route.fulfill({ json: report });
     if (p.startsWith('/nocodb/api/v2/meta/')) return route.fulfill({ json: { columns: ['Id', 'Name', 'Phone', 'Owner', 'SharedWith', 'Date', 'Stage', 'QualAnswers', 'LastMsgAt', 'LastCustomerMsgAt', 'TravelStatus', 'TravelStatusLog', 'TravelFollowUpAt', 'UpdatedAt'].map(title => ({ title })) } });
     if (p.includes('/tables/mtrips/')) return route.fulfill({ json: { list: TRIPS } });
+    const copy = copies && req.headers()['x-nc-copy-first'] === '1' && p.includes('/records');
+    if (copy) return route.fulfill({ json: { list: p.includes('mtrips') ? TRIPS : p.includes('offset=0') ? copies : [] }, headers: { 'x-nc-stale': '1', 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-expose-headers': 'x-nc-stale' } });
+    for (const k in slow) if (k.startsWith('live:') && p.includes(k.slice(5))) await new Promise(r => setTimeout(r, slow[k]));
     if (/[?&]offset=[1-9]/.test(p) && p.startsWith('/nocodb/')) return route.fulfill({ status: 422, json: { error: 'invalid offset' } });
     if (p.startsWith('/nocodb/') && req.method() === 'GET') return down-- > 0 ? route.fulfill({ status: 503, json: { error: 'database busy' } }) : route.fulfill({ json: { list: LEADS() } });
     return route.fulfill({ json: { ok: true } });
@@ -117,7 +120,7 @@ test('a teammate without the travel module sees only their own work and no setti
 });
 
 test('enquiries that cannot be loaded are reported, not shown as zero without a word', async ({ page }) => {
-  await boot(page, { leadsDown: 1 });
+  await boot(page, { leadsDown: 2 }   /* the saved copy and the live answer */);
   await expect(page.locator('#loadBanner')).toContainText('enquiries (database busy)');
   await page.click('#loadBanner button'); await expect(page.locator('#loadBanner')).toBeHidden();
   await expect(kpi(page, 'Follow-ups due')).toContainText('1');
@@ -188,4 +191,27 @@ test('dashboard.html goes straight to this dashboard, except when the address as
   await page.addInitScript(() => { localStorage.setItem('lv_session', 't'); localStorage.setItem('lv_cid', '7'); if (!localStorage.getItem('lv_skin_page')) localStorage.setItem('lv_skin_page', '7|travel-skin.html'); });
   await page.goto(file('dashboard.html')).catch(() => {}); await page.waitForURL(/travel-skin\.html/);
   await page.goto(file('dashboard.html') + '?classic=1', { waitUntil: 'commit' }); await page.waitForTimeout(500); expect(page.url()).toContain('dashboard.html?classic=1');
+});
+
+test('a big bot flow is read once, not for every enquiry on every redraw', async ({ page }) => {
+  const flow_json = JSON.stringify({ travelStages: [{ key: 'new', label: 'Fresh lead' }, { key: 'c_vip', label: 'VIP' }], nodes: ['BIGFLOW'] });
+  await page.addInitScript(() => { const p = JSON.parse; window.flowReads = 0; JSON.parse = (t, r) => { if (typeof t === 'string' && t.startsWith('{"travelStages"')) window.flowReads++; return p(t, r); }; });
+  await boot(page, { extra: { flow_json }, hash: '#pipeline' });
+  await expect(page.locator('.col[data-col=new]')).toContainText('Fresh lead'); await expect(page.locator('.col[data-col=c_vip]')).toContainText('VIP');
+  expect(await page.evaluate(() => { for (let i = 0; i < 5; i++) render(); return window.flowReads; })).toBe(1);
+  await page.evaluate(() => { clientRecord.flow_json = '{"travelStages":[{"key":"new","label":"Renamed"}]}'; render(); });   // changed settings still show
+  await expect(page.locator('.col[data-col=new]')).toContainText('Renamed');
+});
+
+test('first visit: the server\'s saved copy is shown at once and replaced by the live answer', async ({ page }) => {
+  await boot(page, { copies: [{ Id: 41, Name: 'Old name', Phone: '1', Stage: '' }], slow: { 'live:sort=-Id': 2500 }, hash: '#pipeline' });
+  await expect(page.locator('.board')).toContainText('Old name', { timeout: 1500 });
+  await expect(page.locator('.board')).toContainText('Chitra'); await expect(page.locator('.board')).not.toContainText('Old name');
+});
+
+test('the Inbox loads in the background, so it opens without loading again', async ({ page }) => {
+  await boot(page);
+  const chats = page.locator('#frames iframe[src*="chats.html"]');
+  await expect(chats).toHaveCount(1, { timeout: 9000 }); await expect(chats).toBeHidden();
+  await nav(page, 'inbox'); await expect(chats).toBeVisible(); await expect(chats).toHaveCount(1);
 });
