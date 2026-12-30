@@ -387,7 +387,7 @@ function renderDashboard(){
   const items={}, age={}, fabric={};
   for(const o of f.orders) for(const it of lineItems(o)){ const p=productFor(it.name); items[p?.name||it.name]=(items[p?.name||it.name]||0)+it.qty; if(p?.age_group) age[p.age_group]=(age[p.age_group]||0)+it.qty; if(p?.fabric_type) fabric[p.fabric_type]=(fabric[p.fabric_type]||0)+it.qty; }
   const occ={}; for(const k of buyers){ const o=custBy.get(k)?.baby?.occasion; if(o) occ[cap(o)]=(occ[cap(o)]||0)+1; }
-  const staff={}; for(const o of f.orders){ const e=staffName(o.assigned_to||o.taken_by); const who=(o.assigned_to||o.taken_by)?(o.assigned_to_name||o.taken_by_name||e):'Shop / not assigned'; (staff[who]=staff[who]||{n:0,v:0}).n++; staff[who].v=r2(staff[who].v+o.money.net); }
+  const staff={}; for(const o of f.orders){ const took=String(o.taken_by||'').includes('@'), by=took?o.taken_by:o.assigned_to; const who=by?((took?o.taken_by_name:o.assigned_to_name)||staffName(by)):'Shop / not assigned'; (staff[who]=staff[who]||{n:0,v:0}).n++; staff[who].v=r2(staff[who].v+o.money.net); }
   const last=Array.from({length:14},(_,i)=>addDays(t,i-13)), perDay=last.map(d=>all.filter(o=>LIVE(o)&&inCur(o)&&orderDay(o)===d).reduce((s,o)=>s+o.money.net,0)), mx=Math.max(1,...perDay);
   const lowStock=store.products.filter(p=>low(p.status)!=='inactive'&&p.stock!==null&&p.stock!==''&&num(p.stock)<=3);
   const todo=(ic,l,n,act)=>`<button class="todo" ${act}><span>${ic}</span><span>${l}</span><span class="n">${n}</span></button>`;

@@ -19,6 +19,8 @@
   const ST={draft:['Draft in chat','warn'],pending:['New','info'],received:['Confirmed','info'],processing:['Packing','info'],
     shipped:['Shipped','ship'],delivered:['Delivered','ok'],cancelled:['Cancelled','bad']};
   let orders=[], products=[], byPhone={}, storeRec=null, cmFilter='', loadedAt=0, loading=null;
+  let takenFilter='', indexRows=[], indexAt=0, byKey=null, wantSeq=0;
+  const asked=new Set(), noChat=new Set();       // phones already looked up on the server / that have no chat
   const memo=new Map(), latestMemo=new Map();   // phone → key, key → latest order (see latest())
 
   /* ── data ── */
@@ -30,9 +32,10 @@
     catch(_){ return (cur||'₹')+' '+Math.round(num(v)).toLocaleString('en-IN'); }
   }
   function index(){
-    byPhone={}; latestMemo.clear();
-    for(const o of orders){ const k=pk(o.customer_phone); if(k) (byPhone[k]=byPhone[k]||[]).push(o); }
-    for(const k in byPhone) byPhone[k].sort((a,b)=>ts(b)-ts(a));
+    byPhone={}; latestMemo.clear(); byKey=null;
+    const have=new Set(orders.map(o=>String(o.Id)));
+    for(const o of indexRows.length?orders.concat(indexRows.filter(o=>!have.has(String(o.Id)))):orders){ const k=pk(o.customer_phone); if(k) (byPhone[k]=byPhone[k]||[]).push(o); }
+    for(const k in byPhone) byPhone[k].sort((a,b)=>ts(b)-ts(a)||num(b.Id)-num(a.Id));
   }
   function apply(list,prods,rec){
     if(Array.isArray(list)){ orders=list; index(); }
@@ -41,6 +44,7 @@
   }
   // Cached copy first (shared with the dashboard and ecom.html), then the network.
   (function fromCache(){
+    const ix=C.get(clientId,'orders-index'); if(Array.isArray(ix?.data)){ indexRows=ix.data; indexAt=ix.at; }
     apply(C.get(clientId,'orders')?.data, C.get(clientId,'products')?.data, C.get(clientId,'client')?.data);
   })();
   // Light on the server: the store data is shared with the dashboard and the Orders screen through
@@ -50,11 +54,22 @@
   const FRESH=5*60*1000;
   const fresh=kind=>{ const c=C.get(clientId,kind); return c&&Date.now()-c.at<FRESH; };
   const getJ=(u,auth)=>fetch(u,auth?{headers:{Authorization:'Bearer '+sessionToken}}:undefined).then(r=>r.ok?r.json():null).catch(()=>null);
+  // Every order, compact, for stores with more than the recent page: older orders keep their chip and
+  // the store folders and "Order taken by" cover all of them. Every 15 minutes at most.
+  let indexing=false;
+  function loadIndex(force){
+    if(indexing||(!force&&Date.now()-indexAt<15*60*1000)) return;
+    indexing=true;
+    getJ(`${WORKER}/ecom/orders/index?client_id=${encodeURIComponent(clientId)}`,true).then(d=>{
+      indexAt=Date.now(); if(!Array.isArray(d?.list)) return;
+      indexRows=d.list; C.set(clientId,'orders-index',indexRows); index(); repaint(); want();
+    }).finally(()=>{ indexing=false; });
+  }
   function load(force){
     if(loading) return loading;
     if(!force&&Date.now()-loadedAt<FRESH) return Promise.resolve();
-    loadedAt=Date.now();
-    if(!force&&fresh('orders')){ apply(C.get(clientId,'orders').data); repaint(); return Promise.resolve(); }
+    loadedAt=Date.now(); asked.clear(); noChat.clear(); byKey=null;
+    if(!force&&fresh('orders')){ apply(C.get(clientId,'orders').data); repaint(); want(); if(orders.length>=100) loadIndex(); return Promise.resolve(); }
     const cid=encodeURIComponent(clientId);
     loading=Promise.all([
       getJ(`${WORKER}/ecom/orders?client_id=${cid}&sort=-order_date&limit=300`,true),
@@ -65,7 +80,8 @@
       if(o?.list&&!(Array.isArray(kept)&&kept.length>o.list.length&&fresh('orders'))) C.set(clientId,'orders',o.list);
       if(c&&!c.error) C.set(clientId,'client',c);
       apply(o?.list,null,c);
-      repaint();
+      repaint(); want();
+      if(o?.list&&(o.list.length>=300||o.pageInfo?.isLastPage===false)) loadIndex(force);
     }).finally(()=>{ loading=null; });
     return loading;
   }
@@ -79,7 +95,20 @@
   const keyOf=l=>{ const p=String(l?.Phone??''); let k=memo.get(p); if(k===undefined){ k=pk(p); memo.set(p,k); } return k; };
   const leadOrders=l=>byPhone[keyOf(l)]||[];
   const latest=l=>{ const k=keyOf(l); if(latestMemo.has(k)) return latestMemo.get(k);
-    const list=byPhone[k]||[]; const o=list.find(x=>st(x)!=='cancelled')||list[0]||null; latestMemo.set(k,o); return o; };
+    const o=pick(byPhone[k]); latestMemo.set(k,o); return o; };
+  // The order a chat shows: its newest that isn't cancelled — of the person picked in "Order taken by".
+  const takenKey=o=>String(o?.taken_by||'').trim().toLowerCase();
+  function pick(all){
+    const list=takenFilter?(all||[]).filter(o=>takenKey(o)===takenFilter):(all||[]);
+    return list.find(x=>st(x)!=='cancelled')||list[0]||null;
+  }
+  const SOURCE_NAME={ai_bot:'AI bot',store_page:'Store page',whatsapp_cart:'WhatsApp shop'};
+  function takenName(o){
+    const k=takenKey(o); if(!k) return '';
+    if(!k.includes('@')) return SOURCE_NAME[k]||o.taken_by_name||k;
+    let n=''; try{ n=agentName(k); }catch(_){}
+    return n&&n!==k.split('@')[0]?n:(o.taken_by_name||n||k.split('@')[0]);
+  }
 
   /* ── styles ── */
   const css=document.createElement('style');
@@ -90,6 +119,7 @@
 .cm-row button.on{background:#EDE9FE;border-color:#7C3AED;color:#6D28D9;font-weight:600}
 .cm-row button b{font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:500;font-size:11px}
 .contact .row3 .lbl.cm{flex:0 0 auto;width:auto;max-width:none;display:inline-block;align-self:center;padding:1px 6px;font-size:10.5px;line-height:1.5;border-radius:5px;font-weight:600}
+.contact .row3 .lbl.cmby{flex:0 0 auto;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 6px;font-size:10.5px;line-height:1.5;border-radius:5px;background:#F3E8FF;color:#6D28D9;font-weight:600}
 .lbl.cm.info{background:#DBEAFE;color:#1D4ED8}.lbl.cm.ok{background:#D1FAE5;color:#047857}.lbl.cm.warn{background:#FEF3C7;color:#B45309}
 .lbl.cm.ship{background:#E0F2FE;color:#0369A1}.lbl.cm.bad{background:#FEE2E2;color:#B91C1C}
 #cmStrip{background:#fff;border-bottom:1px solid var(--line);padding:9px 14px 10px;flex:none;font-size:12.5px}
@@ -127,21 +157,89 @@
   window.lvRowChip=l=>{
     const o=latest(l); if(!o) return '';
     const [lbl,cls]=ST[st(o)]||[st(o),'info'];
-    return `<span class="lbl cm ${cls}" title="Order #${e(o.order_id||o.Id)} · ${e(lbl)}">${e(money(o.total,o.currency))} · ${e(lbl)}</span>`;
+    return `<span class="lbl cm ${cls}" title="Order #${e(o.order_id||o.Id)} · ${e(lbl)}${takenKey(o)?' · taken by '+e(takenName(o)):''}">${e(money(o.total,o.currency))} · ${e(lbl)}</span>`
+      +(takenKey(o).includes('@')?`<span class="lbl cmby" title="Order taken by ${e(takenName(o))}">🛍 ${e(takenName(o).split(/\s+/)[0])}</span>`:'');
   };
+  // Each folder is a test on the chat's latest order (null = none).
   const FILTERS=[
     ['','All chats',()=>true],
-    ['ordered','Ordered',l=>!!latest(l)],
-    ['confirm','To confirm',l=>!!latest(l)&&st(latest(l))==='pending'],
-    ['packing','Confirmed / packing',l=>!!latest(l)&&['received','processing'].includes(st(latest(l)))],
-    ['shipped','Shipped',l=>!!latest(l)&&st(latest(l))==='shipped'],
-    ['draft','Draft in chat',l=>!!latest(l)&&st(latest(l))==='draft'],
-    ['none','Not ordered yet',l=>!latest(l)],
+    ['ordered','Ordered',o=>!!o],
+    ['confirm','To confirm',o=>!!o&&st(o)==='pending'],
+    ['packing','Confirmed / packing',o=>!!o&&['received','processing'].includes(st(o))],
+    ['shipped','Shipped',o=>!!o&&st(o)==='shipped'],
+    ['draft','Draft in chat',o=>!!o&&st(o)==='draft'],
+    ['none','Not ordered yet',o=>!o],
   ];
-  function setFilterFn(){
-    const f=FILTERS.find(x=>x[0]===cmFilter);
-    window.lvListFilter=cmFilter&&f?f[2]:null;
+  const testOf=()=>(FILTERS.find(x=>x[0]===cmFilter)||FILTERS[0])[2];
+  // Customers per folder, counted once from the orders themselves — not from the chats that happen to
+  // be loaded, so the numbers are complete and don't cost a pass over every chat on each repaint.
+  function counts(){
+    if(byKey) return byKey;
+    const n={}; let ordered=0;
+    for(const k in byPhone){
+      if(noChat.has(k)) continue;
+      const o=pick(byPhone[k]); if(!o) continue; ordered++;
+      for(const [f,,fn] of FILTERS) if(f&&f!=='none'&&fn(o)) n[f]=(n[f]||0)+1;
+    }
+    return byKey={n,ordered};
   }
+  function countOf(k){
+    if(k!=='none') return counts().n[k]||0;
+    let all=null; try{ all=counts2&&counts2.all; }catch(_){}
+    return Number.isFinite(all)?Math.max(0,all-counts().ordered):leads.filter(l=>!latest(l)).length;
+  }
+  function setFilterFn(){
+    const f=testOf(), on=!!(cmFilter||takenFilter);
+    window.lvListFilter=on?l=>{ const o=latest(l); return (!takenFilter||!!o)&&f(o); }:null;
+    // Folders of customers with orders: the server is asked for exactly those chats, so nothing is paged.
+    window.lvListAll=on&&(cmFilter!=='none'||!!takenFilter);
+    want();
+  }
+  // Fetch the chats the filter needs that aren't on this page yet (300 numbers a call).
+  function want(){
+    const seq=++wantSeq; window.lvListBusy=false;
+    if(!window.lvListAll) return;
+    try{ if(!V2){ window.lvListAll=false; return; } }catch(_){ return; }
+    const f=testOf(), here=new Set(leads.map(keyOf)), miss=[];
+    for(const k in byPhone){ if(k.length<7||here.has(k)||asked.has(k)) continue; const o=pick(byPhone[k]); if(o&&f(o)) miss.push([ts(o),k]); }
+    if(!miss.length) return;
+    miss.sort((a,b)=>b[0]-a[0]);
+    const parts=[]; for(let i=0;i<miss.length;i+=300) parts.push(miss.slice(i,i+300).map(x=>x[1]));
+    window.lvListBusy=true;
+    let left=parts.length;
+    const run=async()=>{ while(parts.length&&seq===wantSeq){
+      const phones=parts.shift(); phones.forEach(k=>asked.add(k));
+      try{
+        const d=await apiJson(WORKER+'/chats/v2/by-phones',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phones})});
+        // These rows don't move the live-update marker: only the list's own rows do.
+        const mark=rowsUpdatedAt; mergeRows(d.rows); rowsUpdatedAt=mark;
+        const got=new Set((d.rows||[]).map(r=>pk(r.phone))); phones.forEach(k=>{ if(!got.has(k)) noChat.add(k); });
+        byKey=null;
+      }catch(_){ phones.forEach(k=>asked.delete(k)); }
+      if(seq!==wantSeq) return;
+      if(--left<=0) window.lvListBusy=false;
+      paintRow(); paintFolders(); try{ renderContacts(); }catch(_){}
+    } };
+    run(); run();
+  }
+  // ⚙ Filters → "Order taken by": who took the order, which is not always who owns the chat.
+  window.setOrderTaken=v=>{ takenFilter=v; latestMemo.clear(); byKey=null; setFilterFn(); try{ renderContacts(); }catch(_){} paintRow(); paintFolders(); };
+  window.lvFlt={
+    active:()=>takenFilter?[['taken','🛍 Order by '+takerName(takenFilter)]]:[],
+    clear(k){
+      if(k!=='taken'&&k!=='*') return false;
+      if(takenFilter||(k==='*'&&cmFilter)){ takenFilter=''; if(k==='*') cmFilter=''; latestMemo.clear(); byKey=null; setFilterFn(); paintRow(); }
+      return true;
+    },
+    section(sec,sel){
+      const by={}; for(const k in byPhone) for(const t of new Set(byPhone[k].map(takenKey))) if(t) by[t]=(by[t]||0)+1;
+      const list=Object.keys(by).sort((a,b)=>b.includes('@')-a.includes('@')||by[b]-by[a]);
+      if(!list.length) return '';
+      const opt=(v,t)=>`<option value="${e(v)}"${v===takenFilter?' selected':''}>${e(t)}</option>`;
+      return sec('taken','Order taken by',sel('taken','setOrderTaken',opt('','Anyone')+list.map(t=>opt(t,`${takerName(t)} (${by[t]})`)).join('')));
+    },
+  };
+  function takerName(t){ for(const k in byPhone){ const o=byPhone[k].find(x=>takenKey(x)===t); if(o) return takenName(o); } return t.split('@')[0]; }
   function paintRow(){
     let row=document.getElementById('cmRow');
     if(!row){
@@ -154,8 +252,8 @@
         try{ renderContacts(); }catch(_){}
       });
     }
-    const all=(typeof leads!=='undefined'?leads:[]);
-    row.innerHTML=FILTERS.map(([k,lbl,fn])=>`<button type="button" data-f="${k}" class="${cmFilter===k?'on':''}">${e(lbl)}${k?` <b>${all.filter(fn).length}</b>`:''}</button>`).join('');
+    const h=FILTERS.map(([k,lbl])=>`<button type="button" data-f="${k}" class="${cmFilter===k?'on':''}">${e(lbl)}${k?` <b>${countOf(k)}</b>`:''}</button>`).join('');
+    if(row.lvHtml!==h){ row.innerHTML=h; row.lvHtml=h; }
   }
 
   /* ── open chat: order strip ── */
@@ -183,6 +281,7 @@
         <div><div class="k">Order</div><div class="v">#${e(o.order_id||o.Id)}</div></div>
         <div><div class="k">${e(o.payment_method||'Total')}</div><div class="v">${e(money(o.total,o.currency))}</div></div>
         <div><div class="k">Status</div><div class="v" style="font-family:inherit;font-weight:600">${e(lbl)}</div></div>
+        ${takenKey(o)?`<div><div class="k">Order taken by</div><div class="v" style="font-family:inherit;font-weight:600">${e(takenName(o))}</div></div>`:''}
         <div><div class="k">Customer</div><div class="v" style="font-family:inherit;font-size:12.5px">${e(summary)}</div></div>
         <div class="acts"><button class="b" data-a="open">Open order</button><button class="b p" data-a="new">＋ New order</button></div></div>
         ${steps}<div class="qa">${qa.map(([k,l])=>`<button type="button" data-a="${k}">${e(l)}</button>`).join('')}</div>`;
@@ -360,14 +459,15 @@ html.cm4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
       });
     }
     const ORDER=['all','mine','unassigned','unread','needs','pending','snoozed','resolved'], rank=k=>{ const i=ORDER.indexOf(k); return i<0?99:i; };
-    const pills=inboxPills().sort((a,b)=>(a.k&&b.k)?rank(a.k)-rank(b.k):0), all=(typeof leads!=='undefined'?leads:[]);
+    const pills=inboxPills().sort((a,b)=>(a.k&&b.k)?rank(a.k)-rank(b.k):0);
     const name=storeRec?.client_name||storeRec?.store_name||'Store chats';
     const fd=(attr,ic,t,n,on)=>`<button type="button" class="fd${on?' on':''}" ${attr}><span class="ic">${ic}</span><span class="t">${e(t)}</span><span class="n">${e(n)}</span></button>`;
-    f.innerHTML=`<div class="fh">${typeof embedded!=='undefined'&&embedded?`<button type="button" class="ib" data-menu title="Store menu" aria-label="Store menu">${IC.menu}</button>`:''}<b title="${e(name)}">${e(name)}</b></div>`
+    const h=`<div class="fh">${typeof embedded!=='undefined'&&embedded?`<button type="button" class="ib" data-menu title="Store menu" aria-label="Store menu">${IC.menu}</button>`:''}<b title="${e(name)}">${e(name)}</b></div>`
       +pills.filter(p=>p.k).map(p=>fd(`data-k="${e(p.k)}"`,IC[p.k]||IC.all,p.name,p.n,p.on)).join('')
       +`<div class="sec">Store</div>`
-      +FILTERS.filter(x=>x[0]).map(([k,l,fn])=>fd(`data-s="${k}"`,STORE_IC[k]||IC.store,l,all.filter(fn).length,cmFilter===k)).join('')
+      +FILTERS.filter(x=>x[0]).map(([k,l])=>fd(`data-s="${k}"`,STORE_IC[k]||IC.store,l,countOf(k),cmFilter===k)).join('')
       +(pills.some(p=>p.view)?`<div class="sec">Saved filters</div>`+pills.filter(p=>p.view).map(p=>fd(`data-view="${p.view}"`,IC.view,p.name,'',p.on)).join(''):'');
+    if(f.lvHtml!==h){ f.innerHTML=h; f.lvHtml=h; }
   }
   function paintListHead(){
     if(!isWide()) return;
@@ -389,11 +489,12 @@ html.cm4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
     }
     let hf=''; try{ hf=handlerFilter; }catch(_){}
     const fl=!!document.querySelector('#fltCount:not(.hidden)');
-    h.innerHTML=`<div class="seg" role="group" aria-label="Handled by"><button type="button" data-a="human" class="${hf==='human'?'on':''}">Human</button><button type="button" data-a="bot" class="${hf==='bot'?'on':''}">Bot</button></div><span class="sp"></span>
+    const html=`<div class="seg" role="group" aria-label="Handled by"><button type="button" data-a="human" class="${hf==='human'?'on':''}">Human</button><button type="button" data-a="bot" class="${hf==='bot'?'on':''}">Bot</button></div><span class="sp"></span>
       <button type="button" class="ib${H.classList.contains('cm-search')?' on':''}" data-a="search" title="Search" aria-label="Search chats">${IC.search}</button>
       <button type="button" class="ib" data-a="order" title="New order" aria-label="New order">${IC.cart}</button>
       <button type="button" class="ib" data-a="filter" title="Filters" aria-label="Filters">${IC.filter}${fl?'<i class="dot"></i>':''}</button>
       <button type="button" class="ib" data-a="refresh" title="Refresh" aria-label="Refresh">${IC.refresh}</button>`;
+    if(h.lvHtml!==html){ h.innerHTML=html; h.lvHtml=html; }   // not on every repaint: a click must find its button
   }
   // "The bot is active" under the chat header; hidden once a person takes over (Chats' own bar shows then).
   function paintBotBar(){
