@@ -4247,6 +4247,11 @@ const ROLES = {
               <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_vx_staff_voice"><option value="No">Off</option><option value="Yes">On</option></select></div>
             </div>
             <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label" for="cfg_vx_wa_voice_note">🎤 Send recordings as WhatsApp voice notes</label>
+              <div class="s-note">What your team records with the mic in Chats, and the bot’s voice replies, arrive like a voice note sent from a phone (mic icon and waveform) instead of an audio file. Works for numbers connected directly to Leadvyne; on a number still sending through Chatwoot, Chatwoot decides how it looks. Audio files you attach still arrive as files. Reload open Chats pages after changing this.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_vx_wa_voice_note"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
               <label class="form-label">📝 Voice summary in more languages</label>
               <div class="s-note">The end-of-chat voice summary also for Tamil, Telugu, Kannada, Bengali, Gujarati, Marathi, Punjabi, Odia and English (Malayalam and Hindi already have it). Uses your Sarvam key.</div>
               <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_vx_summary_more_langs"><option value="No">Off</option><option value="Yes">On</option></select></div>
@@ -19729,7 +19734,7 @@ async function clearSarvamApiKey(){
 // bot_config vx_* keys, deleted when off. Same Save-button shape as Human-like chat.
 const VX_TOGGLE_KEYS=['vx_voice_choice','vx_speak_prices','vx_pronounce','vx_typing','vx_shared_cache','vx_free_backup',
   'vx_match_length','vx_mixed_lang','vx_fast_chunks','vx_brand_voice','vx_staff_voice','vx_summary_more_langs',
-  'vx_intro_voice','vx_outro_voice','vx_text_voice_only'];
+  'vx_intro_voice','vx_outro_voice','vx_text_voice_only','vx_wa_voice_note'];
 const VX_SPEAKERS={Female:['anushka','manisha','vidya','arya'],Male:['abhilash','karun','hitesh']};
 const vxCap=x=>x.charAt(0).toUpperCase()+x.slice(1);
 function vxSpeakerOptions(first){

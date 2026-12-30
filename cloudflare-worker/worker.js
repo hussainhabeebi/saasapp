@@ -6705,6 +6705,10 @@ function chatsTemplateAttachment(template_name, buttons){
   return {kind:'template', name:String(template_name||''), ...(b.length?{buttons:b}:{})};
 }
 
+// Settings → Voice → "Send recordings as WhatsApp voice notes" (vx_wa_voice_note): only an Ogg/Opus
+// file can be one; anything else still goes as an audio file. Read by Inbox Pro (inbox-pro.js) off
+// the `voice_note` form field; Chatwoot ignores the field.
+export const waVoiceNote=(c, mime)=>vxConfig(c).wa_voice_note&&/^audio\/ogg/.test(String(mime||''));
 async function handleQuoteSend(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
@@ -6732,7 +6736,7 @@ async function handleQuoteSend(request, env){
     const access=await chatSendCheckAndClaim(env, c, payload, {leadId:form.get('lead_id'), convId:conv_id});
     if(!access.ok) return json({error:access.error}, 403);
   }
-  const sent=await chatSendFileWithRecovery(env, c, payload.cid, {convId:conv_id, leadId:form.get('lead_id'), file, caption, voice:form.get('kind')==='voice', inboxId:String(form.get('inbox_id')||'')});
+  const sent=await chatSendFileWithRecovery(env, c, payload.cid, {convId:conv_id, leadId:form.get('lead_id'), file, caption, voice:form.get('kind')==='voice'&&waVoiceNote(c, file.type), inboxId:String(form.get('inbox_id')||'')});
   if(claim) await kmcDocDone(env, claim.id, sent.ok?'':sent.error?.message||'not sent').catch(()=>{});
   if(!sent.ok) return json({error:sent.error.message, detail:sent.error.detail}, sent.error.status||502);
   const data=sent.data;
@@ -6801,14 +6805,15 @@ async function handleInvoicePublic(request, env, token){
 // (upload + send) from the number the customer wrote to. A Leadvyne-direct conversation answers
 // for itself (Inbox Pro, with its own Chatwoot fallback). Every refusal carries `detail`.
 //   → {ok:true, via, data, fallback_reason?} | {ok:false, error}
-function chatwootFileForm(file, caption){
+function chatwootFileForm(file, caption, voice=false){
   const fd=new FormData();
   fd.append('message_type','outgoing'); fd.append('private','false'); fd.append('content', caption||'');
   fd.append('attachments[]', file, file.name||'quotation.pdf');
+  if(voice) fd.append('voice_note','true');
   return fd;
 }
-async function chatwootPostFile(c, convId, file, caption){
-  try{ return await fetchWithTimeout(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:chatwootFileForm(file, caption)}, 60000); }
+async function chatwootPostFile(c, convId, file, caption, voice=false){
+  try{ return await fetchWithTimeout(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:chatwootFileForm(file, caption, voice)}, 60000); }
   catch(e){ return new Response(JSON.stringify({error:e?.name==='AbortError'?'Chatwoot did not answer in time':'Chatwoot unreachable'}), {status:504}); }
 }
 export async function chatSendFileWithRecovery(env, c, clientId, args){
@@ -6841,7 +6846,7 @@ async function chatSendFileInner(env, c, clientId, {convId, leadId, file, captio
   const route=await chatOpenRoute(env, c, clientId, leadId, convId);
   if(route){
     if(route.conv){
-      const r=await chatwootPostFile(c, route.conv, file, caption);
+      const r=await chatwootPostFile(c, route.conv, file, caption, voice);
       if(r.ok){
         const data=await r.json().catch(()=>({}));
         await WINDOW_GUARD_DEPS.saveConv(env, leadId, String(route.conv));
@@ -6857,7 +6862,7 @@ async function chatSendFileInner(env, c, clientId, {convId, leadId, file, captio
     }
     if(sent.error) return {ok:false, error:sent.error};
   }
-  let r=await chatwootPostFile(c, convId, file, caption);
+  let r=await chatwootPostFile(c, convId, file, caption, voice);
   if(r.ok){
     const data=await r.json().catch(()=>({}));
     return {ok:true, via:data?.via==='chatwoot_fallback'?'chatwoot_fallback':(ipIsDirectConvId(convId)?'whatsapp':'chatwoot'), data, ...(data?.fallback_reason?{fallback_reason:data.fallback_reason}:{})};
@@ -6875,7 +6880,7 @@ async function chatSendFileInner(env, c, clientId, {convId, leadId, file, captio
   if(gone&&lead){
     const fresh=await chatwootCurrentConversationFor(c, lead, convId);
     if(fresh){
-      r=await chatwootPostFile(c, fresh, file, caption);
+      r=await chatwootPostFile(c, fresh, file, caption, voice);
       if(r.ok){
         const data=await r.json().catch(()=>({}));
         await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(lead.Id), ConversationID:String(fresh)}}).catch(()=>{});
@@ -6923,7 +6928,7 @@ export async function metaDirectSendFile(env, c, clientId, inboxId, phone, file,
   }
   const type=metaFileType(mime);
   const cap=String(caption||'').trim();
-  const sent=await metaDirectSend(env, c, clientId, inboxId, phone, {type, [type]:{id:String(d.id), ...(cap&&type!=='audio'?{caption:cap.slice(0, 1024)}:{}), ...(type==='document'?{filename:String(file?.name||'file').slice(0, 200)}:{})}});
+  const sent=await metaDirectSend(env, c, clientId, inboxId, phone, {type, [type]:{id:String(d.id), ...(voice&&type==='audio'?{voice:true}:{}), ...(cap&&type!=='audio'?{caption:cap.slice(0, 1024)}:{}), ...(type==='document'?{filename:String(file?.name||'file').slice(0, 200)}:{})}});
   if(sent.ok&&cap&&type==='audio') await metaDirectSend(env, c, clientId, inboxId, phone, {type:'text', text:{body:cap}}).catch(()=>null);
   return {...sent, media_id:String(d.id), type};
 }
@@ -10634,6 +10639,7 @@ async function sendFollowupLadderStep(env, c, lead, step, stepCfg, opts={}){
           vfd.append('content', engineExtractLinkPriceCaption(sentText));
           vfd.append('message_type','outgoing'); vfd.append('private','false');
           vfd.append('attachments[]', new Blob([audioBuf], {type:'audio/ogg; codecs=opus'}), 'followup.ogg');
+          if(waVoiceNote(c, 'audio/ogg')) vfd.append('voice_note','true');
           const vr=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:vfd});
           sentViaVoice=vr.ok;
           if(vr.ok) providerMessageId='cw:'+((await vr.json()).id||'');
@@ -39588,6 +39594,7 @@ async function engineSendChatwootAudioReply(env, c, clientId, convId, audioBuf, 
     const fd=new FormData();
     fd.append('content', trimmed); fd.append('message_type','outgoing'); fd.append('private','false');
     fd.append('attachments[]', blob, 'reply.ogg');
+    if(waVoiceNote(c, blob.type)) fd.append('voice_note','true');
     const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:fd});
     if(!r.ok){
       const errBody=await r.text().catch(()=>'');
@@ -40211,7 +40218,7 @@ async function handleVoiceSettingsGet(request, env){
   await voiceKeyAttach(env, c);
   const cfg=vxConfig(c);
   return json({client_key_configured:!!String(c.sarvam_api_key||'').trim(), worker_fallback_available:!!env.SARVAM_API_KEY,
-    brand_key_configured:!!String(c.elevenlabs_api_key||'').trim(), staff_voice:cfg.staff_voice&&engineVxCanSpeak(c,cfg),
+    brand_key_configured:!!String(c.elevenlabs_api_key||'').trim(), staff_voice:cfg.staff_voice&&engineVxCanSpeak(c,cfg), wa_voice_note:cfg.wa_voice_note,
     voice_store:env.VOICE_CACHE?'r2':'edge', free_voices_available:!!(env.MARKETING_RENDER_WEBHOOK_URL&&env.MARKETING_RENDER_WEBHOOK_SECRET)});
 }
 

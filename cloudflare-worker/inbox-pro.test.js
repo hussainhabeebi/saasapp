@@ -948,6 +948,22 @@ describe('direct send failures: self-heal, Chatwoot fallback, alert', ()=>{
     assert.equal(await ipSendAlert(env, CID), null);
   });
 
+  test('voice_note marks an Ogg recording as a WhatsApp voice note; without it, or for mp3, it stays an audio file', async ()=>{
+    await enable();
+    const sent=[];
+    graph=async (url, init)=>{ if(/\/messages$/.test(String(url))) sent.push(JSON.parse(init.body)); return Response.json({id:'MEDIA9', messages:[{id:'wamid.v'+sent.length}]}); };
+    const conv=await ipConvFor(env, CID, '919999988888');
+    const post=async (type, flag)=>{
+      const fd=new FormData(); fd.append('message_type', 'outgoing'); fd.append('private', 'false'); fd.append('content', '');
+      fd.append('attachments[]', new File([new Uint8Array([1, 2, 3])], 'voice', {type}));
+      if(flag) fd.append('voice_note', 'true');
+      const r=await fetch(`https://cw.example.com/api/v1/accounts/3/conversations/${conv.conv_id}/messages`, {method:'POST', body:fd});
+      assert.equal(r.status, 200);
+    };
+    await post('audio/ogg', true); await post('audio/ogg; codecs=opus', true); await post('audio/ogg', false); await post('audio/mpeg', true);
+    assert.deepEqual(sent.map(x=>x.audio.voice), [true, true, undefined, undefined]);
+  });
+
   test('a voice note whose upload is refused falls back with the file', async ()=>{
     await enable();
     graph=async ()=>Response.json(STALE, {status:400});
