@@ -21,7 +21,7 @@ async function schema(env){
 async function locked(env,cid){ try{ return day((await env.DB.prepare(`SELECT lock_date FROM acc_settings WHERE client_id=?`).bind(cid).first())?.lock_date); }catch(e){ return ''; } }
 const note=(env,cid,trip,id,action,detail,by)=>env.DB.prepare(`INSERT INTO tf_audit (client_id, trip_id, entity, entity_id, action, detail, by, at) VALUES (?,?,'money',?,?,?,?,?)`).bind(cid,trip,id,action,detail,by,now()).run();
 
-export async function kmcAccPost(env,c,cid,paymentId,by,{nccLatest,currency}={}){
+export async function kmcAccPost(env,c,cid,paymentId,by,{nccLatest,currency,sync=true}={}){
   let claimed=false;
   try{
     if(!tfOn(c)) return no('off','');
@@ -29,7 +29,7 @@ export async function kmcAccPost(env,c,cid,paymentId,by,{nccLatest,currency}={})
     const x=await env.DB.prepare(`SELECT y.*, p.name, p.phone, p.booking_no, d.depart_date FROM kmc_payments y JOIN kmc_passengers p ON p.id=y.passenger_id JOIN kmc_departures d ON d.id=p.departure_id WHERE y.client_id=? AND y.id=?`).bind(cid,paymentId).first();
     if(!x||x.status!=='verified') return no('not_verified','');
     const ph=tail(x.phone); if(!ph) return no('no_phone','Not added to Trip Accounts: this passenger has no phone number to find the booking by.');
-    await tfSyncFromCopy(env,cid,c,nccLatest,{force:true});
+    if(sync) await tfSyncFromCopy(env,cid,c,nccLatest,{force:true});
     let hits=((await env.DB.prepare(`SELECT trip_id, name, phone, closed_at FROM tf_trips WHERE client_id=? AND depart_date=? AND status<>'cancelled'`).bind(cid,x.depart_date||'-').all()).results||[]).filter(t=>tail(t.phone)===ph);
     if(hits.length>1) hits=hits.filter(t=>key(t.name)===key(x.name));
     if(hits.length!==1) return no('no_trip','Not added to Trip Accounts: no single booking there has this phone number and departure date.');
@@ -38,6 +38,12 @@ export async function kmcAccPost(env,c,cid,paymentId,by,{nccLatest,currency}={})
     const lock=await locked(env,cid); if(lock&&x.paid_on<=lock) return no('locked',`Not added to Trip Accounts: the books are locked up to ${lock}.`);
     const cur=(await accountCurrency(env,cid,c,(await tfLoadSettings(env,cid)).currency)).currency;
     if(currency&&cur&&cur!==currency) return no('currency',`Not added to Trip Accounts: it is kept in ${cur}, the ledger in ${currency}.`);
+    // One payment for several passengers (kmc-many.js) that staff already typed in here as one receipt.
+    const whole=x.ref_key&&await env.DB.prepare(`SELECT SUM(y.amount) AS total, COUNT(*) AS n FROM kmc_payment_splits a JOIN kmc_payment_splits b ON b.client_id=a.client_id AND b.split_no=a.split_no JOIN kmc_payments y ON y.id=b.payment_id AND y.status<>'reversed' WHERE a.client_id=? AND a.payment_id=?`).bind(cid,x.id).first();
+    if(whole?.n>1){
+      const typed=((await env.DB.prepare(`SELECT no, ref FROM tf_money WHERE client_id=? AND trip_id=? AND kind='receipt' AND status='posted' AND amount=?`).bind(cid,t.trip_id,m2(whole.total)).all()).results||[]).find(m=>key(m.ref)===key(x.reference));
+      if(typed) return no('joint',`Not added to Trip Accounts: receipt ${typed.no} there already holds the whole payment.`);
+    }
     // The claim makes sure one payment is posted once, even if two requests arrive together.
     claimed=!!(await env.DB.prepare(`INSERT OR IGNORE INTO kmc_acc_links (client_id, payment_id, trip_id, at) VALUES (?,?,?,?)`).bind(cid,x.id,t.trip_id,now()).run()).meta.changes;
     if(!claimed) return {ok:true,already:true};

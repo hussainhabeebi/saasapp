@@ -27,7 +27,8 @@
      POST /kmc/passengers/delete {id, reason?}  only without live payments    admin
      POST /kmc/payments {passenger_id | group_id, instalment, amount, paid_on, method, reference, received_by, notes,
                          verify?, confirm_duplicate?, confirm_overpay?}      admin/accounts
-     POST /kmc/payments/verify {id}                                          admin/accounts
+     Several passengers at once (one payment split between them, one change for all): kmc-many.js
+     POST /kmc/payments/verify {id | split_no}                                       admin/accounts
      POST /kmc/payments/reverse {id, reason}                                 admin
      POST /kmc/payments/correct {id, instalment, amount, paid_on, method, reference, received_by, notes, reason}
                            waiting: changed in place (admin/accounts) · verified: reversed + entered again (admin)
@@ -43,7 +44,8 @@ import {kmcCrmRoute, kmcCrmSchema, kmcPassengerTraveller, kmcTravellerRename, km
 import {kmcRecipient, kmcSendPdf, kmcQuoteRoute, kmcItinerarySend, kmcPolicyCheck, KMC_POLICY_MAX} from './kmc-docs.js';
 import {kmcTemplatesRoute} from './kmc-templates.js';
 import {kmcAccPost, kmcAccUndo} from './kmc-link.js';
-import {KMC_GROUP_DDL, kmcMoney, kmcGroupRoute, kmcGroupReceipt, kmcSeats, kmcPaymentUndo, kmcCancelPassenger} from './kmc-groups.js';
+import {KMC_GROUP_DDL, kmcTake, kmcMoney, kmcGroupRoute, kmcGroupReceipt, kmcSeats, kmcPaymentUndo, kmcCancelPassenger} from './kmc-groups.js';
+import {KMC_MANY_DDL, kmcManyRoute, kmcSplitMove} from './kmc-many.js';
 
 const nowIso=()=>new Date().toISOString();
 const clip=(v,n=200)=>String(v??'').replace(/[\r\n]+/g,' ').trim().slice(0,n);
@@ -188,6 +190,7 @@ const DDL=[
   `CREATE TABLE IF NOT EXISTS kmc_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, entity TEXT, entity_id INTEGER, action TEXT, detail TEXT, by TEXT, at TEXT)`,
   `CREATE INDEX IF NOT EXISTS kmc_audit_ent ON kmc_audit (client_id, entity, entity_id)`,
   ...KMC_GROUP_DDL,
+  ...KMC_MANY_DDL,
 ];
 const _ready=new WeakMap();
 export async function kmcEnsureSchema(env){
@@ -215,7 +218,7 @@ async function loadAll(env,cid){
     q(`SELECT * FROM kmc_trips WHERE client_id=? ORDER BY id`),
     q(`SELECT * FROM kmc_departures WHERE client_id=? ORDER BY depart_date, id`),
     q(`SELECT p.*, m.group_id, COALESCE(m.named,1) AS named, m.at AS member_at FROM kmc_passengers p LEFT JOIN kmc_group_members m ON m.passenger_id=p.id WHERE p.client_id=? ORDER BY p.id`),
-    q(`SELECT y.*, g.group_id FROM kmc_payments y LEFT JOIN kmc_group_payments g ON g.payment_id=y.id WHERE y.client_id=? ORDER BY y.id`),
+    q(`SELECT y.*, g.group_id, s.split_no, s.pax AS split_pax, s.paid_by FROM kmc_payments y LEFT JOIN kmc_group_payments g ON g.payment_id=y.id LEFT JOIN kmc_payment_splits s ON s.payment_id=y.id WHERE y.client_id=? ORDER BY y.id`),
     q(`SELECT * FROM kmc_expenses WHERE client_id=? ORDER BY spent_on, id`),
     q(`SELECT * FROM kmc_groups WHERE client_id=? ORDER BY id`),
     q(`SELECT * FROM kmc_moves WHERE client_id=? ORDER BY id`),
@@ -250,14 +253,13 @@ async function loadReceipt(env,cid,id,settings){
   const previous=pays.filter(y=>y.status==='verified'&&ord(y)<ord(x)).sort((a,b)=>ord(a)<ord(b)?-1:1).map(y=>({receipt_no:y.receipt_no,paid_on:y.paid_on,amount:m2(y.amount),label:label(y.instalment)}));
   const all=await loadAll(env,cid), tagged=all.payments.find(y=>y.id===x.id)||x;
   const fig=kmcGroupReceipt(all,tagged,all.passengers.find(q=>q.id===p.id)||p,settings.instalments,label)||kmcReceiptFigures(x,p,pays);
-  return {receipt:{receipt_no:x.receipt_no, issued_at:x.verified_at, payment:x, instalment_label:label(x.instalment), passenger:p, traveller_no:await kmcPassengerTraveller(env,cid,p), departure:d, trip:t,
+  return {receipt:{receipt_no:x.receipt_no, issued_at:x.verified_at, payment:x, instalment_label:label(x.instalment), passenger:p, traveller_no:await kmcPassengerTraveller(env,cid,p), departure:d, trip:t, joint:tagged.split_no?{no:tagged.split_no, pax:tagged.split_pax, paid_by:tagged.paid_by||''}:null,
     previous, previous_total:m2(fig.cumulative-fig.amount), ...fig}, settings:{...settings,roles:undefined}};
 }
 
-// One payment as typed, checked. `old` = the payment being corrected: it doesn't count against itself.
-async function checkPayment(env,cid,settings,p,body,old=null,group_id=0){
-  const amount=Number(body.amount), skip=old?.id||0;
-  if(!isFinite(amount)||m2(amount)<=0) throw err(400,'Amount must be a number above 0.');
+// How and when it was paid, checked. The other payments that came in with `old` (kmc-many.js) share its reference.
+async function checkDetails(env,cid,settings,body,old=null){
+  const skip=old?.id||0;
   if(!settings.instalments.some(i=>i.key===body.instalment)&&body.instalment!==old?.instalment) throw err(400,'Choose the instalment this payment is for.');
   if(!isDay(body.paid_on)) throw err(400,'Give the payment date.');
   if(body.paid_on>new Date(Date.now()+86400e3).toISOString().slice(0,10)) throw err(400,'Payment date is in the future.');
@@ -265,9 +267,17 @@ async function checkPayment(env,cid,settings,p,body,old=null,group_id=0){
   const reference=clip(body.reference,80), ref_key=kmcRef(reference);
   if(method_.toLowerCase()!=='cash'&&!ref_key) throw err(400,'Give the transaction / reference number (only cash can be without one).');
   if(ref_key){
-    const dup=await env.DB.prepare(`SELECT p.id, p.receipt_no, x.name FROM kmc_payments p LEFT JOIN kmc_passengers x ON x.id=p.passenger_id WHERE p.client_id=? AND p.ref_key=? AND p.status<>'reversed' AND p.id<>?`).bind(cid,ref_key,skip).first();
+    const dup=await env.DB.prepare(`SELECT p.id, p.receipt_no, x.name FROM kmc_payments p LEFT JOIN kmc_passengers x ON x.id=p.passenger_id WHERE p.client_id=? AND p.ref_key=? AND p.status<>'reversed' AND p.id<>?
+      AND NOT EXISTS (SELECT 1 FROM kmc_payment_splits a JOIN kmc_payment_splits b ON b.client_id=a.client_id AND b.split_no=a.split_no WHERE a.payment_id=p.id AND b.payment_id=?)`).bind(cid,ref_key,skip,skip).first();
     if(dup) throw err(409,`Reference ${reference} is already recorded${dup.name?' for '+dup.name:''}${dup.receipt_no?' (receipt '+dup.receipt_no+')':''}. The same transaction can't be entered twice.`,'duplicate_reference');
   }
+  return {method_,reference,ref_key};
+}
+// One payment as typed, checked. `old` = the payment being corrected: it doesn't count against itself.
+async function checkPayment(env,cid,settings,p,body,old=null,group_id=0){
+  const amount=Number(body.amount), skip=old?.id||0;
+  if(!isFinite(amount)||m2(amount)<=0) throw err(400,'Amount must be a number above 0.');
+  const {method_,reference,ref_key}=await checkDetails(env,cid,settings,body,old);
   const same=await env.DB.prepare(`SELECT id FROM kmc_payments WHERE client_id=? AND passenger_id=? AND instalment=? AND amount=? AND paid_on=? AND status<>'reversed' AND id<>?`).bind(cid,p.id,body.instalment,m2(amount),body.paid_on,skip).first();
   if(same&&!body.confirm_duplicate) throw err(409,'A payment with the same amount, date and instalment is already recorded for this passenger. Save again only if this is a separate payment.','possible_duplicate');
   const all=await loadAll(env,cid), money=kmcMoney({...all, payments:all.payments.filter(x=>x.id!==skip)},settings.instalments), s=group_id?money.groups[group_id]:money.passengers[p.id];
@@ -294,10 +304,13 @@ export async function handleKmc(request, env, {requireSession, getClient, json, 
     const need=k=>{ if(!can[k]) throw err(403,'Your KMC role does not allow this. Ask the account admin.'); };
     const by=email;
     // Trip Accounts follows the ledger (kmc-link.js).
-    const post=id=>kmcAccPost(env,c,cid,id,by,{nccLatest,currency:settings.currency}), undo=(id,why)=>kmcAccUndo(env,c,cid,id,by,why);
+    const post=(id,x)=>kmcAccPost(env,c,cid,id,by,{nccLatest,currency:settings.currency,...x}), undo=(id,why)=>kmcAccUndo(env,c,cid,id,by,why);
     if(crm){ const r=await kmcCrmRoute({env,c,cid,path,method,body,url,email,role,json,deps:crm})||await kmcTemplatesRoute({env,c,cid,path,method,body,need,json,deps:crm}); if(r) return r; }
 
-    const grp=await kmcGroupRoute({env,cid,path,method,body,need,by,settings,json,load:()=>loadAll(env,cid),audit:(ent,id,act,d)=>audit(env,cid,ent,id,act,d,by)}); if(grp) return grp;
+    // Several payments of one transaction: the trips are refreshed for the first one only.
+    const postAll=async ids=>{ const out=[]; for(const [i,id] of ids.entries()) out.push(await post(id,{sync:!i})); return out; };
+    const ctx={env,cid,path,method,body,need,by,settings,json,load:()=>loadAll(env,cid),audit:(ent,id,act,d)=>audit(env,cid,ent,id,act,d,by)};
+    const grp=await kmcGroupRoute(ctx)||await kmcManyRoute({...ctx,can,checkDetails:b=>checkDetails(env,cid,settings,b),post:postAll}); if(grp) return grp;
 
     if(path==='/me'&&method==='GET') return json({role, can, email, settings:role==='admin'?settings:{...settings, roles:undefined}});
 
@@ -448,6 +461,16 @@ export async function handleKmc(request, env, {requireSession, getClient, json, 
     }
     if(path==='/payments/verify'&&method==='POST'){
       need('verify');
+      // One transaction in the bank: everything recorded from it is verified together.
+      if(body.split_no){
+        const L=((await env.DB.prepare(`SELECT y.id FROM kmc_payments y JOIN kmc_payment_splits s ON s.payment_id=y.id WHERE s.client_id=? AND s.split_no=? AND y.status='pending' ORDER BY y.id`).bind(cid,String(body.split_no)).all()).results)||[];
+        if(!L.length) throw err(400,'Nothing of this payment is waiting for verification.');
+        const nos=await kmcTake(env,cid,'receipt',settings.receipt_prefix,L.length), t=nowIso();
+        const r=await env.DB.batch(L.map((x,i)=>env.DB.prepare(`UPDATE kmc_payments SET status='verified', receipt_no=?, verified_by=?, verified_at=? WHERE client_id=? AND id=? AND status='pending'`).bind(nos[i],by,t,cid,x.id)));
+        const done=L.map((x,i)=>({id:x.id,receipt_no:nos[i]})).filter((_,i)=>r[i].meta.changes); if(!done.length) throw err(409,'Someone else changed this payment — refresh.');
+        for(const x of done) await audit(env,cid,'payment',x.id,'verify',{receipt_no:x.receipt_no,joint:String(body.split_no)},by);
+        return json({ok:true, payments:done, accounts:await postAll(done.map(x=>x.id))});
+      }
       const x=await env.DB.prepare(`SELECT * FROM kmc_payments WHERE client_id=? AND id=?`).bind(cid,Number(body.id)).first();
       if(!x) throw err(404,'Payment not found');
       if(x.status==='pending'&&await env.DB.prepare(`SELECT 1 AS y FROM kmc_group_payments g WHERE g.payment_id=?1 AND NOT EXISTS (SELECT 1 FROM kmc_group_members m JOIN kmc_passengers q ON q.id=m.passenger_id WHERE m.group_id=g.group_id AND q.status='active')`).bind(x.id).first())
@@ -499,6 +522,7 @@ export async function handleKmc(request, env, {requireSession, getClient, json, 
         env.DB.prepare(`INSERT INTO kmc_payments (client_id, passenger_id, instalment, amount, paid_on, method, reference, ref_key, received_by, notes, status, receipt_no, verified_by, verified_at, created_at, created_by)
           SELECT ?,?,?,?,?,?,?,?,?,?,'verified',?,?,?,?,? WHERE EXISTS (SELECT 1 FROM kmc_payments WHERE client_id=? AND id=? AND reverse_reason=?)`)
           .bind(cid,p.id,next.instalment,amount,next.paid_on,method_,reference,ref_key||null,next.received_by,next.notes,receipt_no,by,t,t,by,cid,x.id,why),
+        kmcSplitMove(env,cid,x.id,receipt_no),
         // A group payment stays the group's, and what cancelled passengers took from it moves along.
         ...(g?[env.DB.prepare(`INSERT INTO kmc_group_payments (payment_id, client_id, group_id) SELECT id, client_id, ? FROM kmc_payments WHERE client_id=? AND receipt_no=?`).bind(g.group_id,cid,receipt_no),
           env.DB.prepare(`UPDATE kmc_moves SET payment_id=(SELECT id FROM kmc_payments WHERE client_id=?1 AND receipt_no=?2) WHERE client_id=?1 AND payment_id=?3 AND kind='share' AND status='active' AND EXISTS (SELECT 1 FROM kmc_payments WHERE client_id=?1 AND receipt_no=?2)`).bind(cid,receipt_no,x.id)]:[])]);
