@@ -26,6 +26,8 @@
 //                        vx_brand_voice_id, model vx_brand_model; key saved in Settings → Voice)
 //   vx_staff_voice       Chats → ▾ next to Send → "Send as voice note": the team types, the
 //                        customer gets a voice note
+//   vx_wa_voice_note     recordings from Chats and the bot's voice replies on a Leadvyne-direct number
+//                        arrive as WhatsApp voice notes (mic, waveform), not as audio files
 //   vx_summary_more_langs the end-of-chat voice summary also for Tamil, Telugu, Kannada, Bengali,
 //                        Gujarati, Marathi, Punjabi, Odia and English (Sarvam voice)
 //   vx_intro_voice       text chats too: the first reply to a new customer also goes as a voice note
@@ -34,7 +36,7 @@
 
 export const VX_TOGGLES=['vx_voice_choice','vx_speak_prices','vx_pronounce','vx_typing','vx_shared_cache','vx_free_backup',
   'vx_match_length','vx_mixed_lang','vx_fast_chunks','vx_brand_voice','vx_staff_voice','vx_summary_more_langs',
-  'vx_intro_voice','vx_outro_voice','vx_text_voice_only'];
+  'vx_intro_voice','vx_outro_voice','vx_text_voice_only','vx_wa_voice_note'];
 
 // Sarvam bulbul speakers offered in the picker. Any other name can be typed in; if Sarvam does not
 // know it, engineSarvamTts's retry drops it and Sarvam's default voice is used.

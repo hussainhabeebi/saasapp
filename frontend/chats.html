@@ -2449,6 +2449,8 @@ function seekPlayer(vp,e){if(player.dataset.src!==vp.dataset.src){togglePlay(vp)
 // hands-free and then pause / preview / delete / send. Browsers record webm (Chrome), mp4 (Safari)
 // or ogg/opus (Firefox); WhatsApp only takes ogg/opus, mp3, aac/m4a and amr, so anything that
 // isn't already ogg/opus is transcoded to mp3 in the browser before it goes to /quote/send.
+// WhatsApp shows an mp3 as an audio file, not a voice note: with Settings → Voice → "Send recordings
+// as WhatsApp voice notes" on (waVoice), voice-ogg.js makes ogg/opus instead (mp3 if that fails).
 let rec=null,hold=null,suppressClick=false;
 const MAX_REC_MS=15*60*1000;
 function wireActionButton(){
@@ -2470,11 +2472,11 @@ async function startRecording(){
  const r=rec={lead:current,acc:0,since:0,paused:false,chunks:[],levels:[],cancelled:false};
  showRecUI(true);
  let stream;
- try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}})}
+ try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,...(waVoice?{channelCount:1}:{})}})}
  catch(e){if(rec===r){rec=null;showRecUI(false)}hold=null;$('actionBtn')?.classList.remove('holding');toast(e?.name==='NotAllowedError'?'Allow microphone access to record voice messages':'No microphone found');return}
  if(r.cancelled||rec!==r){stream.getTracks().forEach(t=>t.stop());return}
  const mime=['audio/ogg;codecs=opus','audio/webm;codecs=opus','audio/mp4','audio/webm'].find(t=>MediaRecorder.isTypeSupported?.(t))||'';
- let mr;try{mr=new MediaRecorder(stream,mime?{mimeType:mime,audioBitsPerSecond:64000}:undefined)}catch{mr=new MediaRecorder(stream)}
+ let mr;try{mr=new MediaRecorder(stream,mime?{mimeType:mime,audioBitsPerSecond:waVoice?32000:64000}:undefined)}catch{mr=new MediaRecorder(stream)}
  mr.ondataavailable=e=>{if(e.data&&e.data.size)r.chunks.push(e.data)};
  mr.start(250);
  Object.assign(r,{stream,mr,mime:mr.mimeType||mime,since:Date.now()});
@@ -2509,9 +2511,12 @@ async function finishRecording(){
 async function encodeVoice(blob){
  const stamp=new Date().toISOString().slice(0,19).replace(/[:T]/g,'-');
  if(/ogg/.test(blob.type))return new File([blob],`voice-${stamp}.ogg`,{type:'audio/ogg'});
+ if(waVoice)try{await loadVoiceOgg();return new File([await LVVoiceOgg.convert(blob)],`voice-${stamp}.ogg`,{type:'audio/ogg'})}catch(e){console.warn('[voice] sent as mp3:',e.message)}
  try{return new File([await toMp3(blob)],`voice-${stamp}.mp3`,{type:'audio/mpeg'})}
  catch(e){const ext=/mp4/.test(blob.type)?'m4a':'webm';return new File([blob],`voice-${stamp}.${ext}`,{type:blob.type||'audio/webm'})}
 }
+let voiceOggLoading=null;
+function loadVoiceOgg(){if(window.LVVoiceOgg)return Promise.resolve();return voiceOggLoading||(voiceOggLoading=new Promise((res,rej)=>{const s=document.createElement('script');s.src='voice-ogg.js?v=1';s.onload=res;s.onerror=()=>{voiceOggLoading=null;rej(new Error('voice converter unavailable'))};document.head.appendChild(s)}))}
 let lameLoading=null;
 function loadLame(){if(window.lamejs)return Promise.resolve();return lameLoading||(lameLoading=new Promise((res,rej)=>{const s=document.createElement('script');s.src='vendor/lamejs/lame.min.js';s.onload=res;s.onerror=()=>{lameLoading=null;rej(new Error('mp3 encoder unavailable'))};document.head.appendChild(s)}))}
 async function toMp3(blob){
@@ -2752,8 +2757,8 @@ async function rowAct(id,op,args={}){quickAct(op,args,[id],'Done','Could not upd
 function openSendMore(btn){openDd(btn,`<button onclick="closeDd();sendMessage()">Send</button><button onclick="closeDd();sendAndResolve()">Send &amp; resolve <small style="margin-left:auto;color:var(--muted)">Ctrl+Enter</small></button>${staffVoice?'<button onclick="closeDd();sendAsVoice()">🔊 Send as voice note</button>':''}<hr><div class="hint">Schedule for later</div><div class="fb-row"><input type="datetime-local" id="schedAt"><button onclick="scheduleDraft()">Schedule</button></div><div class="hint">Sent within 15 minutes of the time you pick.</div>`);const t=new Date(Date.now()+86400e3);t.setHours(9,0,0,0);const v=new Date(t-t.getTimezoneOffset()*60000).toISOString().slice(0,16);$('schedAt').value=v}
 // Settings → Voice → 🎛️ "Team can send typed messages as voice notes" (worker POST /voice/synthesize):
 // the typed message becomes a voice note in the bot's voice and goes out like a recorded one.
-let staffVoice=false;
-async function loadStaffVoice(){try{staffVoice=!!(await apiJson(WORKER+'/voice/settings')).staff_voice}catch{staffVoice=false}}
+let staffVoice=false,waVoice=false;
+async function loadStaffVoice(){try{const v=await apiJson(WORKER+'/voice/settings');staffVoice=!!v.staff_voice;waVoice=!!v.wa_voice_note}catch{staffVoice=waVoice=false}}
 async function sendAsVoice(){
  const lead=current,box=$('msg');const text=(box?.value||'').trim();
  if(!lead||!text){toast('Type the message first');return}

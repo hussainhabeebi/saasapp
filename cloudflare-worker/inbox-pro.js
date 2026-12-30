@@ -589,7 +589,9 @@ async function ipSendFromChatwootBody(env, deps, c, conv, body){
     if(bucket&&mediaId) await bucket.put(`inbox-pro/${cid}/${String(mediaId).replace(/[^A-Za-z0-9_-]/g,'')}`, await f.arrayBuffer(), {httpMetadata:{contentType:mime}}).catch(()=>{});
     const t=GRAPH_MEDIA_TYPE(mime);
     const caption=i===0&&t!=='audio'?String(body.content||'').trim():'';
-    sends.push({payload:{type:t, [t]:{id:mediaId, ...(caption?{caption:clip(caption, 1024)}:{}), ...(t==='document'?{filename:clip(f.name||'file', 200)}:{})}},
+    // voice_note: set by worker.js when the account sends voice notes as WhatsApp ones (vx_wa_voice_note).
+    const voice=String(body.voice_note||'')==='true'&&/^audio\/ogg/.test(mime);
+    sends.push({payload:{type:t, [t]:{id:mediaId, ...(voice?{voice:true}:{}), ...(caption?{caption:clip(caption, 1024)}:{}), ...(t==='document'?{filename:clip(f.name||'file', 200)}:{})}},
       kind:t==='audio'?'audio':t, content:caption, media:{id:mediaId, type:t, mime, filename:f.name||''}});
   }
   if(!files.length||(files.length&&GRAPH_MEDIA_TYPE(files[0].type||'')==='audio'&&String(body.content||'').trim())){

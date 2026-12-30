@@ -3,7 +3,7 @@
 // New signups survive a failed NocoDB create: the real reason is logged, a retry never duplicates.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { chatSendWithRecovery, chatSendFileWithRecovery, provisionNewClientRecord, _resetNcHealth } from './worker.js';
+import { waVoiceNote, chatSendWithRecovery, chatSendFileWithRecovery, provisionNewClientRecord, _resetNcHealth } from './worker.js';
 
 const env={NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'nc'};
 const c={Id:7, chatwoot_base:'https://cw.test', chatwoot_account_id:'95', chatwoot_token:'tok',
@@ -188,7 +188,14 @@ test('a voice note: Chatwoot conversation gone, none other → uploaded and sent
   assert.equal(r.ok, true); assert.equal(r.via, 'whatsapp');
   assert.ok(calls.some(x=>x.url==='https://graph.facebook.com/v18.0/PH1/media'));
   const m=calls.find(x=>x.url.endsWith('/PH1/messages'));
-  assert.deepEqual(JSON.parse(m.body), {messaging_product:'whatsapp', to:'919876543210', type:'audio', audio:{id:'MEDIA1'}});
+  assert.deepEqual(JSON.parse(m.body), {messaging_product:'whatsapp', to:'919876543210', type:'audio', audio:{id:'MEDIA1', voice:true}});
+});
+
+test('voice notes are WhatsApp ones only with the switch on, and only for Ogg', ()=>{
+  const on={bot_config:JSON.stringify({vx_wa_voice_note:true})};
+  assert.equal(waVoiceNote(on, 'audio/ogg'), true);
+  assert.equal(waVoiceNote(on, 'audio/mpeg'), false);
+  assert.equal(waVoiceNote({}, 'audio/ogg'), false);
 });
 
 test('a file to a live conversation goes through Chatwoot as before', async()=>{

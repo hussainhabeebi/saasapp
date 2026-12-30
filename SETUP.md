@@ -5565,7 +5565,7 @@ sub-page in the Settings sub-nav (alongside General/Channels/Integrations — `S
     "customer never gets nothing" principle as the live-reply pipeline.
 
 **Voice options (Settings → 🎙️ Voice → 🎛️ Voice options, `cloudflare-worker/voice-settings.js`).**
-Fifteen optional switches on top of live voice-to-voice replies. Each is a `bot_config` key that is
+Sixteen optional switches on top of live voice-to-voice replies. Each is a `bot_config` key that is
 deleted when off, so an account that never turns one on behaves exactly as before. The rules are
 pure functions in `voice-settings.js` (unit tests: `voice-settings.test.js`); `worker.js` does the
 wiring (`engineVxSynth`, `engineLiveVoiceAudio`, `engineDeliverReply`; tests: `voice-pro.test.js`).
@@ -5583,6 +5583,7 @@ wiring (`engineVxSynth`, `engineLiveVoiceAudio`, `engineDeliverReply`; tests: `v
 | `vx_fast_chunks` | Spoken script over ~180 chars is split at sentence ends into 2–3 parts, made in parallel and sent as 2–3 voice notes. If any part fails, the whole script is tried once as one note. |
 | `vx_brand_voice` (+ `vx_brand_voice_id`, `vx_brand_model`) | ElevenLabs TTS (`output_format=opus_48000_64`) with the client's key, saved write-only via `POST /voice/settings {elevenlabs_api_key}` into D1 `client_voice_keys.elevenlabs_api_key` (column added by `ALTER` on first use). Audio that isn't Ogg is treated as a failure → Sarvam. |
 | `vx_staff_voice` | Chats → ▾ next to Send → "🔊 Send as voice note": `POST /voice/synthesize` returns `audio/ogg`, sent like a recorded voice note. Language from the text's script (else the account language with mixed language on, else English). 500-char limit. |
+| `vx_wa_voice_note` | Real WhatsApp voice notes (mic, waveform) instead of audio files. Chats converts a recording to Ogg/Opus mono at ~32 kbps in the browser (`frontend/voice-ogg.js`: Chrome/Edge's WebM is repackaged, Safari's AAC is re-encoded by `vendor/opus-recorder`; MP3, sent as an audio file, if that fails). `waVoiceNote` in `worker.js` adds `voice_note=true` to the send and Inbox Pro / `metaDirectSendFile` put `voice:true` on the Cloud API message. Also covers bot voice replies and voice follow-ups. Chatwoot-sent numbers ignore it. |
 | `vx_summary_more_langs` | End-of-chat voice summary also for ta/te/kn/bn/gu/mr/pa/or/en, made with the client's own voice setup and sent straight away (ml/hi still use the self-hosted service). |
 | `vx_intro_voice` | Text chats: the first reply to a new lead also goes as a voice note, before the same text. |
 | `vx_outro_voice` | Text chats: the reply to a short goodbye / thank-you (`vxIsClosingMessage`, no "?") also goes as a voice note. |

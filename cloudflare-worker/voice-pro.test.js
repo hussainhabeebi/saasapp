@@ -21,7 +21,7 @@ beforeEach(()=>{
     if(url.startsWith('https://render.test/synthesize-piper-tts')){ piper.push(JSON.parse(init.body)); return new Response(OGG(), {status:200}); }
     if(url.startsWith('https://cw.test') && /\/messages$/.test(url) && method==='POST'){
       const fd=init.body instanceof FormData?init.body:null;
-      if(fd && [...fd.keys()].some(k=>/^attachments/.test(k))) sends.push({kind:'voice', caption:fd.get('content')});
+      if(fd && [...fd.keys()].some(k=>/^attachments/.test(k))) sends.push({kind:'voice', caption:fd.get('content'), wa:fd.get('voice_note')});
       else if(fd && fd.get('content_type')==='input_select') sends.push({kind:'text', body:{content:fd.get('content')}});
       else if(fd) sends.push({kind:'text', body:{content:fd.get('content')}});
       else sends.push({kind:'text', body:JSON.parse(init.body)});
@@ -139,4 +139,10 @@ test('a model that refuses the new options still speaks: speed / number reading 
   assert.ok(!('pace' in r2) && r2.speaker==='karun');
   const r3=engineSarvamTtsRetryBody(r2, 400, 'speaker not found');
   assert.ok(!('speaker' in r3));
+});
+
+test('bot voice replies are marked as WhatsApp voice notes only with the switch on', async()=>{
+  await engineDeliverReply(env, client(), '3', 55, uniq('We are open today'), {mediaType:'voice', langCode:'en'});
+  await engineDeliverReply(env, client({vx_wa_voice_note:true}), '3', 55, uniq('We are open today'), {mediaType:'voice', langCode:'en'});
+  assert.deepEqual(sends.filter(s=>s.kind==='voice').map(s=>s.wa), [null, 'true']);
 });

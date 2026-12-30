@@ -28,7 +28,7 @@ const MESSAGES = [
 ];
 const LEAD = { Id: 7, ClientId: '48', Name: 'Asha', Phone: '919800000000', ConversationID: '55', LastMsgAt: minsAgo(28), ConvHistory: JSON.stringify(MESSAGES) };
 
-async function open(page, { failSends = 0 } = {}) {
+async function open(page, { failSends = 0, waVoice = false } = {}) {
   const calls = { send: [], upload: [] };
   let failures = failSends;
   await page.route('**/*', async (route) => {
@@ -38,6 +38,7 @@ async function open(page, { failSends = 0 } = {}) {
     if (url.pathname.endsWith('/session/me')) return route.fulfill({ json: { email: 'owner@x.test', client: { authentik_email: 'owner@x.test' } } });
     if (/\/nocodb\/api\/v2\/tables\/[^/]+\/records$/.test(url.pathname)) return route.fulfill({ json: { list: [LEAD] } });
     if (url.pathname.endsWith('/chat/messages')) return route.fulfill({ json: { messages: MESSAGES } });
+    if (waVoice && url.pathname.endsWith('/voice/settings')) return route.fulfill({ json: { wa_voice_note: true } });
     if (url.pathname.endsWith('/chat/send')) {
       calls.send.push(req.postDataJSON());
       if (failures-- > 0) return route.fulfill({ status: 502, json: { error: 'HTTP 502' } });
@@ -118,6 +119,17 @@ test('tap the mic to record, then send a voice note', async ({ page }) => {
   expect(calls.upload[0]).toContain('name="kind"\r\n\r\nvoice');
   expect(calls.upload[0]).toMatch(/filename="voice-[^"]+\.(mp3|ogg|webm)"/);
   await expect(page.locator('#thread .bubble.out .vp .vp-mic.voice')).toBeVisible();
+});
+
+test('with "Send recordings as WhatsApp voice notes" on, a recording goes as Ogg/Opus', async ({ page }) => {
+  const calls = await open(page, { waVoice: true });
+  await expect.poll(() => page.evaluate(() => waVoice)).toBe(true);
+  await page.locator('#actionBtn').click();
+  await expect(page.locator('#recTime')).toHaveText('0:02', { timeout: 6000 });
+  await page.locator('#actionBtn').click();
+  await expect.poll(() => calls.upload.length, { timeout: 10000 }).toBe(1);
+  expect(calls.upload[0]).toMatch(/filename="voice-[^"]+\.ogg"\r\nContent-Type: audio\/ogg\r\n\r\nOggS/);
+  expect(calls.upload[0]).toContain('OpusHead');
 });
 
 test('deleting a recording sends nothing', async ({ page }) => {
