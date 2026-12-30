@@ -10608,6 +10608,18 @@ not affected, and switching back to Classic loses nothing.
   corrected on the order. Leave it off for stores that also invoice these orders in Accounting.
 - Recording a return does not change product stock.
 
+### Commerce Inbox: chat owner and order taken by
+
+These are two different people. **Chat owner** (⚙ Filters) is who the chat is assigned to. **Order taken
+by** is who took the order in Orders, and lists those customers' chats whoever owns them. A chat with an
+order shows a 🛍 name for who took it. A teammate without full access still sees only their own chats.
+
+- Store folders (Ordered, Shipped…) count customers from all orders, and fetch exactly their chats
+  (`POST /chats/v2/by-phones`, matched on the last 10 digits).
+- Stores with more orders than the recent page also load a compact list of every order
+  (`GET /ecom/orders/index`), at most every 15 minutes.
+- Search stays inside the filters that are on, and finds a number pasted with spaces, +91 or a leading 0.
+
 ## 🧹 Cleaning management (`cleaning.html`, `cleaning-staff.html`)
 
 For cleaning companies: what staff log becomes the bill. Two ways to use it, on the same data:

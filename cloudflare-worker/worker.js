@@ -16298,6 +16298,28 @@ async function handleEcomList(request, env, kind){
   return json(data, r.status);
 }
 
+// GET /ecom/orders/index?client_id= — every order this person may see, with only what the Commerce
+// Inbox needs (who took it, status, amount, phone). The inbox asks for it only when the store has
+// more orders than the recent page it already loaded. Same access rules as GET /ecom/orders.
+const ECOM_ORDER_INDEX_FIELDS=['Id','order_id','order_date','status','customer_phone','total','currency','payment_method','tracking_url','tracking_number','taken_by','taken_by_name','assigned_to','assigned_to_name'];
+export function ecomOrderIndexRow(o){
+  const out={}; for(const k of ECOM_ORDER_INDEX_FIELDS) if(o?.[k]!==undefined&&o[k]!==null&&o[k]!=='') out[k]=o[k];
+  return out;
+}
+async function handleEcomOrdersIndex(request, env){
+  const clientId=String(new URL(request.url).searchParams.get('client_id')||'');
+  if(!clientId) return json({error:'client_id required'},400);
+  const viewer=await ecomOrderViewer(request, env, clientId);
+  if(viewer.error) return viewer.error;
+  const tableId=await ecomResolveTable(env, clientId, 'orders');
+  if(!tableId) return json({list:[]});
+  const rows=await ecomReadOrderRows(env, tableId, clientId, ECOM_ORDER_INDEX_FIELDS.join(','));
+  if(!rows) return json({error:'Could not read orders — try again in a minute'}, 502);
+  const mine=await ecomVisibleOrders(env, viewer, clientId, rows);
+  if(!mine) return json({error:ECOM_ORDERS_LEADS_DOWN}, 503);
+  return json({list:mine.map(ecomOrderIndexRow)});
+}
+
 async function handleEcomCreate(request, env, kind){
   const body=await request.json().catch(()=>({}));
   const clientId=String(body.client_id||'');
@@ -62321,6 +62343,7 @@ export default {
       else if(url.pathname.startsWith('/ecom/orders/') && (res=await ocHandleRoute(request, env, ECOM_CONFIRM_DEPS, url))){ /* ✅ Confirmed + predicted orders — ecom-confirm.js */ }
       else if(url.pathname.startsWith('/cleaning/') && (res=await clnHandleRoute(request, env, cleaningDeps(ctx), url))){ /* 🧹 Cleaning — cleaning.js */ }
       else if(url.pathname.startsWith('/ecom-crm/') && (res=await ecrmHandleRoute(request, env, ECOM_CRM_DEPS, url))){ /* 🛍️ Ecom CRM skin — ecom-crm.js */ }
+      else if(url.pathname==='/ecom/orders/index' && request.method==='GET'){ res=await handleEcomOrdersIndex(request, env); }
       else if(url.pathname==='/ecom/orders/insights' && request.method==='GET'){ res=await handleEcomOrdersInsights(request, env); }
       else if(url.pathname==='/ecom/orders/session' && request.method==='GET'){ res=await handleEcomOrderSession(request, env); }
       else if(url.pathname==='/ecom/orders/staff-report' && request.method==='GET'){ res=await handleEcomStaffOrderReport(request, env); }

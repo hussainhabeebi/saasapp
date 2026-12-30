@@ -934,6 +934,17 @@ export function chatsV2CompileFilter(filter, acc, nowMs=Date.now()){
 function encCursor(a, b){ return btoa(JSON.stringify([a, b])); }
 function decCursor(s){ try{ const v=JSON.parse(atob(String(s||''))); return Array.isArray(v)?v:null; }catch(e){ return null; } }
 
+// Chats whose number ends in one of these (last 10 digits, as orders and chats are matched). At most
+// 300 numbers a call; sent as one JSON value because D1 allows only 100 bound values.
+export async function chatsV2ByPhones(env, cid, acc, phones){
+  const keys=[...new Set((Array.isArray(phones)?phones:[]).map(p=>String(p??'').replace(/\D/g,'').slice(-10)).filter(k=>k.length>=7))].slice(0,300);
+  if(!keys.length) return [];
+  const s=scopeSql(acc);
+  const {results}=await env.DB.prepare(`SELECT * FROM conversations WHERE client_id=? AND substr(replace(replace(replace(phone,' ',''),'-',''),'+',''),-10) IN (SELECT value FROM json_each(?))${s.sql} ORDER BY last_message_at DESC LIMIT 900`)
+    .bind(Number(cid), JSON.stringify(keys), ...s.vals).all();
+  return results||[];
+}
+
 export async function chatsV2List(env, cid, acc, q){
   const limit=Math.min(Math.max(Number(q.limit)||30, 1), 100);
   const {sql:fs, vals:fv}=filterSql(q, acc);
@@ -942,13 +953,12 @@ export async function chatsV2List(env, cid, acc, q){
   let rows=[];
   if(sort==='newest'){
     // Pinned chats ride on top of the first page only; paging runs over the unpinned ones.
-    if(!cur){
-      const {results}=await env.DB.prepare(`SELECT * FROM conversations WHERE client_id=? AND pinned=1${fs} ORDER BY last_message_at DESC LIMIT 50`).bind(Number(cid), ...fv).all();
-      rows.push(...(results||[]));
-    }
-    const {results}=await env.DB.prepare(`SELECT * FROM conversations WHERE client_id=? AND pinned=0${fs}${cur?' AND (last_message_at<? OR (last_message_at=? AND lead_id<?))':''} ORDER BY last_message_at DESC, lead_id DESC LIMIT ?`)
+    // Both are read at the same time, so a filter change waits for one round trip, not two.
+    const pinnedQ=cur?null:env.DB.prepare(`SELECT * FROM conversations WHERE client_id=? AND pinned=1${fs} ORDER BY last_message_at DESC LIMIT 50`).bind(Number(cid), ...fv).all();
+    const pageQ=env.DB.prepare(`SELECT * FROM conversations WHERE client_id=? AND pinned=0${fs}${cur?' AND (last_message_at<? OR (last_message_at=? AND lead_id<?))':''} ORDER BY last_message_at DESC, lead_id DESC LIMIT ?`)
       .bind(Number(cid), ...fv, ...(cur?[cur[0], cur[0], Number(cur[1])]:[]), limit+1).all();
-    rows.push(...(results||[]));
+    const [pinned, page]=await Promise.all([pinnedQ, pageQ]);
+    rows.push(...(pinned?.results||[]), ...(page?.results||[]));
   }else if(sort==='oldest'){
     const {results}=await env.DB.prepare(`SELECT * FROM conversations WHERE client_id=?${fs}${cur?' AND (last_message_at>? OR (last_message_at=? AND lead_id>?))':''} ORDER BY last_message_at ASC, lead_id ASC LIMIT ?`)
       .bind(Number(cid), ...fv, ...(cur?[cur[0], cur[0], Number(cur[1])]:[]), limit+1).all();
@@ -1560,8 +1570,7 @@ export async function chatsV2HandleRoute(request, env, deps, url, ctx=null){
       return json({version, ...data});
     }
     if(path==='/chats/v2/list'&&method==='GET'){
-      await ensureSynced(env, deps, cid, ctx, {travel:!!board});
-      await wakeSnoozed(env, deps, cid);
+      await Promise.all([ensureSynced(env, deps, cid, ctx, {travel:!!board}), wakeSnoozed(env, deps, cid)]);
       if(qp.updated_since){
         const s=scopeSql(acc);
         const {results}=await env.DB.prepare(`SELECT * FROM conversations WHERE client_id=? AND updated_at>?${s.sql} ORDER BY updated_at ASC LIMIT 500`).bind(cid, String(qp.updated_since), ...s.vals).all();
@@ -1573,6 +1582,12 @@ export async function chatsV2HandleRoute(request, env, deps, url, ctx=null){
     }
     if(path==='/chats/v2/counts'&&method==='GET'){
       return json(await chatsV2Counts(env, cid, acc));
+    }
+    // The chats of a set of phone numbers (Commerce Inbox: "orders taken by Reshma", Shipped…), with
+    // the same access rules as the list. A POST only because the numbers don't fit in a URL.
+    if(path==='/chats/v2/by-phones'&&method==='POST'){
+      const body=await request.json().catch(()=>({}));
+      return json({rows:chatsV2WithBoard(await fillStages(env, deps, cid, await chatsV2ByPhones(env, cid, acc, body?.phones), {travel:!!board}), board)});
     }
     if(path==='/chats/v2/search'&&method==='GET'){
       const q=String(qp.q||'').trim().slice(0,80);

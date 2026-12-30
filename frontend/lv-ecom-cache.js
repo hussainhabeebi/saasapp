@@ -8,7 +8,7 @@
      LVEcomCache.get(clientId, kind)      → {at, data} | null
      LVEcomCache.set(clientId, kind, data)  (quietly skipped when the browser refuses — quota, private mode)
      LVEcomCache.clear(clientId)            on sign-out
-   kinds used: 'orders' (latest 1000, newest first), 'orders-page' (ecom.html's 200), 'products', 'client'.
+   kinds used: 'orders' (latest 1000, newest first), 'orders-page' (ecom.html's 200), 'orders-index' (every order, compact), 'products', 'client'.
    Plain data only — no session token is ever stored here. */
 (function(){
   'use strict';

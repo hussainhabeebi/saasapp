@@ -594,32 +594,39 @@ try{notifyOn=localStorage.getItem('lv_chats_notify')==='1'}catch{}
 const lc=s=>String(s||'').trim().toLowerCase();
 function rowToLead(r){return {Id:r.lead_id,Name:r.name,Phone:r.phone,Channel:r.channel,Owner:r.assignee_email,Handover:r.handover,HandoverBy:r.handover_by,ConvResolved:r.status==='resolved'?'Yes':'No',Pinned:r.pinned?'Yes':'No',Tags:r.labels,LastMsgAt:r.last_message_at,LastCustomerMsgAt:r.last_customer_at||'',ConversationID:r.conv_id,InboxId:r.inbox_id,ServiceCategory:r.service_category||'',SharedWith:r.shared_with||'',Stage:r.stage||'',TravelStatus:r.travel_status||'',_v2:r}}
 function mergeRows(rows){
+ const at=new Map();if(rows?.length)leads.forEach((l,i)=>{const k=String(l.Id);if(!at.has(k))at.set(k,i)});
  for(const r of rows||[]){
-  const fresh=rowToLead(r),i=leads.findIndex(l=>String(l.Id)===String(r.lead_id));
+  const fresh=rowToLead(r),k=String(r.lead_id),i=at.has(k)?at.get(k):-1;
   // Keep the same object (the open conversation holds a reference) and anything only the page knows.
-  if(i>=0){const keep={NotesList:leads[i].NotesList};Object.assign(leads[i],fresh,keep.NotesList!==undefined?keep:{})}else leads.push(fresh);
+  if(i>=0){const keep={NotesList:leads[i].NotesList};Object.assign(leads[i],fresh,keep.NotesList!==undefined?keep:{})}else{at.set(k,leads.length);leads.push(fresh)}
   if(r.updated_at&&r.updated_at>rowsUpdatedAt)rowsUpdatedAt=r.updated_at;
  }
 }
-function v2Match(l){
+// Everything chosen in the ⚙ Filters panel; v2Match adds the folder (Unread, Mine…) on top.
+function v2Panel(l){
  const r=l._v2;if(!r||(channel!=='all'&&(r.channel||'whatsapp')!==channel)||!visibleToMe(l))return false;
  if(customView&&!evalFilter(r,customView.filter))return false;
  if(handlerFilter==='human'&&r.handover!=='Yes')return false;if(handlerFilter==='bot'&&r.handover==='Yes')return false;
- if(sortMode==='waiting'&&(!r.waiting_since||['resolved','snoozed'].includes(r.status)))return false;
  if(labelFilter.length&&!labelFilter.some(x=>String(r.labels_key||'').includes(','+lc(x)+',')))return false;
  if(catFilter&&String(r.service_category||'')!==(catFilter==='__none'?'':catFilter))return false;
  if(srcFilter&&String(r.created_via||'')!==srcFilter)return false;
  if(stageFilter&&stageKey(rowStage(l))!==(stageFilter==='__none'?'':stageFilter))return false;
  if(inboxFilter&&String(r.inbox_id||'')!==inboxFilter)return false;
  if(assigneeFilter&&lc(r.assignee_email)!==(assigneeFilter==='__none'?'':assigneeFilter))return false;
- const done=['resolved','snoozed'].includes(r.status);
+ return true;
+}
+function v2Match(l){
+ if(!v2Panel(l))return false;
+ const r=l._v2,done=['resolved','snoozed'].includes(r.status);
+ if(sortMode==='waiting'&&(!r.waiting_since||done))return false;
  switch(filter){case'unread':return r.unread_count>0&&r.status!=='snoozed';case'needs':return r.handover==='Yes'&&!done;case'mine':return (lc(r.assignee_email)===meEmail||sharedWithMe(l))&&r.status!=='snoozed';case'unassigned':return !r.assignee_email&&!done;case'pending':return r.status==='pending';case'snoozed':return r.status==='snoozed';case'resolved':return r.status==='resolved';default:return r.status!=='snoozed'}
 }
 const viewKey=()=>[filter,channel,handlerFilter,sortMode,labelFilter.join(','),customView?JSON.stringify(customView.filter):'',catFilter,stageFilter,srcFilter,inboxFilter,assigneeFilter].join('|');
 function v2Visible(){
  const st=views2[viewKey()];
  let list=leads.filter(v2Match);
- if(st&&!st.done&&st.floor){list=list.filter(l=>l._v2.pinned&&sortMode==='newest'||st.ids.has(String(l.Id))||(sortMode==='newest'?l._v2.last_message_at>=st.floor:sortMode==='oldest'?l._v2.last_message_at<=st.floor:(l._v2.waiting_since||'')<=st.floor))}
+ // lvListAll: the store layer has fetched every chat its filter needs, so page limits don't apply.
+ if(!window.lvListAll&&st&&!st.done&&st.floor){list=list.filter(l=>l._v2.pinned&&sortMode==='newest'||st.ids.has(String(l.Id))||(sortMode==='newest'?l._v2.last_message_at>=st.floor:sortMode==='oldest'?l._v2.last_message_at<=st.floor:(l._v2.waiting_since||'')<=st.floor))}
  const k=l=>sortMode==='waiting'?l._v2.waiting_since||'':l._v2.last_message_at||'';
  return list.sort((a,b)=>sortMode==='newest'?((b._v2.pinned-a._v2.pinned)||k(b).localeCompare(k(a))):k(a).localeCompare(k(b)));
 }
@@ -955,16 +962,18 @@ function fltActive(){
  if(handlerFilter)out.push(['handler',handlerFilter==='bot'?'🤖 Bot':'👤 Human']);
  if(labelFilter.length)out.push(['labels','🏷 '+labelFilter.slice(0,2).join(', ')+(labelFilter.length>2?' +'+(labelFilter.length-2):'')]);
  if(customView&&!customView.id)out.push(['adv','⚙ Advanced filter']);
+ if(window.lvFlt)out.push(...window.lvFlt.active());
  if(sortMode!=='newest')out.push(['sort',sortMode==='oldest'?'↑ Oldest first':'⏳ Waiting longest']);
  return out;
 }
 function clearFilter(k,quiet){
- if(k==='channel'){channel='whatsapp';filter='all';inboxFilter=''}
+ if(window.lvFlt?.clear(k)){}
+ else if(k==='channel'){channel='whatsapp';filter='all';inboxFilter=''}
  else if(k==='inbox')inboxFilter='';else if(k==='assignee')assigneeFilter='';else if(k==='cat')catFilter='';else if(k==='stage'){stageFilter='';renderStageRow()}else if(k==='src')srcFilter='';
  else if(k==='handler')handlerFilter='';else if(k==='labels')labelFilter=[];else if(k==='adv'){customView=null;fbRows=[]}else if(k==='sort')sortMode='newest';
  if(!quiet){renderFilterPanel();onViewChange()}
 }
-function clearAllFilters(){fltActive().forEach(([k])=>clearFilter(k,true));renderFilterPanel();onViewChange()}
+function clearAllFilters(){window.lvFlt?.clear('*');fltActive().forEach(([k])=>clearFilter(k,true));renderFilterPanel();onViewChange()}
 function toggleFilterPanel(on){
  fltOpen=on===undefined?!fltOpen:!!on;
  renderFilterPanel();
@@ -990,8 +999,9 @@ function renderFilterPanel(){
  h+=sec('channel','Channel',sel('channel','setChannel',fltOpt('whatsapp','WhatsApp',channel)+fltOpt('instagram','Instagram',channel)+(V2?fltOpt('all','All channels',channel):'')));
  const ibs=fltInboxes();
  if(ibs.length>1||inboxFilter)h+=sec('inbox','WhatsApp number',sel('inbox','setInbox',fltOpt('','All numbers',inboxFilter)+ibs.map(ib=>fltOpt(ib.id,`${fltInboxLabel(ib)}${ib.n?' ('+ib.n+')':''}${ib.ai?' · 🤖 AI reply on':''}`,inboxFilter)).join('')));
+ if(window.lvFlt)h+=window.lvFlt.section(sec,sel);
  const ags=fltAgents();
- if(ags.length>1||assigneeFilter){const un=fltN(counts2?.by_assignee||{},'');h+=sec('assignee','Teammate',sel('assignee','setAssignee',fltOpt('','Everyone',assigneeFilter)+ags.map(a=>fltOpt(a.email,`${a.name}${a.email===meEmail?' (you)':''}${a.n?' ('+a.n+')':''}`,assigneeFilter)).join('')+fltOpt('__none',`Unassigned${un?' ('+un+')':''}`,assigneeFilter)))}
+ if(ags.length>1||assigneeFilter){const un=fltN(counts2?.by_assignee||{},'');h+=sec('assignee',SKIN_C?'Chat owner':'Teammate',sel('assignee','setAssignee',fltOpt('','Everyone',assigneeFilter)+ags.map(a=>fltOpt(a.email,`${a.name}${a.email===meEmail?' (you)':''}${a.n?' ('+a.n+')':''}`,assigneeFilter)).join('')+fltOpt('__none',`Unassigned${un?' ('+un+')':''}`,assigneeFilter)))}
  const {cats,none}=fltCats();
  if(cats.length||catFilter)h+=sec('cat','Category',sel('cat','setCategory',fltOpt('','All categories',catFilter)+cats.map(c=>fltOpt(c.k,`${c.k} (${c.n})`,catFilter)).join('')+(none?fltOpt('__none',`No category (${none})`,catFilter):'')));
  const srcs=fltSources();
@@ -1004,7 +1014,9 @@ function renderFilterPanel(){
   h+=`<div class="flt-sec" data-sec="adv"><button class="flt-adv${customView&&!customView.id?' on':''}" id="filterBtn" onclick="openFilterBuilder(this)">⚙ Advanced filter${customView&&!customView.id?' · on':''}</button></div>`;
  }
  h+=`<div class="flt-foot"><button class="clr" onclick="clearAllFilters()"${act.length?'':' disabled'}>Clear all</button><button class="done" onclick="toggleFilterPanel(false)">Done</button></div>`;
- panel.innerHTML=h;if(focusId)$(focusId)?.focus({preventScroll:true});
+ // Nothing changed (a new message, a recount): leave it alone, so an open drop-down stays open.
+ if(panel.lvHtml!==h||!panel.firstChild){panel.innerHTML=h;panel.lvHtml=h}
+ if(focusId&&document.activeElement?.id!==focusId)$(focusId)?.focus({preventScroll:true});
  // PC: open just under the search row.
  if(!matchMedia('(max-width:700px)').matches){const w=document.querySelector('.flt-wrap');if(w)panel.style.top=(w.offsetTop+w.offsetHeight+4)+'px'}else panel.style.top='';
 }
@@ -1083,13 +1095,17 @@ function fmtText(s){
 // The list is virtualised: only the ~20 rows in view (plus a few either side) exist in the DOM,
 // at fixed 76px slots, so 2,000 chats scroll as smoothly as 20.
 let listItems=[],listPainted=false;
+// Store accounts: a search stays inside the filters that are on, and a number pasted from the Orders
+// screen ("+91 98000 00002", "098000 00002") finds its chat however it was written.
+const SKIN_C=document.documentElement.classList.contains('skin-c');
+function searchText(){const q=($('search').value||'').trim().toLowerCase();if(!SKIN_C||!/^[+\d\s().-]{7,}$/.test(q))return q;const d=q.replace(/\D/g,'').replace(/^0+/,'');return d.length>=7?d.slice(-10):q}
 function renderContacts(){
  const base=V2?[]:baseLeads();renderFilters(base);if(!V2)renderStageRow(base);
- const q=($('search').value||'').trim().toLowerCase();
+ const q=searchText();
  let list;
  if(V2){
   list=v2Visible();
-  if(q){const ids=searchRows?new Set(searchRows.map(String)):null;list=leads.filter(l=>l._v2&&(channel==='all'||(l._v2.channel||'whatsapp')===channel)&&visibleToMe(l)&&(String(l.Name||'').toLowerCase().includes(q)||String(l.Phone||'').includes(q)||ids?.has(String(l.Id)))).sort((a,b)=>String(b.LastMsgAt).localeCompare(String(a.LastMsgAt)));queueSearch(q)}
+  if(q){const ids=searchRows?new Set(searchRows.map(String)):null;list=leads.filter(l=>l._v2&&(SKIN_C?v2Panel(l):(channel==='all'||(l._v2.channel||'whatsapp')===channel)&&visibleToMe(l))&&(String(l.Name||'').toLowerCase().includes(q)||String(l.Phone||'').includes(q)||ids?.has(String(l.Id)))).sort((a,b)=>String(b.LastMsgAt).localeCompare(String(a.LastMsgAt)));queueSearch(q)}
  }else{
   list=base.filter(l=>{if(stageFilter&&stageKey(l.Stage)!==(stageFilter==='__none'?'':stageFilter))return false;if(inboxFilter&&String(l.InboxId||'')!==inboxFilter)return false;if(assigneeFilter&&lc(l.Owner)!==(assigneeFilter==='__none'?'':assigneeFilter))return false;if(filter==='unread'&&!unread(l))return false;if(filter==='needs'&&l.Handover!=='Yes')return false;if(filter==='mine'&&!isMine(l))return false;if(filter==='unassigned'&&(String(l.Owner||'').trim()||l.ConvResolved==='Yes'))return false;if(filter==='resolved'&&l.ConvResolved!=='Yes')return false;if(handlerFilter==='human'&&l.Handover!=='Yes')return false;if(handlerFilter==='bot'&&l.Handover==='Yes')return false;if(q){let msg=false;try{msg=hist(l).some(m=>String(m.content||'').toLowerCase().includes(q))}catch{}return String(l.Name||'').toLowerCase().includes(q)||String(l.Phone||'').includes(q)||msg}return true}).sort((a,b)=>((b.Pinned==='Yes')-(a.Pinned==='Yes'))||String(b.LastMsgAt||b.Date||'').localeCompare(String(a.LastMsgAt||a.Date||'')));
  }
@@ -1109,6 +1125,8 @@ function paintList(){
  const st=V2?views2[viewKey()]:null;
  if(!listItems.length){
   if(V2&&(!st||!st.loaded)&&!($('search').value||'').trim()&&navigator.onLine!==false){el.innerHTML=`<div class="vlist" style="height:${ROW*8}px">${Array.from({length:8},(_,i)=>`<div class="skel" style="top:${i*ROW}px"><i class="a"></i><div class="t"><i></i><i></i></div></div>`).join('')}</div>`;return}
+  if(SKIN_C&&navigator.onLine!==false&&window.lvListBusy){el.innerHTML='<div class="empty-list">Finding these chats…</div>';return}
+  if(SKIN_C&&navigator.onLine!==false&&(window.lvListFilter||fltActive().length)){el.innerHTML=`<div class="empty-list">No chats match ${($('search').value||'').trim()?'this search with the filters that are on':'these filters'}.<br><button class="flt-clear" id="listClear" style="margin-top:12px" onclick="clearAllFilters()">Clear filters</button></div>`;return}
   el.innerHTML=navigator.onLine===false?'<div class="empty-list">📴 You\'re offline — chats will load when you\'re back online.</div>':'<div class="empty-list">No conversations here.</div>';return;
  }
  let inner=el.querySelector('.vlist');if(!inner||inner.querySelector('.skel')){el.innerHTML='<div class="vlist"></div>';inner=el.firstChild}
@@ -1116,7 +1134,7 @@ function paintList(){
  const top=el.scrollTop,h=el.clientHeight||700,a=Math.max(0,Math.floor(top/ROW)-6),b=Math.min(listItems.length,Math.ceil((top+h)/ROW)+6);
  inner.innerHTML=listItems.slice(a,b).map((l,k)=>{try{return rowHtml(l,a+k)}catch(e){return plainRow(l,a+k,e)}}).join('');
  tiChipsFor(listItems.slice(a,b));
- if(V2&&st&&!st.done&&top+h>listItems.length*ROW-ROW*8)loadView(true).catch(()=>{});
+ if(V2&&!window.lvListAll&&st&&!st.done&&top+h>listItems.length*ROW-ROW*8)loadView(true).catch(()=>{});
 }
 // 🧾 Travel agency accounts: customer code, phone country flag, "Not Saved" and the customer's photo
 // on each row, from the Worker's D1 (GET /travel-insights/chips) — fetched for the rows on screen
@@ -3104,7 +3122,7 @@ if('serviceWorker'in navigator){navigator.serviceWorker.register('sw.js').catch(
 <script src="travel-intel-panel.js?v=4"></script>
 <script src="travel-copilot-panel.js?v=1"></script>
 <script src="lv-ecom-cache.js?v=2"></script>
-<script src="chats-commerce.js?v=2"></script>
+<script src="chats-commerce.js?v=3"></script>
 <script src="kmc-docs.js?v=5"></script>
 <script src="kmc-quote.js?v=3"></script>
 <script src="chats-travel.js?v=13"></script>

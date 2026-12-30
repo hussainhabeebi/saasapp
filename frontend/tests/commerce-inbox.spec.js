@@ -293,3 +293,81 @@ test.describe('dashboard store workspace links', () => {
     expect(loads).toEqual([0, 0, 1, 'chats.html?client=7&skin=commerce']);
   });
 });
+
+// "Orders received by Reshma show under Shahana": the chat's owner and the person who took the order
+// are two different people, and the customer's chat may be far down the list (not loaded yet).
+test.describe('Order taken by', () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+  const R = 'reshma@x.test', S = 'shahana@x.test';
+  const order = (Id, phone, by, name, more = {}) => ({ Id, order_id: 'ORD-' + Id, customer_phone: phone, order_date: day(Id), total: 100 * Id, currency: 'INR', status: 'shipped', taken_by: by, taken_by_name: name, ...more });
+  async function open(page, { orders, index = null, pageInfo } = {}) {
+    const calls = { phones: [], index: 0, search: [] };
+    const mk = (id, name, phone, owner, inbox = '9') => ({ ...conv(id, name, phone), assignee_email: owner, inbox_id: inbox });
+    const first = [mk(1, 'Asha', '919800000001', S), mk(2, 'Binu', '919800000002', S)];
+    const far = [mk(70, 'Chitra', '919800000070', S, '8'), mk(71, 'Devi', '919800000071', R)];
+    await page.route('**/*', route => {
+      const req = route.request(), url = new URL(req.url()), p = url.pathname;
+      if (url.protocol === 'file:') return route.continue();
+      if (p.endsWith('/session/me')) return route.fulfill({ json: { email: 'o@x.test', client: { authentik_email: 'o@x.test' } } });
+      if (p.endsWith('/chats/v2/bootstrap')) return route.fulfill({ json: { version: 'v1', me: { email: 'o@x.test', staff: false }, agents: [{ email: R, name: 'Reshma' }, { email: S, name: 'Shahana' }], labels: [], inboxes: [], canned: [], settings: {}, views: [], macros: [] } });
+      if (p.endsWith('/chats/v2/counts')) return route.fulfill({ json: { all: 7632, unread: 0, by_assignee: { [R]: { whatsapp: 1 }, [S]: { whatsapp: 3 } } } });
+      if (p.endsWith('/chats/v2/list')) return route.fulfill({ json: { rows: url.searchParams.get('updated_since') !== null ? [] : first, cursor: url.searchParams.get('cursor') ? null : 'more' } });
+      if (p.endsWith('/chats/v2/by-phones')) { const ph = req.postDataJSON().phones; calls.phones.push(ph); return route.fulfill({ json: { rows: [...first, ...far].filter(r => ph.includes(r.phone.slice(-10))) } }); }
+      if (p.endsWith('/chats/v2/search')) { calls.search.push(url.searchParams.get('q')); return route.fulfill({ json: { rows: far.filter(r => r.phone.includes(url.searchParams.get('q'))) } }); }
+      if (p.endsWith('/chats/v2/thread')) return route.fulfill({ json: { messages: [{ id: 1, role: 'user', content: 'Hi', ts: minsAgo(5) }], has_more: false, conversation: first[0] } });
+      if (p === '/ecom/orders/index') { calls.index++; return route.fulfill({ json: { list: index } }); }
+      if (p === '/ecom/orders') return route.fulfill({ json: { list: orders, pageInfo } });
+      if (p === '/ecom/client') return route.fulfill({ json: { Id: 48 } });
+      return route.fulfill({ json: {} });
+    });
+    await page.goto(file('chats.html') + '?client=48&token=t&skin=commerce', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#list .contact').first()).toBeVisible();
+    return calls;
+  }
+  const names = page => page.locator('#list .contact .name');
+  const BASE = [order(1, '919800000001', R, 'Reshma'), order(2, '919800000002', S, 'Shahana'), order(3, '+91 98000 00070', R, 'Reshma'), order(4, '919800000099', R, 'Reshma')];
+
+  test('lists the orders a person took, whoever owns the chat, including chats not loaded yet', async ({ page }) => {
+    const calls = await open(page, { orders: BASE });
+    await expect(page.locator('#list .contact', { hasText: 'Asha' }).locator('.cmby')).toContainText('Reshma');
+    await expect(page.locator('#cmFolders .fd[data-s="shipped"] .n')).toHaveText('4');
+    await page.locator('#cmListHead [data-a="filter"]').click();
+    await expect(page.locator('[data-sec="assignee"] label')).toHaveText('Chat owner');
+    await expect(page.locator('#flt-taken')).toContainText('Reshma (3)');
+    await page.locator('#flt-taken').selectOption(R);
+    await expect(names(page)).toHaveText(['Asha', 'Chitra']);
+    if (process.env.TAKEN_SHOT) await page.screenshot({ path: process.env.TAKEN_SHOT });
+    expect(calls.phones.flat().sort()).toEqual(['9800000070', '9800000099']);
+    // The customer with no chat is left out of the counts.
+    await expect(page.locator('#cmFolders .fd[data-s="shipped"] .n')).toHaveText('2');
+    await page.locator('#flt-taken').selectOption(S);
+    await expect(names(page)).toHaveText(['Binu']);
+    await page.locator('#fltPanel .clr').click();
+    await page.locator('#fltPanel .done').click();
+    await page.locator('#list .contact', { hasText: 'Asha' }).click();
+    await expect(page.locator('#cmStrip')).toContainText('Order taken by');
+    await expect(page.locator('#cmStrip')).toContainText('Reshma');
+  });
+
+  test('a number from Orders is found however it is written, and search respects the filters', async ({ page }) => {
+    const calls = await open(page, { orders: BASE });
+    await page.locator('#cmListHead [data-a="search"]').click();
+    await page.locator('#search').fill('+91 98000 00070');
+    await expect(names(page)).toHaveText(['Chitra']);
+    expect(calls.search).toEqual(['9800000070']);
+    await page.locator('#cmListHead [data-a="filter"]').click();
+    await page.locator('#flt-assignee').selectOption(R);
+    await expect(page.locator('#list')).toContainText('No chats match this search with the filters that are on');
+    await page.locator('#fltPanel .done').click();
+    await page.locator('#listClear').click();
+    await expect(names(page)).toHaveText(['Chitra']);
+  });
+
+  test('older orders come from the full index when the store has more than one page', async ({ page }) => {
+    const calls = await open(page, { orders: BASE.slice(0, 2), index: BASE, pageInfo: { isLastPage: false } });
+    await expect(page.locator('#cmFolders .fd[data-s="ordered"] .n')).toHaveText('4');
+    expect(calls.index).toBe(1);
+    await page.locator('#cmFolders .fd[data-s="shipped"]').click();
+    await expect(names(page)).toHaveText(['Asha', 'Binu', 'Chitra']);
+  });
+});
