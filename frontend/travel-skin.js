@@ -96,25 +96,27 @@ const leadsUrl=x=>`${NC}/api/v2/tables/${LEADS_TABLE}/records?${new URLSearchPar
 const mineOnly=list=>seesAll()?list:list.filter(l=>{ const o=lc(l.Owner); return !o||o===myEmail||lc(l.SharedWith).includes(myEmail); });
 const newest=list=>list.reduce((m,l)=>String(l.UpdatedAt||'')>m?String(l.UpdatedAt):m,'');
 let _fullAt=0, _newest='';
-// Every enquiry, two pages at a time.
-async function loadLeads(){
+// The Worker's saved copy of a read, at once (x-nc-copy-first).
+async function getCopy(url,seen){ const x=await fetch(url,{headers:authH({'x-nc-copy-first':'1'})}); const d=await x.json().catch(()=>null); if(!x.ok||!d) throw new Error('HTTP '+x.status); if(x.headers.get('x-nc-stale')==='1') seen.copy=true; return d; }
+// Only whether a call was logged is needed (statusOf), not what was said in it.
+const slimLead=l=>{ if(l.CallLog){ const c=parseJSON(l.CallLog,null); l.CallLog=Array.isArray(c)&&c.length?'[1]':''; } return l; };
+// Every enquiry, two pages at a time. seen: take saved copies (seen.copy is set when one was used).
+async function loadLeads(seen){
   if(!leadCols.size) await loadLeadCols();
-  const out=[], one=async pg=>(await ncGet(leadsUrl({limit:'1000',offset:String(pg*1000),sort:'-Id'}))).list||[];
+  const out=[], one=async pg=>{ const u=leadsUrl({limit:'1000',offset:String(pg*1000),sort:'-Id'}); return (await (seen?getCopy(u,seen):ncGet(u))).list||[]; };
   for(let pg=0; pg<16; pg+=2){
-    const [a,b]=await Promise.allSettled([one(pg),one(pg+1)]);
-    if(a.status==='rejected') throw a.reason;
-    out.push(...a.value); if(a.value.length<1000) break;            // no second page: the server may answer it with an error
-    if(b.status==='rejected') throw b.reason;
-    out.push(...b.value); if(b.value.length<1000) break;
+    const next=one(pg+1); next.catch(()=>{});
+    const a=await one(pg); out.push(...a); if(a.length<1000) break;   // no second page: not waited for, and the server may answer it with an error
+    const b=await next; out.push(...b); if(b.length<1000) break;
   }
-  _fullAt=Date.now(); _newest=newest(out);
-  return mineOnly([...new Map(out.map(l=>[Number(l.Id),l])).values()]);   // one that moved between the pages is in both
+  if(!seen?.copy){ _fullAt=Date.now(); _newest=newest(out); }
+  return mineOnly([...new Map(out.map(l=>[Number(l.Id),slimLead(l)])).values()]);   // one that moved between the pages is in both
 }
 // The regular refresh asks only for what changed; everything again every 10 minutes (deleted ones go),
 // or when more changed than one page holds.
 async function loadChanged(){
   if(!_newest||Date.now()-_fullAt>10*60e3||!leadCols.has('UpdatedAt')) return loadLeads();
-  const d=(await ncGet(leadsUrl({limit:'150',sort:'-UpdatedAt'}))).list||[];
+  const d=(await ncGet(leadsUrl({limit:'150',sort:'-UpdatedAt'}))).list||[]; d.forEach(slimLead);
   if(d.length>=150&&String(d.at(-1).UpdatedAt||'')>_newest) return loadLeads();
   const n=newest(d); if(n>_newest) _newest=n;
   const by=new Map(leads.map(l=>[Number(l.Id),l])), keep=new Set(mineOnly(d));
@@ -127,19 +129,27 @@ const leadName=l=>String(l?.Name||'').trim()||(isIg(l)?'Instagram customer':l?.P
 const leadPhone=l=>isIg(l)?'Instagram':(l?.Phone||'');
 const phoneKey=p=>digits(p).slice(-10);
 // The account's own list when it customised the board (flow_json.travelStages), else the list above.
+// Kept until the settings change: flow_json also holds the whole bot flow, and this is asked for
+// several times per enquiry on every redraw.
+let _stRaw=null, _st=STATUSES, _stBy=new Map(STATUSES.map(s=>[s.key,s]));
 function statuses(){
-  const cfg=parseJSON(clientRecord?.flow_json,{})?.travelStages; if(!Array.isArray(cfg)) return STATUSES;
+  const raw=clientRecord?.flow_json||'';
+  if(raw!==_stRaw){ _stRaw=raw; _st=buildStatuses(raw); _stBy=new Map(_st.map(s=>[s.key,s])); }
+  return _st;
+}
+function buildStatuses(raw){
+  const cfg=parseJSON(raw,{})?.travelStages; if(!Array.isArray(cfg)) return STATUSES;
   const out=[], seen=new Set();
   cfg.forEach(c=>{ const key=String(c?.key||''), base=STATUSES.find(s=>s.key===key), label=String(c?.label||'').trim(); if(!key||seen.has(key)||(!base&&!/^c_[a-z0-9_]{1,40}$/.test(key))) return;
     seen.add(key); out.push({icon:'📌',c:'#7C93AD',outcome:['won','lost'].includes(c.outcome)?c.outcome:'open',...base,key,label:label||base?.label||key,...(c.icon?{icon:String(c.icon)}:{}),hidden:!!c.hidden}); });
   STATUSES.forEach(s=>{ if(!seen.has(s.key)) out.push(s); });
   return out;
 }
-const statusInfo=k=>statuses().find(s=>s.key===k)||STATUSES[0];
+const statusInfo=k=>(statuses(),_stBy.get(k))||STATUSES[0];
 const isWon=l=>['won','converted'].includes(lc(l.Stage));
 // Same rule as the Status Board (chats-travel.js statusOf): a won / lost Stage wins.
 function statusOf(l){
-  const s=statuses().find(x=>x.key===l.TravelStatus), o=s?.outcome;
+  statuses(); const s=_stBy.get(l.TravelStatus), o=s?.outcome;
   if(isWon(l)&&o!=='won') return 'booking_closed';
   if(lc(l.Stage)==='lost'&&o!=='lost') return 'booking_not_done';
   if(s) return s.key;
@@ -177,9 +187,10 @@ async function saveLead(l,patch,msg,log){
 }
 
 /* ═════════ Trips (Trips & Bookings) ═════════ */
-async function loadTrips(){
+async function loadTrips(seen){
   const id=parseJSON(clientRecord?.ta_table_ids,{})?.bookings; if(!id||!pageOn('trips')) return [];
-  return (await ncGet(`${NC}/api/v2/tables/${encodeURIComponent(id)}/records?where=(client_id,eq,${clientId})&limit=500&sort=-CreatedAt`)).list||[];
+  const u=`${NC}/api/v2/tables/${encodeURIComponent(id)}/records?where=(client_id,eq,${clientId})&limit=500&sort=-CreatedAt`;
+  return (await (seen?getCopy(u,seen):ncGet(u))).list||[];
 }
 const tripSt=b=>TRIP[b.status]?b.status:'quoted';
 const depart=b=>String(b.departure_date||'').slice(0,10);
@@ -208,12 +219,15 @@ async function loadFlow(){
 // Each part is shown as it arrives; nothing waits for the slowest one. → the parts that failed.
 async function loadAll(full){
   const put=(k,v,set)=>{ const same=GOT[k]&&JSON.stringify(v[0])===JSON.stringify(v[1]); GOT[k]=true; if(!same){ set(); redraw(); } };
-  const L=async()=>{ let at, l; for(let i=0;i<3;i++){ at=Date.now(); l=await (full?loadLeads():loadChanged()); if(!_saving&&_savedAt<at) break; }   // an answer from before a save is asked again
+  // First visit on this device: the Worker's saved copy is shown while the live answer is on its way.
+  const quick=async(k,load,set,was)=>{ if(GOT[k]) return false; const seen={}; try{ const v=await load(seen); put(k,[was,v],()=>set(v)); return !seen.copy; }catch(e){ return false; } };
+  const L=async()=>{ if(await quick('leads',loadLeads,v=>{ leads=v; },leads)) return;
+    let at, l; for(let i=0;i<3;i++){ at=Date.now(); l=await (full?loadLeads():loadChanged()); if(!_saving&&_savedAt<at) break; }   // an answer from before a save is asked again
     if(!_saving&&_savedAt<at) put('leads',[leads,l],()=>{ leads=l; }); };
-  const T=async()=>{ try{ const t=await loadTrips(); if(tripsErr) GOT.trips=false; tripsErr=''; put('trips',[trips,t],()=>{ trips=t; }); }catch(e){ if(!GOT.trips) tripsErr=e.message||'error'; redraw(); throw e; } };
+  const T=async()=>{ if(await quick('trips',loadTrips,v=>{ trips=v; },trips)){ tripsErr=''; return; } try{ const t=await loadTrips(); if(tripsErr) GOT.trips=false; tripsErr=''; put('trips',[trips,t],()=>{ trips=t; }); }catch(e){ if(!GOT.trips) tripsErr=e.message||'error'; redraw(); throw e; } };
   const F=async()=>{ if(!isTravel()) return; const was=JSON.stringify([FL,REP]); await loadFlow(); if(JSON.stringify([FL,REP])!==was) redraw(); };
   const r=await Promise.allSettled([L(),T(),F()]);
-  if(r.every(x=>x.status==='fulfilled')) saveSnapSoon();
+  if(r[0].status==='fulfilled') saveSnapSoon();   // trips or the bot report failing must not cost the device copy
   return ['enquiries','trips','chat style'].map((n,i)=>r[i].status==='rejected'?`${n} (${esc(r[i].reason?.message||'error')})`:'').filter(Boolean);
 }
 // Redraws the page, or waits until the person has finished typing.
@@ -257,13 +271,19 @@ async function boot(){
   if(_wired){ applyBrand(); if(!pageOn(page)) go('dashboard'); redraw(); } else showApp();
   await colsP;
   banner(failed(await loadAll(true)));
-  cacheModulePages();
+  cacheModulePages(); preloadInbox();
   setInterval(()=>{ if(document.visibilityState==='visible') refresh(true); },90000);
 }
 function showApp(){
   applyBrand(); buildNav(); wire();
   $('splash').classList.add('hidden'); $('app').classList.remove('hidden');
   go(location.hash.slice(1)||'dashboard');
+}
+// The Inbox, the page used most, loads in its hidden frame once the dashboard is up, so it opens at
+// once (Classic does the same, chats.js). Not on phones, Data Saver or a very slow connection.
+function preloadInbox(){
+  const c=navigator.connection||{}; if(c.saveData||/(^|-)2g$/.test(c.effectiveType||'')||!matchMedia('(min-width:901px)').matches||!pageOn('inbox')) return;
+  setTimeout(()=>(window.requestIdleCallback||setTimeout)(()=>{ if(!_frames.chats) addFrame('inbox',{}); },{timeout:5000}),2500);
 }
 // The module pages this login can open are kept on the device, so they open at once (sw.js).
 function cacheModulePages(){
@@ -390,14 +410,14 @@ function frameSrc(m,o){
   if(m.ta) return `travel-agency.html?${qsAuth()}&shell=travel&tab=${m.ta}${o.action==='new'?'&action=new':''}${o.open?'&open='+encodeURIComponent(JSON.stringify(o.open)):''}`;
   return m.src(o);
 }
+function addFrame(p,o){
+  const m=MODULES[p], key=frameKey(p), f=_frames[key]=document.createElement('iframe');
+  f.dataset.key=key; f.title=m.label; f.setAttribute('allow','clipboard-write; microphone; camera; geolocation'); _ready[key]=false;
+  f.src=frameSrc(m,o); f.onload=()=>{ if(key!=='chats') frameReady(key); watchFrame(f); };
+  $('frames').appendChild(f); return f;
+}
 function showModule(p,o){
-  const m=MODULES[p], key=frameKey(p); let f=_frames[key];
-  const fresh=!f;
-  if(fresh){
-    f=_frames[key]=document.createElement('iframe'); f.dataset.key=key; f.title=m.label; f.setAttribute('allow','clipboard-write; microphone; camera; geolocation'); _ready[key]=false;
-    f.src=frameSrc(m,o); f.onload=()=>{ if(key!=='chats') frameReady(key); watchFrame(f); };
-    $('frames').appendChild(f);
-  }
+  const m=MODULES[p], key=frameKey(p), fresh=!_frames[key], f=_frames[key]||addFrame(p,o);
   Object.values(_frames).forEach(x=>{ if(x!==f&&x.dataset.stale&&x.classList.contains('on')) reloadFrame(x); x.classList.toggle('on',x===f); });
   if(!fresh&&m.ta) tell(key,{type:'ta:goto',page:m.ta,...(o.action?{action:o.action}:{}),...(o.open?{open:o.open}:{})});
   if(!fresh&&m.lt) tell(key,{type:'lt:goto',tab:m.lt});
