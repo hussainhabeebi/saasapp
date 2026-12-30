@@ -10644,3 +10644,27 @@ draft invoice on the contract's billing day → owner approves → sent with a p
 - Server: `cloudflare-worker/cleaning*.js`, tables `cln_*` (`migrations/0160_cleaning.sql`; also created
   on first use), route `/cleaning/*`, and the 15-minute cron. Tests: `cleaning*.test.js` and
   `frontend/tests/cleaning.spec.js`, which runs the pages against the real Worker.
+
+## ✉️ Email Inbox (forwarded business email)
+
+Each client's business email inside Leadvyne: the **Email** switch on the Chats page (`frontend/chats-mail.js`) opens `frontend/mail.html` over the chats. Code: `cloudflare-worker/mail-inbox.js` (inbox), `mail-parse.js` (reads an email), `mail-smtp.js` (sends one), tables `mail_*` (`migrations/0163_mail_inbox.sql`, also made on first use). Off for every account until its owner or an admin turns it on.
+
+**Set up once for the platform**
+
+1. Cloudflare → the `leadvyne.com` zone → **Email → Email Routing**: enable it for the subdomain `in.leadvyne.com` (Settings → Subdomains), so its MX records are added. Do not change the MX records of `leadvyne.com` itself if that domain already receives email somewhere.
+2. Email Routing → **Routing rules → Catch-all**: action **Send to a Worker** → `leadvyne-api-proxy`, and enable it. Check that it applies to `in.leadvyne.com`. If it only covers the main domain, use a separate domain for this and put it in `MAIL_INBOUND_DOMAIN` (`wrangler.toml`).
+3. Secret `AI_KEY_ENC_SECRET` must be set (it already protects clients' AI keys). It encrypts mailbox passwords; without it a mailbox cannot be connected.
+4. R2 bucket `leadvyne-mail`: created by the deploy (`tools/ensure-r2-backups.sh`). Without it, emails are kept as text and attachments are not saved.
+5. Test with one account: turn on Email, forward a mailbox, send an email from outside, approve a reply.
+
+**What a client does** (Chats → Email → Email settings): enter their business address, forward it to the address shown (Gmail's confirmation code appears on the same page), connect the mailbox for replies.
+
+**How it sorts.** Sender rules → spam filter → AI. Marked as spam by the mailbox provider, a dangerous attachment or a known scam → Spam, without asking the AI. AI at least 80% sure it is spam → Spam; less sure → Needs review. Known customers and people you have written to never go to Spam on their own, only by your rule. Only enquiries become leads (matched by email, then phone). Spam is deleted after 30 days.
+
+**What never happens on its own:** sending a reply or follow-up, paying or saving a bill.
+
+**Limits.** 25 MB per incoming email (Cloudflare); emails over 15 MB are kept as text; 10 MB of files per reply; AI sorts up to 400 emails per client per day, the rest go to Needs review; 600 incoming emails per client per hour. Sending uses port 465 only (Google, Zoho, Hostinger and most hosts). Microsoft 365 offers only port 587, so those clients send through their Resend account.
+
+**Who sees what.** Owner, admins, general managers: everything. Staff: enquiries given to them or to nobody (only their own when lead routing is on). Spam, suppliers, invoices, reports and settings are not for staff.
+
+**Staging** never sends email (`STAGING=true`).

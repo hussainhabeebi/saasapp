@@ -12,6 +12,7 @@ import {esaSyncOrders,esaCheckNow,esaRunCron} from './ecom-sheet-auto.js';
 import {efHandleRoute} from './ecom-forms.js';
 import {ocHandleRoute,ocSweepReviews,ocReviewHeldLeads} from './ecom-confirm.js';
 import {ecrmHandleRoute} from './ecom-crm.js';
+import {mailHandleRoute, mailCron, mailOnEmail, mailSmtp} from './mail-inbox.js';
 import {clnHandleRoute, clnTick, clnOn, clnOnPaymentPaid, clnBotContext} from './cleaning.js';
 import {ecMode,ecSetMode,ecServe,ecDrain,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
 import {hospBotPromptBlock} from './hospitality-bot-context.js';
@@ -1422,8 +1423,9 @@ async function ensureLeadsColumns(env, names){
      web       a public website / property capture form
      partner   a channel-partner portal
      calendar  a Google Calendar contact
+     email     an enquiry in the Email Inbox (mail-inbox.js)
      unknown   an older lead the backfill (handleLeadsCreatedViaBackfill) couldn't place ── */
-export const LEAD_CREATED_VIA=['chatwoot','manual','import','lead_ad','web','partner','calendar','unknown'];
+export const LEAD_CREATED_VIA=['chatwoot','manual','import','lead_ad','web','partner','calendar','email','unknown'];
 const _createdViaColumns=isolateOnce(env=>ensureLeadsColumns(env, ['CreatedVia','CreatedBy']));
 function ensureCreatedViaColumns(env){
   return _createdViaColumns(env).catch(()=>{});
@@ -55132,6 +55134,48 @@ async function cmGetLeadRow(env, id){
   const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(id)}`).catch(()=>null);
   return r?.ok?await r.json().catch(()=>null):null;
 }
+// ✉️ Email Inbox (mail-inbox.js).
+const MAIL_DEPS={
+  json, requireSession, getClientById,
+  access:(c, email)=>chatsV2Access(c, email),
+  agents:c=>chatsV2Agents(c),
+  ai:(env, c, systemText, userText, opts)=>engineGeminiGenerateWithFallback(env, c, systemText, userText, opts),
+  readFile:(env, mime, b64, prompt)=>uoGeminiRead(env, mime, b64, prompt),
+  encrypt:async(env, v)=>{ if(!env.AI_KEY_ENC_SECRET) throw new Error('AI_KEY_ENC_SECRET is not set'); return aiEncryptSecret(env, v); },
+  decrypt:(env, v)=>env.AI_KEY_ENC_SECRET?aiDecryptSecret(env, v):Promise.resolve(null),
+  smtp:mailSmtp,
+  phone:(raw, c)=>normalizeStaffWhatsapp(raw, hotLeadAlertDefaultCc(c)),
+  accountingOn:(env, c)=>isAccountingEnabled(env, c.Id, c),
+  // The customer's lead by email, then by phone. Throws when it can't be looked up, so the email step is
+  // tried again instead of making a second lead.
+  findLead:async(env, c, {email, phone})=>{
+    const cid=Number(c.Id);
+    const inD1=await ldClientReady(env, cid); // D1 has every lead of this account
+    const row=await env.DB.prepare(`SELECT id FROM leads_d1 WHERE client_id=? AND lower(json_extract(data_json,'$.Email'))=? ORDER BY id DESC LIMIT 1`).bind(cid, email).first().catch(e=>{ if(inD1) throw e; return null; });
+    if(row?.id) return Number(row.id);
+    if(phone){ const l=await ldFindByPhoneTail(env, cid, phone); if(l?.Id) return Number(l.Id); }
+    if(inD1) return 0;
+    for(const w of [`(Email,eq,${email})`, phone&&`(Phone,eq,${phone})`].filter(Boolean)){
+      const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${encodeURIComponent(`(ClientId,eq,${cid})~and${w}`)}&sort=-Id&limit=1&fields=Id`);
+      if(!r.ok) throw new Error(`lead lookup HTTP ${r.status}`);
+      const id=Number((await r.json().catch(()=>null))?.list?.[0]?.Id)||0;
+      if(id) return id;
+    }
+    return 0;
+  },
+  createLead:async(env, c, {name, email, phone, by})=>{
+    const body={ClientId:String(c.Id), Name:name, Email:email, ...(phone?{Phone:phone}:{}), Stage:'new', CreatedVia:'email', ...(by?{CreatedBy:by}:{})};
+    if(phone) return engineCreateLeadOnce(env, String(c.Id), phone, body);
+    const r=await ncCreateLead(env, body);
+    if(!r.ok) throw new Error(`lead create HTTP ${r.status}`);
+    return (await r.json().catch(()=>null))?.Id||null;
+  },
+  createBill:async(env, c, b)=>{
+    const r=await env.DB.prepare(`INSERT INTO accounting_vendor_bills (client_id, company, supplier, vendor_invoice_no, bill_date, due_date, line_items_json, currency, subtotal, total, notes, erpnext_payable_account, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(Number(c.Id), '', b.supplier, b.number, b.date, b.due||null, JSON.stringify([{name:b.number?`Invoice ${b.number}`:'Supplier invoice', qty:1, price:b.total}]), b.currency, b.total, b.total, b.notes.slice(0,1000), '', 'unpaid', new Date().toISOString()).run();
+    return r.meta.last_row_id;
+  },
+};
 const CLOSING_MODE_DEPS={
   json, requireSession, getClientById, reportOpsError,
   publicBase:env=>String(env.PUBLIC_WORKER_URL||env.WORKER_BASE_URL||'https://leadvyne-api-proxy.leadvyne.workers.dev').replace(/\/$/,''),
@@ -62741,6 +62785,8 @@ export default {
       // CEO Bot (ceo-bot.js) — session-gated, owner-only and 403 unless ceo_bot_enabled, except its
       // own WhatsApp webhook (/ceo/wa/webhook/<key>), which is Meta-signature-verified instead.
       else if(url.pathname.startsWith('/ceo/')){ res=await ceoHandleRoute(request, env, CEO_DEPS, url, ctx); }
+      // ✉️ Email Inbox — forwarded client emails, drafts, sending, settings (mail-inbox.js).
+      else if(url.pathname.startsWith('/mail/')){ res=await mailHandleRoute(request, env, MAIL_DEPS, url, ctx); }
       else if(url.pathname.startsWith('/chats/v2/')){ res=await chatsV2HandleRoute(request, env, CHATS_V2_DEPS, url, ctx); }
       // Inbox Pro — settings, availability, teams, rules, reports, push, and the direct WhatsApp webhook.
       else if(url.pathname.startsWith('/inbox-pro/')){ res=await ipHandleRoute(request, env, IP_DEPS, url, ctx); }
@@ -62982,6 +63028,15 @@ export default {
     return new Response(res.body, {status:res.status, headers});
   },
 
+  // ✉️ Emails forwarded to <client>@in.leadvyne.com (Cloudflare Email Routing catch-all → this Worker).
+  // Throws when the email could not be saved, so the sending server tries again. See mail-inbox.js.
+  async email(message, env, ctx){
+    d1GuardInstall(env);
+    ipBind(env, IP_DEPS);
+    try{ await mailOnEmail(message, env, ctx, MAIL_DEPS); }
+    catch(e){ await reportOpsError(env, 'email inbox — incoming email not saved', e); throw e; }
+  },
+
   // Healthcare and Projects use separate queues and DLQs, but share the Worker's Queue entrypoint.
   // Each handler retries messages independently and persists exhausted jobs for dashboard health.
   async queue(batch,env,ctx){
@@ -63167,6 +63222,8 @@ export default {
       ctx.waitUntil(esaRunCron(env, ECOM_SHEET_DEPS).catch(e=>reportOpsError(env, 'ecom sheets', e)));
       // Inbox Pro: queued reply echoes, auto-assign for chats handed over mid-turn, push cleanup.
       ctx.waitUntil(ipCron(env, IP_DEPS, ctx).catch(e=>reportOpsError(env, 'inbox pro cron', e)));
+      // ✉️ Email Inbox: sorting and sending that has to be tried again, follow-up drafts, old spam.
+      ctx.waitUntil(mailCron(env, MAIL_DEPS).catch(e=>reportOpsError(env, 'email inbox cron', e)));
       // WhatsApp messages that have not reached their chat yet (wa-message-guard.js).
       ctx.waitUntil(waGuardCron(env, ctx).catch(e=>reportOpsError(env, 'whatsapp message guard', e)));
       // New leads NocoDB couldn't take — created as soon as it answers again (pending-leads.js).

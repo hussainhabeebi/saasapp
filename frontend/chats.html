@@ -586,7 +586,7 @@ let srcFilter='';
 // Inbox tabs: one connected channel / WhatsApp number (Chatwoot inbox id, '' = all), and
 // assigned-user tabs for owners/admins (an email, '__none' = unassigned, '' = everyone).
 let inboxFilter='',assigneeFilter='';
-const SRC_LABELS={chatwoot:'🤖 Auto',manual:'✍️ Manual',import:'📥 Imported',lead_ad:'📋 Lead form',web:'🌐 Website',partner:'🤝 Partner',calendar:'📅 Calendar',unknown:'❔ Older lead'};
+const SRC_LABELS={chatwoot:'🤖 Auto',manual:'✍️ Manual',import:'📥 Imported',lead_ad:'📋 Lead form',web:'🌐 Website',partner:'🤝 Partner',calendar:'📅 Calendar',email:'✉️ Email',unknown:'❔ Older lead'};
 let V2=false,boot2=null,counts2=null,views2={},handlerFilter='',sortMode='newest',rowsUpdatedAt='',threadMeta={},dividerAt={},searchRows=null,ws=null,wsTries=0,syncTimer=null,syncIds=new Set();
 const ROW=76;
 let customView=null,labelFilter=[],picked=new Set(),viewers={},notifyOn=false,typingSentAt=0,viewingTimer=null;
@@ -3100,6 +3100,7 @@ if('serviceWorker'in navigator){navigator.serviceWorker.register('sw.js').catch(
 </script>
 <script src="inbox-pro-ui.js?v=7"></script>
 <script src="inbox-pro-chats.js?v=1"></script>
+<script src="chats-mail.js?v=1"></script>
 <script src="travellers-chat.js?v=2"></script>
 <script src="travel-intel-panel.js?v=4"></script>
 <script src="travel-copilot-panel.js?v=1"></script>

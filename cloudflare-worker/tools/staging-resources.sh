@@ -36,7 +36,7 @@ sed -e "s#__STAGING_D1_ID__#$D1_ID#g" -e "s#__STAGING_KV_ID__#$KV_ID#g" \
 
 # ── R2 (optional: without R2 on the account, deploy without those bindings) ──
 r2_ok=1
-for b in leadvyne-hospitality-media-staging leadvyne-ecom-category-media-staging leadvyne-backups-staging; do
+for b in leadvyne-hospitality-media-staging leadvyne-ecom-category-media-staging leadvyne-backups-staging leadvyne-mail-staging; do
   if $WR r2 bucket info "$b" >/dev/null 2>&1; then echo "R2 $b: exists"
   elif $WR r2 bucket create "$b" >/dev/null 2>&1; then echo "R2 $b: created"
   else r2_ok=0; fi

@@ -97,6 +97,15 @@ binding = "BACKUPS"
 bucket_name = "leadvyne-backups"
 # <<< backups
 
+# R2 — ✉️ Email Inbox (mail-inbox.js, SETUP.md "Email Inbox"): each email as it arrived (original
+# layout + attachments), private. Same rule as backups: created by the deploy when missing, left out
+# if that fails — emails are then kept as text only and the page says so.
+# >>> mail
+[[r2_buckets]]
+binding = "MAIL_STORE"
+bucket_name = "leadvyne-mail"
+# <<< mail
+
 # R2 — visa copies (PDF / image) for the 🕌 Umrah & Visa Ops module (SETUP.md "Umrah & Visa Ops").
 # Left commented out so a deploy never fails on a bucket that doesn't exist yet: until it is bound,
 # the module works and only the visa-file upload says "File storage is not set up yet". To turn on:
@@ -238,6 +247,8 @@ CHATWOOT_INSTANCE_BASE = "https://app.aiingo.com"
 APP_BASE_URL = "https://app.leadvyne.com/dashboard.html"
 WORKER_BASE_URL = "https://leadvyne-api-proxy.leadvyne.workers.dev"
 ENGINE_ENABLED = "true"
+# ✉️ Email Inbox: clients forward to <name>-<code>@this domain. Its Email Routing catch-all must point here.
+MAIL_INBOUND_DOMAIN = "in.leadvyne.com"
 SARVAM_DAILY_FALLBACK_LIMIT = "25"
 # Voice-note transcription on the shared SARVAM_API_KEY: requests per client per day, then Gemini. "0" = off.
 SARVAM_STT_DAILY_LIMIT = "50"

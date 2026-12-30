@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Leadvyne · Email</title>
+<meta name="theme-color" content="#00a884">
+<meta name="referrer" content="no-referrer">
+<!-- ✉️ Email Inbox (cloudflare-worker/mail-inbox.js, SETUP.md "Email Inbox"). Opened from the Email switch
+     on the Chats page (chats-mail.js, inside a frame), or on its own: mail.html?client=…&token=… -->
+<style>
+:root{--wa:#00a884;--wa-dark:#008069;--soft:#e7fce9;--ink:#111b21;--muted:#5b6b75;--line:#e4e8eb;--header:#f0f2f5;--page:#f7f8f9;--amber:#92400e;--amber-bg:#fef6e0;--red:#b91c1c;--red-bg:#fdecec}
+html.skin-m{--wa:#065F46;--wa-dark:#065F46;--soft:#DCEFE6;--header:#fff;--page:#F5F7FA;--line:#ECEEF2}
+html.skin-t{--wa:#0F766E;--wa-dark:#115E59;--soft:#CCFBF1;--header:#fff;--page:#F8FAFC}
+html.skin-h{--wa:#1F6F4A;--wa-dark:#17543A;--soft:#E4F1E8;--header:#fff;--page:#F8F4EC;--line:#E9E1D3;--ink:#23302A}
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;font:14.5px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:var(--page)}
+button,input,textarea,select{font:inherit;color:inherit}button{cursor:pointer}button:disabled{opacity:.55;cursor:default}[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--wa);outline-offset:2px}
+#app{height:100dvh;max-width:1600px;margin:auto;display:grid;grid-template:auto minmax(0,1fr)/200px minmax(290px,370px) minmax(0,1fr);background:#fff}
+.embedded #app{max-width:none}
+.top{grid-column:1/-1;display:flex;align-items:center;gap:10px;min-height:58px;padding:8px 14px;background:var(--header);border-bottom:1px solid var(--line)}
+.seg{display:flex;background:#fff;border:1px solid var(--line);border-radius:10px;padding:3px;flex:none}.seg button{border:0;background:none;border-radius:7px;padding:6px 13px;font-weight:600;font-size:13.5px;color:var(--muted)}.seg .on{background:var(--wa);color:#fff}
+.search{flex:1;max-width:460px;min-width:0;height:38px;border:1px solid var(--line);border-radius:10px;background:#fff;padding:0 12px}
+.grow{flex:1}.ib{border:1px solid transparent;background:none;border-radius:9px;padding:7px 11px;font-weight:600;font-size:13.5px;color:var(--muted);white-space:nowrap}.ib:hover{background:#0000000d}
+.rail{border-right:1px solid var(--line);padding:12px 8px;overflow:auto;background:var(--page)}
+.rail button{display:flex;align-items:center;gap:9px;width:100%;border:0;background:none;border-radius:9px;padding:8px 10px;text-align:left;font-weight:550;font-size:14px}
+.rail button:hover{background:#0000000a}.rail .on{background:var(--soft);color:var(--wa-dark);font-weight:700}.rail .n{margin-left:auto;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}.rail .hot .n{background:var(--wa);color:#fff;border-radius:9px;padding:0 7px;font-weight:700}
+.rail h4{margin:14px 10px 4px;font-size:12px;color:var(--muted);font-weight:600}
+.list{border-right:1px solid var(--line);overflow:auto;overscroll-behavior:contain;background:#fff}
+.lh{position:sticky;top:0;z-index:1;background:#fff;padding:12px 14px 8px;border-bottom:1px solid var(--line)}.lh b{font-size:16px}.lh small{display:block;color:var(--muted)}
+.tags{display:flex;gap:6px;overflow:auto;padding-top:8px}.tags button{border:1px solid var(--line);background:#fff;border-radius:14px;padding:3px 10px;font-size:12.5px;white-space:nowrap}.tags .on{background:var(--soft);border-color:var(--wa);color:var(--wa-dark);font-weight:600}
+.row{display:block;width:100%;border:0;border-bottom:1px solid var(--line);background:#fff;text-align:left;padding:11px 14px 11px 22px;position:relative}.row:hover{background:var(--page)}.row.on{background:var(--soft)}
+.row.unread::before{content:"";position:absolute;left:9px;top:18px;width:7px;height:7px;border-radius:50%;background:var(--wa)}.row.unread .who,.row.unread .sub{font-weight:700}
+.r1{display:flex;gap:8px;align-items:baseline}.who{flex:1;min-width:0;font-weight:550}.r1 time{font-size:12px;color:var(--muted);flex:none}
+.who,.sub,.pre{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pre{color:var(--muted);font-size:13px}
+.chips{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}.chip{font-size:11.5px;font-weight:600;border-radius:6px;padding:1px 7px;background:#eef1f3;color:#43525b}.chip.g{background:var(--soft);color:var(--wa-dark)}.chip.a{background:var(--amber-bg);color:var(--amber)}.chip.r{background:var(--red-bg);color:var(--red)}
+.read{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--page)}
+.empty{margin:auto;text-align:center;color:var(--muted);padding:36px 24px;max-width:420px}.empty b{display:block;color:var(--ink);font-size:16px;margin-bottom:4px}
+.rh{display:flex;gap:8px;align-items:center;padding:12px 18px;background:#fff;border-bottom:1px solid var(--line)}.rh h2{margin:0;font-size:17px;line-height:1.3;flex:1;min-width:0;overflow-wrap:anywhere}
+.btn{border:1px solid var(--line);background:#fff;border-radius:9px;padding:7px 12px;font-weight:600;font-size:13.5px;white-space:nowrap}.btn:hover:not(:disabled){border-color:#b9c3c9}.btn.p{background:var(--wa);border-color:var(--wa);color:#fff}.btn.p:hover:not(:disabled){background:var(--wa-dark)}.btn.d{color:var(--red)}
+.body{flex:1;overflow:auto;padding:14px 18px;overscroll-behavior:contain}
+.brief{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px}.brief p{margin:0 0 8px}.brief .f{display:flex;gap:4px 16px;flex-wrap:wrap;font-size:13px;color:var(--muted);align-items:center}.brief .f b{color:var(--ink);font-weight:600}
+.note{border-radius:10px;padding:10px 13px;margin-bottom:12px;background:var(--amber-bg);color:var(--amber);display:flex;gap:10px;align-items:center;flex-wrap:wrap}.note span{flex:1;min-width:180px}.note.r{background:var(--red-bg);color:var(--red)}
+.msg{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px}.msg.out{margin-left:7%;background:var(--soft);border-color:transparent}
+.mh{display:flex;gap:8px;align-items:baseline;font-size:13px;color:var(--muted);margin-bottom:6px}.mh b{color:var(--ink);font-size:14px}.mh time{margin-left:auto;flex:none}.mh span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tx{white-space:pre-wrap;overflow-wrap:anywhere}.msg iframe{width:100%;border:0;display:block;background:#fff;border-radius:6px}
+.lk{border:0;background:none;color:var(--wa-dark);font-weight:600;font-size:13px;padding:4px 0;margin-right:14px}.lk:hover{text-decoration:underline}
+.files{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}.file{border:1px solid var(--line);background:#fff;border-radius:8px;padding:5px 10px;font-size:13px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.comp{background:#fff;border-top:1px solid var(--line);padding:11px 18px calc(12px + env(safe-area-inset-bottom))}
+.comp.ai{border-top:3px solid var(--wa)}.ct{display:flex;align-items:center;gap:8px;font-size:13.5px;margin-bottom:7px;flex-wrap:wrap}.ct b{color:var(--wa-dark)}
+.comp label.to{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);margin-bottom:6px}.comp label.to input{flex:1;min-width:0;border:0;border-bottom:1px solid var(--line);padding:3px 0;color:var(--ink);background:none;outline-offset:0}
+.comp textarea{width:100%;min-height:120px;max-height:38vh;border:1px solid var(--line);border-radius:10px;padding:10px 12px;resize:vertical;display:block}
+.acts{display:flex;gap:8px;margin-top:9px;flex-wrap:wrap;align-items:center}.ask{display:flex;gap:8px;margin-top:8px}.ask input{flex:1;min-width:0;border:1px solid var(--line);border-radius:9px;padding:7px 11px}
+.menu{position:fixed;z-index:30;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 34px #0003;padding:6px;width:258px;max-height:72vh;overflow:auto}.menu button{display:block;width:100%;border:0;background:none;text-align:left;border-radius:8px;padding:8px 10px}.menu button:hover{background:var(--page)}.menu h4{margin:8px 10px 2px;font-size:12px;color:var(--muted);font-weight:600}
+.sheet{position:fixed;inset:0;z-index:20;background:var(--page);overflow:auto}.sh{position:sticky;top:0;z-index:2;background:#fff;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;padding:10px 16px}.sh b{font-size:17px;flex:1}
+.wrap{max-width:720px;margin:0 auto;padding:18px 16px 60px}.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:17px 18px;margin-bottom:14px}.card h3{margin:0 0 3px;font-size:16px;display:flex;gap:9px;align-items:center}.card h3 .chip{margin-left:auto}.card>p{margin:0 0 12px;color:var(--muted)}
+.step{width:25px;height:25px;border-radius:50%;background:var(--soft);color:var(--wa-dark);display:grid;place-items:center;font-size:13.5px;flex:none}.step.ok{background:var(--wa);color:#fff}
+.fl{display:block;margin-bottom:11px;font-size:13.5px;font-weight:600}.fl input,.fl textarea,.fl select{display:block;width:100%;margin-top:4px;border:1px solid #cfd6da;border-radius:9px;padding:9px 11px;font-weight:400;font-size:14.5px;background:#fff}.fl small{font-weight:400;color:var(--muted)}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}.copy{display:flex;gap:8px;margin-bottom:10px}.copy code{flex:1;min-width:0;background:var(--page);border:1px dashed #b9c3c9;border-radius:9px;padding:9px 12px;font-size:15px;overflow-wrap:anywhere}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}.tabs .on{background:var(--soft);border-color:var(--wa);color:var(--wa-dark)}ol{margin:0 0 6px;padding-left:20px}li{margin-bottom:4px}
+.sw{display:flex;gap:10px;align-items:flex-start;padding:7px 0}.sw input{width:19px;height:19px;accent-color:var(--wa);margin-top:2px;flex:none}.sw small{display:block;color:var(--muted)}
+.code{font-size:28px;font-weight:750;letter-spacing:.09em}.err{color:var(--red);font-weight:600;font-size:13.5px;margin:8px 0 0}
+.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:14px}.nums b{display:block;font-size:25px;line-height:1.2;font-variant-numeric:tabular-nums}.nums span{color:var(--muted);font-size:13px}
+table{width:100%;border-collapse:collapse}td{padding:7px 0;border-bottom:1px solid var(--line)}td:last-child{text-align:right}
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#1f2c33;color:#fff;border-radius:10px;padding:10px 16px;z-index:50;max-width:90vw}
+.back{display:none}
+@media(max-width:1080px){#app{grid-template:auto auto minmax(0,1fr)/minmax(270px,340px) minmax(0,1fr)}.rail{grid-column:1/-1;display:flex;gap:4px;padding:7px 10px;border-right:0;border-bottom:1px solid var(--line);overflow:auto}.rail button{width:auto;white-space:nowrap;padding:6px 10px;flex:none}.rail h4{display:none}.rail .n{margin-left:0}}
+@media(max-width:760px){#app{grid-template-columns:minmax(0,1fr)}.read{display:none}.list{border:0}.open .read{display:flex;position:fixed;inset:0;z-index:10}.back{display:block}.top{flex-wrap:wrap}.search{order:5;flex-basis:100%;max-width:none}.ib .t{display:none}
+ .rh{padding:8px 10px;flex-wrap:wrap;justify-content:flex-end}.rh h2{font-size:15.5px;flex:1 0 calc(100% - 60px)}.body{padding:12px}.comp{padding:10px 12px calc(10px + env(safe-area-inset-bottom))}.comp textarea{min-height:92px;max-height:28vh}.msg.out{margin-left:5%}.g2{grid-template-columns:1fr}input,textarea,select{font-size:16px!important}.btn,.ib,.rail button{min-height:40px}}
+@media(prefers-reduced-motion:no-preference){.sheet,.menu{animation:in .14s ease-out}@keyframes in{from{opacity:0}}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="seg" id="seg"><button type="button" id="toChats">💬 Chats</button><button type="button" class="on" aria-current="page">✉️ Email</button></div>
+    <input class="search" id="q" type="search" placeholder="Search emails" aria-label="Search emails" autocomplete="off">
+    <span class="grow"></span>
+    <button class="ib" type="button" id="bReport" hidden>📊 <span class="t">Report</span></button>
+    <button class="ib" type="button" id="bSettings" hidden>⚙️ <span class="t">Email settings</span></button>
+  </header>
+  <nav class="rail" id="rail" aria-label="Email folders"></nav>
+  <section class="list" id="list" aria-label="Emails"><div class="empty">Opening emails…</div></section>
+  <main class="read" id="read"></main>
+</div>
+<input type="file" id="pick" multiple hidden>
+<div id="live" role="status" aria-live="polite"></div>
+<script>
+'use strict';
+const WORKER='https://leadvyne-api-proxy.leadvyne.workers.dev';
+const params=new URLSearchParams(location.search), ss=k=>{ try{ return sessionStorage.getItem(k)||''; }catch{ return ''; } };
+const token=params.get('token')||ss('lv_session'), embedded=params.get('embed')==='1'&&window.parent!==window;
+if(embedded) document.documentElement.classList.add('embedded');
+if(/^[mth]$/.test({m:'m',travel:'t',hospitality:'h'}[params.get('skin')]||'')) document.documentElement.classList.add('skin-'+{m:'m',travel:'t',hospitality:'h'}[params.get('skin')]);
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const tell=(type,d={})=>{ if(embedded) try{ parent.postMessage({source:'lv-mail',type,...d},location.protocol==='file:'?'*':location.origin); }catch{} };
+const uid=()=>[...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,'0')).join('');
+async function api(path,body,method){
+  let r; try{ r=await fetch(WORKER+path,{method:method||(body?'POST':'GET'),headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})}); }
+  catch{ throw Object.assign(new Error('No connection. Check your internet and try again.'),{offline:true}); }
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok) throw Object.assign(new Error(r.status===401?'Your session has ended. Open Leadvyne again to sign in.':d.error||`Something went wrong (${r.status}).`),{status:r.status});
+  return d;
+}
+let toastT; function toast(m){ $('live').innerHTML=`<div class="toast">${esc(m)}</div>`; clearTimeout(toastT); toastT=setTimeout(()=>{ $('live').innerHTML=''; },4200); }
+const when=(ms,long)=>{ const d=new Date(ms), n=new Date(), t=d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}); if(d.toDateString()===n.toDateString()) return long?'Today '+t:t; const day=d.toLocaleDateString([],{day:'numeric',month:'short',...(d.getFullYear()!==n.getFullYear()?{year:'numeric'}:{})}); return long?`${day}, ${t}`:day; };
+const size=n=>n>1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';
+
+const VIEWS={inbox:['📥','Enquiries','Customers and new enquiries'],drafts:['✨','To approve','Written by AI. Nothing is sent until you press Send'],followup:['🔔','Follow-ups due','No answer from the customer yet'],waiting:['⏳','Waiting','You replied last'],review:['🤔','Needs review','Leadvyne was not sure. Choose where these belong'],other:['🗂️','Other mail','Suppliers, invoices and newsletters. These do not become leads'],spam:['🚫','Spam','Deleted after 30 days'],done:['✅','Done','Finished emails']};
+const TAGS={enquiry:['💬','Enquiry'],supplier:['🏭','Supplier'],invoice:['🧾','Invoice'],newsletter:['📰','Newsletter'],other:['📄','Other'],spam:['🚫','Spam']};
+let me={}, view='inbox', tag='', rows=[], more=false, cur=null, listNo=0, openNo=0;
+// The reply being written: kept apart from the page so a refresh never wipes it.
+let C={text:'',to:'',cc:'',files:[],dirty:false,op:'',sig:'',busy:false}, saveT=0, saving=Promise.resolve();
+
+async function loadMe(){ me=await api('/mail/me'); tell('unread',{n:me.unread||0}); $('bReport').hidden=!(me.enabled&&me.can_manage); $('bSettings').hidden=!me.can_manage; drawRail(); }
+function drawRail(){
+  if(!me.enabled){ $('rail').innerHTML=''; return; }
+  const b=v=>{ const n=me.counts[v]; if(n===undefined) return ''; const [i,l]=VIEWS[v]; return `<button type="button" data-v="${v}" class="${view===v?'on':''} ${n&&['drafts','followup','review'].includes(v)?'hot':''}"${view===v?' aria-current="true"':''}><span aria-hidden="true">${i}</span>${l}<span class="n">${n||''}</span></button>`; };
+  $('rail').innerHTML=['inbox','drafts','followup','waiting'].map(b).join('')+'<h4>Sorted for you</h4>'+['review','other','spam','done'].map(b).join('');
+}
+async function loadList(append){
+  const no=++listNo, last=rows.at(-1), p=new URLSearchParams({view,q:$('q').value.trim(),tag});
+  if(append&&last) p.set('before',`${last.last_at}_${last.id}`);
+  try{ const d=await api('/mail/list?'+p); if(no!==listNo) return; rows=append?[...rows,...d.rows.filter(r=>!rows.some(x=>x.id===r.id))]:d.rows; more=d.more; drawList(); }
+  catch(e){ if(no===listNo&&(!rows.length||append)) $('list').innerHTML=`<div class="empty"><b>Emails could not be loaded</b>${esc(e.message)}<br><br><button class="btn" data-a="reload">Try again</button></div>`; }
+}
+const chipsOf=t=>[t.send_failed?'<span class="chip r">⚠ Not sent</span>':'',t.draft_src==='ai'?'<span class="chip g">✨ Reply ready</span>':t.draft_src==='followup'?'<span class="chip a">🔔 Follow-up ready</span>':t.draft_src==='staff'?'<span class="chip">✏️ Draft</span>':'',t.urgency==='high'&&t.last_dir==='in'?'<span class="chip a">Urgent</span>':'',
+  t.folder!=='inbox'&&TAGS[t.tag]?`<span class="chip">${TAGS[t.tag].join(' ')}</span>`:'',t.has_files?'<span class="chip">📎</span>':'',t.assignee?`<span class="chip">👤 ${esc(nameOf(t.assignee))}</span>`:''].join('');
+const nameOf=e=>(me.agents||[]).find(a=>a.email===e)?.name||String(e).split('@')[0];
+function drawList(){
+  const s=$('q').value.trim(), [i,l,sub]=VIEWS[view], el=$('list'), top=el.scrollTop;
+  const tags=view==='other'&&!s?`<div class="tags"><button data-t="" class="${tag?'':'on'}">All</button>${['supplier','invoice','newsletter','other'].map(t=>`<button data-t="${t}" class="${tag===t?'on':''}">${TAGS[t].join(' ')}</button>`).join('')}</div>`:'';
+  const none={inbox:['No open enquiries',me.verified?'New customer emails appear here on their own.':'Finish setting up forwarding, then emails appear here.'],drafts:['Nothing to approve','When a customer writes, the AI prepares a reply here.'],followup:['No follow-ups due','If a customer goes quiet, a polite reminder is prepared here.'],review:['Nothing to review','Emails Leadvyne is not sure about come here.'],spam:['No spam','Expected spam is moved here, away from your enquiries.']}[view]||['Nothing here',''];
+  el.innerHTML=`<div class="lh"><b>${s?'Search results':l}</b><small>${s?`For “${esc(s)}”`:sub}</small>${tags}</div>${banner()}`+
+    (rows.map(t=>`<button type="button" class="row ${t.unread?'unread':''} ${cur?.thread.id===t.id?'on':''}" data-id="${t.id}"><span class="r1"><span class="who">${esc(t.contact_name||t.contact_email||'Unknown sender')}</span><time>${when(t.last_at)}</time></span><div class="sub">${esc(t.subject)}</div><div class="pre">${t.last_dir==='out'?'You: ':''}${esc(t.preview)}</div><div class="chips">${chipsOf(t)}</div></button>`).join('')||`<div class="empty"><b>${s?'No emails found':none[0]}</b>${s?'Try a name, an address or a word from the subject. Spam is searched only when the Spam folder is open.':none[1]}</div>`)+
+    (more?'<div class="empty" style="padding:14px"><button class="btn" data-a="more">Show older emails</button></div>':'');
+  el.scrollTop=top;
+}
+function banner(){
+  if(!me.can_manage) return '';
+  const b=(t,x)=>`<div class="note" style="margin:10px 12px 0"><span>${t}</span><button class="btn" data-a="settings">${x}</button></div>`;
+  return !me.verified?b('Forwarding is not working yet.','Finish setup'):me.quiet?b(`No emails since ${when(me.last_received_at,1)}. Forwarding may have stopped.`,'Check'):!me.can_send?b('Connect your mailbox so replies come from your own address.','Connect'):'';
+}
+
+// ── One email ──
+async function openThread(id){
+  await flush(); const no=++openNo;
+  $('app').classList.add('open'); tell('thread',{open:true});
+  if(cur?.thread.id!==id) $('read').innerHTML='<div class="empty">Opening…</div>';
+  try{
+    const d=await api('/mail/thread?id='+id); if(no!==openNo) return;
+    const r=rows.find(x=>x.id===id); if(r) r.unread=0;
+    cur=d; htmlOn.clear(); fillComposer(); drawList(); drawThread(true); loadMe().catch(()=>{});
+  }catch(e){ if(no===openNo) $('read').innerHTML=`<div class="empty"><b>This email could not be opened</b>${esc(e.message)}<br><br><button class="btn" data-a="close">Back</button></div>`; }
+}
+function fillComposer(){ const t=cur.thread; C={text:t.draft_text||'',to:t.contact_email,cc:'',files:[],dirty:false,op:'',sig:'',busy:false}; }
+async function refresh(){ // the open email, without touching what is being typed
+  if(!cur) return; const id=cur.thread.id, no=openNo;
+  const d=await api('/mail/thread?id='+id); if(no!==openNo||cur?.thread.id!==id) return;
+  const same=JSON.stringify([d.thread,d.messages,d.working])===JSON.stringify([cur.thread,cur.messages,cur.working]);
+  const typing=C.dirty||C.busy||C.files.length||document.activeElement?.closest?.('#comp'); cur=d;
+  if(!typing&&C.text!==(d.thread.draft_text||'')) fillComposer();
+  if(!same) drawThread(false,!!typing);
+}
+function close(){ flush(); openNo++; cur=null; $('app').classList.remove('open'); tell('thread',{open:false}); emptyRead(); drawList(); }
+function emptyRead(){ $('read').innerHTML='<div class="empty"><b>Choose an email</b>You will see what the customer wants, and a reply ready for you to check.</div>'; }
+const htmlOn=new Map(); // message id → {html, images}
+function drawThread(scroll,keepComposer){
+  const t=cur.thread, read=$('read'), old=$('body')?.scrollTop||0, spam=t.folder==='spam';
+  const conf=t.tag_by==='rule'?'by your rule':t.tag_by==='staff'?'by your team':'';
+  const fact=(l,v)=>v?`<span>${l} <b>${esc(v)}</b></span>`:'';
+  const notes=[spam?`<div class="note r"><span><b>This is in Spam.</b> ${t.reason?esc(t.reason.replace(/\.?$/,'.')):''} Do not open links or files.</span>${me.can_manage?'<button class="btn" data-a="notspam">Not spam</button>':''}</div>`:'',
+    t.folder==='review'&&me.can_manage&&!cur.working?`<div class="note"><span><b>Where does this belong?</b> ${t.tag==='spam'?'It looks like spam, but we are not sure.':''}</span>${['enquiry','supplier','invoice','spam'].map(k=>`<button class="btn" data-tag="${k}">${TAGS[k].join(' ')}</button>`).join('')}</div>`:'',
+    cur.working?'<div class="note" style="background:var(--soft);color:var(--wa-dark)"><span>✨ Reading this email…</span></div>':''].join('');
+  const brief=(t.summary||t.contact_phone||t.lead_id)&&!spam?`<div class="brief">${t.summary?`<p>${esc(t.summary)}</p>`:''}<div class="f">${fact('Email',t.contact_email)}${fact('Phone',t.contact_phone)}${t.language&&!/^english$/i.test(t.language)?fact('Language',t.language):''}${t.urgency==='high'?'<span class="chip a">Urgent</span>':''}
+    ${t.lead_id?'<button class="lk" data-a="lead">👤 View lead</button>':t.folder==='inbox'&&t.contact_email?'<button class="lk" data-a="mklead">＋ Create lead</button>':''}</div></div>`:'';
+  const html=`<div class="rh"><button class="ib back" data-a="close" aria-label="Back">←</button><h2>${esc(t.subject)}</h2>
+    <button class="btn" data-a="tagmenu" title="${esc(conf)}">${(TAGS[t.tag]||TAGS.other).join(' ')} ▾</button>
+    ${spam?'':t.status==='done'?'<button class="btn" data-a="reopen">Reopen</button>':'<button class="btn" data-a="done">✓ Done</button>'}<button class="btn" data-a="moremenu" aria-label="More">⋯</button></div>
+    <div class="body" id="body">${notes}${brief}${t.tag==='invoice'&&me.accounting&&!spam?billHtml(t):''}${cur.messages.map(msgHtml).join('')}</div>`;
+  const comp=keepComposer&&$('comp'); // moved over as it is, so the cursor and typed text stay
+  const focus=comp&&comp.contains(document.activeElement)?document.activeElement:null, sel=focus&&'selectionStart' in focus?[focus.selectionStart,focus.selectionEnd]:null;
+  const tmp=document.createElement('div'); tmp.innerHTML=html;
+  if(comp){ for(const n of [...read.children]) if(n!==comp) n.remove(); [...tmp.children].forEach(n=>read.insertBefore(n,comp)); if(focus&&document.activeElement!==focus){ focus.focus(); if(sel) try{ focus.setSelectionRange(...sel); }catch{} } }
+  else { read.replaceChildren(...tmp.children); if(!spam) { const c=document.createElement('div'); c.id='comp'; read.append(c); drawComposer(); } }
+  for(const m of cur.messages) if(htmlOn.has(m.id)) mountHtml(m.id);
+  const last=[...read.querySelectorAll('.msg')].at(-1);
+  if(scroll&&last&&cur.messages.length>1) last.scrollIntoView({block:'start'}); else if(!scroll) $('body').scrollTop=old;
+}
+function msgHtml(m){
+  const out=m.dir==='out', files=m.files.map((f,n)=>({...f,n})).filter(f=>!f.inline);
+  const st=!out?'':m.status==='sent'?'':m.status==='failed'?`<div class="note r" style="margin:9px 0 0"><span><b>Not sent.</b> ${esc(m.error)}</span><button class="btn" data-retry="${m.id}">Send again</button></div>`:`<div class="mh" style="margin:7px 0 0">⏳ ${m.status==='sending'?'Sending…':'Waiting to be sent. '+esc(m.error||'')}</div>`;
+  const other=m.reply_to&&m.reply_to!==m.from_email?` · replies go to ${esc(m.reply_to)}`:'';
+  return `<article class="msg ${m.dir}"><div class="mh"><b>${esc(out?(m.sent_by||'You'):(m.from_name||m.from_email))}</b><span>${out?'to '+esc(m.to.join(', ')):esc(m.from_name?m.from_email:'')+other}</span><time>${when(m.at,1)}</time></div>
+    ${htmlOn.has(m.id)?`<div data-html="${m.id}"></div>`:`<div class="tx">${esc(m.body)||'<i>(no text)</i>'}</div>`}${m.quoted&&!htmlOn.has(m.id)?`<details><summary class="lk">Earlier emails</summary><div class="tx" style="color:var(--muted)">${esc(m.quoted)}</div></details>`:''}
+    ${m.html?htmlOn.has(m.id)?`<button class="lk" data-text="${m.id}">Show as text</button>${htmlOn.get(m.id).images?'':`<button class="lk" data-img="${m.id}">Show pictures</button>`}`:`<button class="lk" data-show="${m.id}">Show original layout</button>`:''}
+    ${files.length?`<div class="files">${files.map(f=>f.missing?`<span class="file">📎 ${esc(f.name)}</span>`:`<button class="file" data-file="${m.id}" data-n="${f.n}">📎 ${esc(f.name)} <small>${size(f.size)}</small></button>`).join('')}</div>`:''}${st}</article>`;
+}
+// The email's own page: no scripts, no forms, nothing loaded from outside until "Show pictures" (a
+// picture tells the sender the email was opened). Shown in a frame that cannot run anything.
+function safeDoc(html,images){
+  const d=new DOMParser().parseFromString(html,'text/html');
+  d.querySelectorAll('script,iframe,frame,object,embed,base,meta,link,noscript,template,svg').forEach(n=>n.remove());
+  d.querySelectorAll('form,input,button,textarea,select').forEach(n=>n.replaceWith(...n.childNodes));
+  d.querySelectorAll('*').forEach(n=>{ for(const a of [...n.attributes]) if(/^on/i.test(a.name)||(/^(href|src|action|background|xlink:href|srcset|poster)$/i.test(a.name)&&/^\s*(javascript|vbscript|data:text|cid:|file:)/i.test(a.value))) n.removeAttribute(a.name); });
+  d.querySelectorAll('a[href]').forEach(a=>{ a.target='_blank'; a.rel='noopener noreferrer'; a.title=a.href; });
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';img-src data:${images?' https:':''}"><meta name="referrer" content="no-referrer"><style>body{margin:0;font:14.5px/1.5 Arial,sans-serif;overflow-wrap:anywhere}img{max-width:100%;height:auto}table{max-width:100%}</style></head><body>${[...d.querySelectorAll('style')].filter(s=>!d.body.contains(s)).map(s=>s.outerHTML).join('')}${d.body.innerHTML}</body></html>`;
+}
+function mountHtml(id){
+  const el=document.querySelector(`[data-html="${id}"]`), h=htmlOn.get(id); if(!el||!h) return;
+  const f=document.createElement('iframe'); f.title='Email'; f.setAttribute('sandbox','allow-same-origin allow-popups allow-popups-to-escape-sandbox'); f.style.height='200px';
+  const fit=()=>{ try{ f.style.height=Math.min(6000,f.contentDocument.documentElement.scrollHeight+4)+'px'; }catch{} };
+  f.onload=()=>{ fit(); try{ f.contentDocument.querySelectorAll('img').forEach(i=>i.addEventListener('load',fit)); }catch{} };
+  f.srcdoc=safeDoc(h.html,h.images); el.replaceChildren(f);
+}
+function billHtml(t){
+  if(t.bill_id) return '<div class="brief">🧾 Saved in Accounting as an unpaid bill.</div>';
+  const i=t.invoice||{}, f=(k,l,type='text')=>`<label class="fl">${l}<input name="${k}" type="${type}" value="${esc(i[k]||'')}"${type==='number'?' step="0.01" min="0"':''}></label>`;
+  return `<details class="brief" id="bill"${billOpen?' open':''}><summary><b>🧾 Add this invoice to Accounting</b></summary><p style="margin-top:8px">Check the details against the invoice, then save. It is added as an unpaid bill.</p><form id="billForm"><div class="g2">${f('supplier','Supplier')}${f('number','Invoice number')}${f('date','Bill date','date')}${f('due','Due date','date')}${f('total','Total amount','number')}${f('currency','Currency (AED, INR…)')}</div><div class="acts"><button class="btn p">Save as bill</button><button type="button" class="btn" data-a="billread">✨ Read the attached file</button></div><p class="err" hidden></p></form></details>`;
+}
+let billOpen=false;
+
+// ── Reply ──
+function drawComposer(){
+  const el=$('comp'); if(!el||!cur) return; const t=cur.thread, src=C.dirty?'staff':t.draft_src, ai=src==='ai'||src==='followup';
+  if(!cur.reply_ok){ el.className='comp'; el.innerHTML=`<div class="ct"><span>${me.can_manage?'Connect your mailbox to reply from your own address.':'Replies are not set up yet. Ask your admin to connect the mailbox.'}</span>${me.can_manage?'<button class="btn p" data-a="settings">Connect mailbox</button>':''}</div>${C.text?`<div class="tx" style="max-height:30vh;overflow:auto;color:var(--muted)">${esc(C.text)}</div>`:''}`; return; }
+  if(!C.open&&!C.text&&!C.files.length){ el.className='comp'; el.innerHTML='<div class="acts" style="margin:0"><button class="btn p" data-a="write">↩ Reply</button><button class="btn" data-a="aiwrite">✨ Write with AI</button></div>'; return; }
+  el.className='comp'+(ai?' ai':'');
+  el.innerHTML=`<div class="ct">${ai?`<b>${src==='followup'?'🔔 Follow-up written by AI':'✨ Reply written by AI'}</b><span>Check it, change anything, then send.</span>`:'<b>Your reply</b>'}</div>
+    <label class="to">To<input id="cTo" value="${esc(C.to)}" autocomplete="off" inputmode="email"></label>${C.cc||C.ccOn?`<label class="to">Cc<input id="cCc" value="${esc(C.cc)}" autocomplete="off" inputmode="email"></label>`:''}
+    <textarea id="cText" aria-label="Reply">${esc(C.text)}</textarea>
+    ${C.files.length?`<div class="files">${C.files.map((f,i)=>`<button class="file" data-rm="${i}" title="Remove">📎 ${esc(f.name)} ✕</button>`).join('')}</div>`:''}
+    <div class="ask"><input id="cAsk" placeholder="Tell the AI what to change, e.g. “shorter, offer Friday”" aria-label="Tell the AI what to change"><button class="btn" data-a="aiwrite">✨ Rewrite</button></div>
+    <div class="acts"><button class="btn p" data-a="send">${ai?'Approve &amp; send':'Send'}</button><button class="btn" data-a="senddone">Send &amp; mark done</button>${me.storage?'<button class="btn" data-a="attach">📎 Attach</button>':''}${C.cc||C.ccOn?'':'<button class="btn" data-a="cc">Cc</button>'}<span class="grow"></span><button class="btn d" data-a="discard">Discard</button></div><p class="err" id="cErr" role="alert" hidden></p>`;
+  busy(C.busy);
+}
+const busy=b=>{ C.busy=b; $('comp')?.querySelectorAll('button,textarea,input').forEach(x=>x.disabled=b); };
+const cErr=m=>{ const e=$('cErr'); if(e){ e.textContent=m; e.hidden=!m; }else if(m) toast(m); };
+function changed(){ C.dirty=true; clearTimeout(saveT); const id=cur.thread.id, mine=C; saveT=setTimeout(()=>save(id,mine),1200); }
+function save(id,c){ clearTimeout(saveT); saveT=0; const text=c.text; saving=saving.then(()=>api('/mail/act',{id,op:'save_draft',text}).then(d=>{ if(c.text===text) c.dirty=false; if(cur?.thread.id===id&&C===c){ cur.thread.draft_text=text; cur.thread.draft_src=d.thread.draft_src; } const r=rows.find(x=>x.id===id); if(r) Object.assign(r,d.thread); },()=>{})); return saving; }
+function flush(){ return saveT&&cur&&C.dirty?save(cur.thread.id,C):Promise.resolve(); }
+async function send(done){
+  if(C.busy) return; const id=cur.thread.id, c=C;
+  if(!c.text.trim()) return cErr('Write a reply first.');
+  if(!c.to.trim()) return cErr('Enter the customer’s email address.');
+  clearTimeout(saveT); saveT=0; cErr(''); busy(true); await saving; // a late draft save must not bring the text back
+  const body={id,to:c.to,cc:c.cc,text:c.text,done:!!done,files:c.files.map(({name,type,b64})=>({name,type,b64}))}, sig=JSON.stringify(body);
+  if(c.sig!==sig){ c.sig=sig; c.op=uid(); } // the same reply pressed again after a lost connection stays one email
+  try{
+    const r=await api('/mail/send',{...body,op_id:c.op});
+    toast(r.status==='sent'?'Sent':r.status==='failed'?'Not sent: '+r.error:'The mail server is busy. We will keep trying.');
+    if(cur?.thread.id===id){ C={text:'',to:c.to,cc:'',files:[],dirty:false,op:'',sig:'',busy:false}; if(done&&r.status!=='failed') close(); else { document.activeElement?.blur?.(); await openThread(id); } }
+  }catch(e){ busy(false); if(cur?.thread.id===id) cErr(e.offline?'No connection. Press Send again: it will not be sent twice.':e.message); }
+  loadList(); loadMe().catch(()=>{});
+}
+async function aiWrite(){
+  const id=cur.thread.id, ask=$('cAsk')?.value.trim()||'', c=C; C.open=true; drawComposer(); busy(true); const b=$('comp').querySelector('[data-a=aiwrite]'); if(b) b.textContent='✨ Writing…';
+  try{ const d=await api('/mail/draft',{id,instruction:ask?ask+(c.text?`\nCurrent draft:\n${c.text}`:''):''}); if(cur?.thread.id!==id) return; c.text=d.text; c.busy=false; changed(); drawComposer(); }
+  catch(e){ c.busy=false; if(cur?.thread.id===id){ drawComposer(); cErr(e.message); } }
+}
+async function act(op,extra={},msg){
+  const id=cur.thread.id; try{ const d=await api('/mail/act',{id,op,...extra}); if(msg) toast(msg); if(cur?.thread.id===id) Object.assign(cur.thread,d.thread); return d.thread; }catch(e){ toast(e.message); return null; }finally{ loadList(); loadMe().catch(()=>{}); }
+}
+async function setTag(k,always){ const id=cur.thread.id; clearTimeout(saveT); saveT=0; const t=await act('tag',{tag:k,always},always?`Saved. Next time these go to ${VIEWS[t2f(k)][1]}.`:`Moved to ${VIEWS[t2f(k)][1]}`); if(t&&cur?.thread.id===id){ if(k==='spam') close(); else openThread(id); } }
+const t2f=k=>k==='enquiry'?'inbox':k==='spam'?'spam':'other';
+function menu(btn,html){
+  document.querySelector('.menu')?.remove(); const m=document.createElement('div'); m.className='menu'; m.innerHTML=html; document.body.append(m);
+  const r=btn.getBoundingClientRect(); m.style.left=Math.max(8,Math.min(r.right-258,innerWidth-266))+'px'; m.style.top=Math.max(8,Math.min(r.bottom+6,innerHeight-m.offsetHeight-8))+'px'; m.querySelector('button')?.focus();
+  const off=e=>{ if(e.type==='keydown'&&e.key!=='Escape') return; if(e.type==='click'&&btn.contains(e.target)) return; m.remove(); removeEventListener('click',off); removeEventListener('keydown',off); if(e.type==='keydown') btn.focus(); }; setTimeout(()=>{ addEventListener('click',off); addEventListener('keydown',off); });
+}
+
+// ── Settings ──
+let S=null, prov='google';
+const STEPS={google:['Gmail / Google Workspace',['Open Gmail on a computer → ⚙️ → <b>See all settings</b> → <b>Forwarding and POP/IMAP</b>.','Press <b>Add a forwarding address</b> and paste the address above.','Google sends a code. It appears <b>on this page</b>, under the address, in a minute or two. Type it into Gmail.','Choose <b>Forward a copy of incoming mail to</b> your Leadvyne address, keep Gmail’s copy, and press <b>Save Changes</b>.']],
+  zoho:['Zoho Mail',['Open Zoho Mail → <b>Settings</b> → <b>Mail accounts</b> → your address → <b>Email forwarding</b>.','Add the address above. Zoho sends a code, which appears on this page, under the address.','Enter the code, and keep a copy in your mailbox.']],
+  hostinger:['Hostinger',['Open hPanel → <b>Emails</b> → <b>Manage</b> → <b>Forwarders</b>.','Create a forwarder from your mailbox to the address above, and keep a copy.','If Hostinger asks you to confirm, the code or link appears on this page, under the address.']],
+  outlook:['Outlook / Microsoft 365',['Open Outlook on the web → ⚙️ → <b>Mail</b> → <b>Forwarding</b>.','Turn it on, paste the address above, and tick <b>Keep a copy</b>.','Nothing arriving? Microsoft blocks forwarding to outside addresses until your Microsoft 365 admin allows it.']]};
+const SMTP={google:['Google','Use an <b>app password</b>, not your normal one: Google Account → Security → 2-Step Verification → App passwords.'],zoho:['Zoho','Use an <b>app password</b>: Zoho Accounts → Security → App passwords.'],zoho_in:['Zoho India','Use an <b>app password</b>: Zoho Accounts → Security → App passwords.'],hostinger:['Hostinger','Use the password of this mailbox.'],custom:['Other','Ask your email company for the outgoing (SMTP) server that uses port 465.'],outlook:['Outlook','Microsoft does not offer the connection Leadvyne uses (port 465). Send through Resend instead.']};
+let smtpP='google';
+async function openSettings(){ sheet('Email settings','<div class="empty">Opening…</div>'); try{ S=await api('/mail/settings'); drawSettings(); }catch(e){ sheet('Email settings',`<div class="empty">${esc(e.message)}</div>`); } }
+function sheet(title,html){ let s=$('sheet'); if(!s){ s=document.createElement('div'); s.id='sheet'; s.className='sheet'; s.setAttribute('role','dialog'); s.setAttribute('aria-label',title); document.body.append(s); } const top=s.scrollTop; s.innerHTML=`<div class="sh"><b>${title}</b><button class="btn" data-a="closesheet">Close</button></div><div class="wrap">${html}</div>`; s.scrollTop=top; }
+function drawSettings(){
+  if(!S.setup||!S.enabled) return sheet('Email settings',`<div class="card"><h3>✉️ Never miss an email enquiry</h3><p>Forward your business mailbox to Leadvyne. Your own mailbox keeps working as before.</p><ul style="padding-left:20px"><li>Enquiries become leads. Suppliers, invoices and newsletters stay apart.</li><li>Expected spam goes straight to a Spam folder.</li><li>AI prepares a reply. It is sent only when a person approves it.</li></ul><button class="btn p" data-s="enable">${S.setup?'Turn on again':'Turn on Email'}</button></div>`);
+  const ok=!!S.verified_at, step=(n,done)=>`<span class="step ${done?'ok':''}">${done?'✓':n}</span>`, sw=(k,l,d)=>`<label class="sw"><input type="checkbox" name="${k}" ${S[k]?'checked':''}><span>${l}<small>${d}</small></span></label>`;
+  sheet('Email settings',`
+  <div class="card"><h3>${step(1,S.mailboxes.length)} Your business email</h3><p>The address your customers write to.</p><form data-f="boxes"><label class="fl">Email address <small>(separate several with a comma)</small><input name="mailboxes" value="${esc(S.mailboxes.join(', '))}" placeholder="info@yourcompany.com" required></label><button class="btn">Save</button><p class="err" hidden></p></form></div>
+  <div class="card"><h3>${step(2,ok)} Forward it to Leadvyne ${ok?'<span class="chip g">Working</span>':'<span class="chip a">Waiting for the first email</span>'}</h3><p>${ok?`Last email received ${when(S.last_received_at,1)}.`:'Set your mailbox to forward a copy of every email to this address.'}</p>
+    <div class="copy"><code id="addr">${esc(S.address)}</code><button class="btn" data-s="copy">Copy</button></div>
+    ${S.confirm&&!ok?`<div class="note" style="background:var(--soft);color:var(--wa-dark)"><span>Your confirmation code<br>${S.confirm.code?`<b class="code">${esc(S.confirm.code)}</b>`:''}${S.confirm.link?`<br><a href="${esc(S.confirm.link)}" target="_blank" rel="noopener noreferrer">Or open the confirmation link</a>`:''}</span></div>`:''}
+    <details${ok?'':' open'}><summary class="lk">How to do it</summary><div class="tabs">${Object.entries(STEPS).map(([k,v])=>`<button type="button" class="btn ${prov===k?'on':''}" data-prov="${k}">${v[0]}</button>`).join('')}</div><ol>${STEPS[prov][1].map(x=>`<li>${x}</li>`).join('')}</ol><p style="color:var(--muted);margin:0">Then send an email to your business address from another account. This page changes to “Working” by itself.</p></details></div>
+  <div class="card"><h3>${step(3,S.can_send)} Reply from your own address ${S.can_send?`<span class="chip g">${S.send_mode==='smtp'?'Mailbox connected':'Using Resend'}</span>`:''}</h3><p>${S.can_send?`Replies are sent from <b>${esc(S.from_email)}</b>.`:'Customers see your real address, and answers come back here.'}</p>
+    ${S.can_send?'<button class="btn d" data-s="disconnect">Disconnect</button> ':''}<details${S.can_send?'':' open'}><summary class="lk">${S.can_send?'Change the connection':'Choose your email company'}</summary><div class="tabs">${Object.entries(SMTP).map(([k,v])=>`<button type="button" class="btn ${smtpP===k?'on':''}" data-smtp="${k}">${v[0]}</button>`).join('')}</div><p style="margin:0 0 10px">${SMTP[smtpP][1]}</p>
+    ${smtpP==='outlook'?`<button class="btn p" data-s="resend" ${S.resend_ready?'':'disabled'}>Send with Resend</button>${S.resend_ready?'':'<p class="err" style="color:var(--muted)">First connect Resend in Settings → Integrations.</p>'}`:`<form data-f="smtp">${smtpP==='custom'?`<label class="fl">Mail server<input name="host" value="${esc(S.smtp.host)}" placeholder="smtp.yourcompany.com" required></label>`:''}<div class="g2"><label class="fl">Mailbox<input name="user" value="${esc(S.smtp.user||S.mailboxes[0]||'')}" autocomplete="off" required></label><label class="fl">Password<input name="pass" type="password" autocomplete="new-password" placeholder="${S.smtp.saved?'Saved. Type a new one to change it':''}"></label></div><label class="fl">Name customers see<input name="from_name" value="${esc(S.from_name)}" placeholder="Your company"></label><button class="btn p">Connect &amp; send a test</button> ${S.resend_ready&&S.send_mode!=='resend'?'<button type="button" class="btn" data-s="resend">Use Resend instead</button>':''}<p class="err" hidden></p></form>`}</details></div>
+  <div class="card"><h3>Replies and follow-ups</h3><form data-f="opts">${sw('auto_draft','Prepare replies with AI','A person always checks and sends them.')}${sw('create_leads','Make a lead from every enquiry','Known customers are linked to their existing lead.')}${sw('followup_on','Prepare follow-ups','When a customer goes quiet, at most two. You approve each one.')}<div class="g2"><label class="fl">Follow up after (days)<input name="followup_days" type="number" min="1" max="30" value="${S.followup_days}"></label><label class="fl">Warn me when no email arrives for (hours)<input name="quiet_hours" type="number" min="0" max="720" value="${S.quiet_hours}"></label></div><label class="fl">Signature<textarea name="signature" rows="4" placeholder="Your company&#10;Phone">${esc(S.signature)}</textarea></label><button class="btn p">Save</button><p class="err" hidden></p></form></div>
+  <div class="card"><h3>Sender rules</h3><p>To add one, open an email, press its label and choose “Always”.</p><div id="rules">Loading…</div></div>
+  ${S.storage?'':'<div class="note"><span>File storage is not set up on the server, so attachments and original layouts are not kept.</span></div>'}
+  <div class="card"><h3>Advanced</h3><p>A new address stops the old one at once. You will need to change your forwarding.</p><button class="btn" data-s="new_address">Make a new address</button> <button class="btn d" data-s="disable">Turn off Email</button></div>`);
+  loadRules();
+}
+async function loadRules(del){ try{ const {rules}=await api('/mail/rules'+(del?'?id='+del:''),null,del?'DELETE':'GET'); const el=$('rules'); if(el) el.innerHTML=rules.length?`<table>${rules.map(r=>`<tr><td><b>${r.kind==='domain'?'Everyone at ':''}${esc(r.value)}</b> → ${TAGS[r.tag].join(' ')}</td><td><button class="lk" data-rule="${r.id}" aria-label="Remove the rule for ${esc(r.value)}">Remove</button></td></tr>`).join('')}</table>`:'No rules yet.'; }catch(e){ const el=$('rules'); if(el) el.textContent=e.message; } }
+async function saveSettings(body,btn,err,msg){
+  if(btn) btn.disabled=true; if(err) err.hidden=true;
+  try{ S=await api('/mail/settings',body); if(msg) toast(msg); drawSettings(); await loadMe(); loadList(); if(cur) refresh().then(()=>{ if(!C.dirty) drawComposer(); }).catch(()=>{}); }
+  catch(e){ if(err){ err.textContent=e.message; err.hidden=false; }else toast(e.message); }finally{ if(btn) btn.disabled=false; }
+}
+let days=30;
+async function openReport(){
+  sheet('Email report','<div class="empty">Opening…</div>');
+  try{ const r=await api('/mail/report?days='+days), ms=r.median_reply_ms, t=ms===null?'–':ms<36e5?Math.max(1,Math.round(ms/6e4))+' min':ms<1728e5?Math.round(ms/36e5)+' h':Math.round(ms/864e5)+' days', n=(v,l)=>`<div><b>${v}</b><span>${l}</span></div>`;
+    sheet('Email report',`<div class="tabs">${[7,30,90].map(d=>`<button class="btn ${d===days?'on':''}" data-days="${d}">Last ${d} days</button>`).join('')}</div><div class="card nums">${n(r.enquiries,'Enquiries')}${n(r.leads,'Leads from email')}${n(r.replied,'Answered')}${n(r.unanswered,'Still waiting for a reply')}${n(t,'Usual time to first reply')}${n(r.tags.spam||0,'Spam kept away')}</div><div class="card"><h3>What came in</h3><table>${Object.entries(TAGS).map(([k,v])=>`<tr><td>${v.join(' ')}</td><td>${r.tags[k]||0}</td></tr>`).join('')}</table><p style="margin:8px 0 0">Spam is deleted after 30 days, so older spam is not counted.</p></div><div class="card"><h3>Replies sent by your team</h3>${r.team.length?`<table>${r.team.map(x=>`<tr><td>${esc(nameOf(x.email))}</td><td>${x.sent}</td></tr>`).join('')}</table>`:'No replies sent yet.'}</div>`);
+  }catch(e){ sheet('Email report',`<div class="empty">${esc(e.message)}</div>`); }
+}
+
+// ── Clicks ──
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('button'); if(!b||b.disabled) return; const d=b.dataset;
+  if(d.v){ view=d.v; tag=''; $('q').value=''; rows=[]; if(cur) close(); drawRail(); $('list').innerHTML='<div class="empty">Opening…</div>'; return loadList(); }
+  if(d.t!==undefined){ tag=d.t; return loadList(); }
+  if(d.id) return openThread(Number(d.id));
+  if(d.tag) return setTag(d.tag,d.always);
+  if(d.assign!==undefined) return act('assign',{to:d.assign},d.assign?`Given to ${nameOf(d.assign)}`:'Not assigned now').then(t=>t&&cur&&drawThread(false,true));
+  if(d.show||d.img){ const id=Number(d.show||d.img); try{ const h=htmlOn.get(id)||await api('/mail/html?id='+id); htmlOn.set(id,{html:h.html,images:!!d.img}); drawThread(false,true); }catch(x){ toast(x.message); } return; }
+  if(d.text){ htmlOn.delete(Number(d.text)); return drawThread(false,true); }
+  if(d.file) return download(Number(d.file),Number(d.n),b);
+  if(d.retry){ b.disabled=true; try{ const r=await api('/mail/retry',{id:Number(d.retry)}); toast(r.status==='sent'?'Sent':r.status==='queued'?'The mail server is busy. We will keep trying.':'Not sent: '+r.error); }catch(x){ toast(x.message); } refresh().catch(()=>{}); return loadList(); }
+  if(d.rm!==undefined){ C.files.splice(Number(d.rm),1); return drawComposer(); }
+  if(d.prov){ prov=d.prov; return drawSettings(); } if(d.smtp){ smtpP=d.smtp; return drawSettings(); } if(d.days){ days=Number(d.days); return openReport(); } if(d.rule) return loadRules(d.rule);
+  if(d.s){
+    if(d.s==='copy'){ try{ await navigator.clipboard.writeText(S.address); toast('Address copied'); }catch{ getSelection().selectAllChildren($('addr')); toast('Press Copy on your keyboard'); } return; }
+    const sure={new_address:'Make a new address? Emails sent to the old one will no longer arrive.',disable:'Turn off Email? New emails will no longer come into Leadvyne. Your own mailbox is not affected.',disconnect:'Disconnect? Your team cannot reply from Leadvyne until you connect again.'}[d.s];
+    if(sure&&!confirm(sure)) return; return saveSettings({op:d.s},b);
+  }
+  const t=cur?.thread;
+  switch(d.a){
+    case 'reload': return start(); case 'more': b.disabled=true; return loadList(true); case 'settings': return openSettings(); case 'closesheet': $('sheet')?.remove(); return; case 'close': return close();
+    case 'done': await flush(); if(await act('done',{},'Marked as done')) close(); return; case 'reopen': if(await act('reopen')) drawThread(false,true); return;
+    case 'notspam': if(await act('not_spam',{},'Moved out of Spam. We are reading it again.')) openThread(t.id); return;
+    case 'mklead': b.disabled=true; if(await act('lead',{},'Lead created')) drawThread(false,true); else b.disabled=false; return;
+    case 'lead': if(embedded) tell('lead',{leadId:t.lead_id}); else window.open('dashboard.html?full=1&lead='+encodeURIComponent(t.lead_id),'_blank'); return;
+    case 'tagmenu': { const dom=(t.contact_email.split('@')[1]||''), keys=me.can_manage?Object.keys(TAGS):['spam'];
+      return menu(b,`<h4>Move to</h4>${keys.filter(k=>k!==t.tag||t.folder==='review').map(k=>`<button data-tag="${k}">${TAGS[k].join(' ')}</button>`).join('')}${me.can_manage&&t.contact_email?`<h4>Always, for ${esc(t.contact_email)}</h4>${keys.filter(k=>k!=='other').map(k=>`<button data-tag="${k}" data-always="email">${TAGS[k].join(' ')}</button>`).join('')}${dom?`<h4>Always, for everyone at ${esc(dom)}</h4>${['supplier','spam'].map(k=>`<button data-tag="${k}" data-always="domain">${TAGS[k].join(' ')}</button>`).join('')}`:''}`:''}`); }
+    case 'moremenu': return menu(b,`<button data-a="unread">Mark as unread</button><h4>Give to</h4>${(me.agents||[]).filter(a=>me.can_manage||a.email===me.me).map(a=>`<button data-assign="${esc(a.email)}">${t.assignee===a.email?'✓ ':''}${esc(a.name)}</button>`).join('')}${t.assignee?'<button data-assign="">Nobody</button>':''}`);
+    case 'unread': if(await act('unread')) close(); return;
+    case 'write': C.open=true; if(!C.text&&me.signature) C.text='\n\n'+me.signature; drawComposer(); { const x=$('cText'); x.focus(); x.setSelectionRange(0,0); } return;
+    case 'aiwrite': return aiWrite(); case 'cc': C.ccOn=true; drawComposer(); $('cCc').focus(); return; case 'attach': return $('pick').click();
+    case 'send': return send(false); case 'senddone': return send(true);
+    case 'discard': if(C.dirty&&!confirm('Discard this reply?')) return; clearTimeout(saveT); saveT=0; await saving; if(await act('discard')){ cur.thread.draft_text=''; fillComposer(); drawComposer(); } return;
+    case 'billread': { const er=$('billForm').querySelector('.err'); b.disabled=true; b.textContent='✨ Reading…'; er.hidden=true; billOpen=true; try{ const r=await api('/mail/bill/read',{id:t.id}); if(cur?.thread.id===t.id){ cur.thread.invoice=r.invoice; drawThread(false,true); toast(`Read from ${r.file}. Please check it.`); } }catch(x){ er.textContent=x.message; er.hidden=false; b.disabled=false; b.textContent='✨ Read the attached file'; } return; }
+  }
+});
+document.addEventListener('submit',async e=>{
+  e.preventDefault(); const f=e.target, v=Object.fromEntries(new FormData(f)), btn=f.querySelector('button:not([type=button])'), err=f.querySelector('.err');
+  if(f.dataset.f==='boxes') return saveSettings({op:'save',mailboxes:v.mailboxes},btn,err,'Saved');
+  if(f.dataset.f==='opts') return saveSettings({op:'save',...v,quiet_hours:Number(v.quiet_hours),auto_draft:!!v.auto_draft,create_leads:!!v.create_leads,followup_on:!!v.followup_on},btn,err,'Saved');
+  if(f.dataset.f==='smtp') return saveSettings({op:'smtp',provider:smtpP==='custom'?'':smtpP,...v},btn,err,'Connected. A test email is on its way to your mailbox.');
+  if(f.id==='billForm'){ const t=cur.thread; btn.disabled=true; err.hidden=true; try{ await api('/mail/bill',{id:t.id,invoice:v}); toast('Saved in Accounting'); billOpen=false; refresh(); }catch(x){ err.textContent=x.message; err.hidden=false; btn.disabled=false; } }
+});
+document.addEventListener('input',e=>{ const t=e.target; if(t.id==='cText'){ C.text=t.value; changed(); } else if(t.id==='cTo') C.to=t.value; else if(t.id==='cCc') C.cc=t.value; else if(t.id==='q'){ clearTimeout(t._t); t._t=setTimeout(()=>loadList(),300); } });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&!document.querySelector('.menu')) $('sheet')?.remove(); if(e.key==='Enter'&&e.target.id==='cAsk'){ e.preventDefault(); aiWrite(); } });
+$('pick').addEventListener('change',async()=>{
+  const c=C, files=[...$('pick').files]; $('pick').value='';
+  if(c.files.reduce((n,f)=>n+f.size,0)+files.reduce((n,f)=>n+f.size,0)>10*1048576) return cErr('Files can be 10 MB in total.');
+  for(const f of files) c.files.push({name:f.name,type:f.type,size:f.size,b64:await new Promise((ok,no)=>{ const r=new FileReader(); r.onload=()=>ok(String(r.result).split(',')[1]||''); r.onerror=no; r.readAsDataURL(f); })});
+  if(c===C) drawComposer();
+});
+async function download(id,n,b){
+  b.disabled=true; try{ const f=cur.messages.find(m=>m.id===id).files[n], r=await fetch(`${WORKER}/mail/file?id=${id}&n=${n}`,{headers:{Authorization:'Bearer '+token}}); if(!r.ok) throw new Error('This file could not be downloaded.'); const u=URL.createObjectURL(await r.blob()), a=document.createElement('a'); a.href=u; a.download=f.name; a.click(); setTimeout(()=>URL.revokeObjectURL(u),30000); }catch(x){ toast(x.message); }finally{ b.disabled=false; }
+}
+$('bSettings').onclick=openSettings; $('bReport').onclick=openReport;
+$('toChats').onclick=async()=>{ await flush(); embedded?tell('chats'):location.href='chats.html?'+new URLSearchParams({client:params.get('client')||ss('lv_cid'),token}); };
+addEventListener('message',e=>{ if(embedded&&e.source===parent&&e.data?.source==='lv-chats-mail'){ if(e.data.type==='close'){ if($('sheet')) $('sheet').remove(); else if(cur) close(); } if(e.data.type==='show') tick(); } });
+addEventListener('pagehide',()=>flush());
+
+// ── Keeping up to date ── every 30 s while the page is in view; every 5 s while the AI is reading.
+let n=0;
+async function tick(){
+  if(document.hidden||!me.enabled&&!S) return;
+  try{ await loadMe(); if(me.enabled){ if(rows.length<=50) loadList(); if(cur) await refresh(); } }catch{}
+  if($('sheet')&&S?.enabled&&!S.verified_at&&!document.activeElement?.closest?.('#sheet form')) try{ const s=await api('/mail/settings'); if(JSON.stringify([s.verified_at,s.confirm])!==JSON.stringify([S.verified_at,S.confirm])){ S=s; drawSettings(); } }catch{}
+}
+setInterval(()=>{ n++; if(n%6===0||(cur?.working&&!document.hidden)||($('sheet')&&S?.enabled&&!S.verified_at)) tick(); },5000);
+async function start(){
+  if(!token){ $('list').innerHTML='<div class="empty"><b>Please sign in</b>Open Email from the Chats page in Leadvyne.</div>'; return; }
+  try{ await loadMe(); }catch(e){ $('list').innerHTML=`<div class="empty"><b>Email could not be opened</b>${esc(e.message)}<br><br><button class="btn" data-a="reload">Try again</button></div>`; return; }
+  if(!me.enabled){ $('list').innerHTML=''; $('read').innerHTML=`<div class="empty"><b>Email is not turned on</b>${me.can_manage?'':'Ask your admin to turn it on.'}</div>`; if(me.can_manage) openSettings(); return; }
+  emptyRead(); await loadList();
+}
+start();
+</script>
+</body>
+</html>

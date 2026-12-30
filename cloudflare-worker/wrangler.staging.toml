@@ -50,6 +50,10 @@ bucket_name = "leadvyne-ecom-category-media-staging"
 [[r2_buckets]]
 binding = "BACKUPS"
 bucket_name = "leadvyne-backups-staging"
+
+[[r2_buckets]]
+binding = "MAIL_STORE"
+bucket_name = "leadvyne-mail-staging"
 # <<< r2
 
 # >>> vectorize
