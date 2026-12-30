@@ -9429,7 +9429,7 @@ async function applyHumanDealOutcome(leadId, outcome, spam=null){
   // the customer had just asked. botReentryStage anchors it back into the real, already-configured
   // flow instead (and never on its last stage — see that function).
   if(outcome==='Released') nextStage=botReentryStage();
-  const patch={Id:leadId, Stage:nextStage, Handover:'No', HandoverAt:'', SlaAlerted:'No', HandoverOutcome:outcome};
+  const patch={Id:leadId, Stage:nextStage, Handover:'No', HandoverAt:null, SlaAlerted:'No', HandoverOutcome:outcome};
   // A Chats "Take over" leaves HandoverBy set; if it survived here, the bot's next own handover
   // (Handover='Yes') would read as a manual takeover (engineManualTakeoverActive) and silence the
   // bot on this lead for good. Only sent when the column exists — NocoDB returns it (even null)

@@ -760,7 +760,7 @@ export function hilloraHandoverLiftable(lead, nowMs=Date.now()){
 // The lead fields written when the handover lifts. The lead goes back to "new" only from the
 // handover stage — one the team has since moved on (booked, won, lost…) keeps its stage.
 export function hilloraReleasePatch(lead){
-  const patch={Handover:'No', HandoverBy:'', HandoverAt:'', SlaAlerted:'No'};
+  const patch={Handover:'No', HandoverBy:'', HandoverAt:null, SlaAlerted:'No'};
   const stage=String(lead?.Stage||'');
   if(!stage || stage==='human_handover' || stage==='new') patch.Stage='new';
   return patch;

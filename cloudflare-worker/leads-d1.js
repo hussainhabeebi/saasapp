@@ -1059,6 +1059,11 @@ export async function ldDrain(env, deps, {batches=6}={}){
       for(const k of Object.keys(e.fields)){ const c=cols.get(k); if(k!=='Id' && k!=='ClientId' && (!c || c.computed || c.system)) delete e.fields[k]; }
       if(e.pfields) for(const k of Object.keys(e.pfields)){ const c=cols.get(k); if(!c || c.computed || c.system) delete e.pfields[k]; }
     }
+    // A blank date is sent as empty (null): NocoDB on Postgres refuses '' in a date column
+    // (HandoverAt cleared on "back to bot" was sent as '', 2026-12-30). SQLite took it.
+    if(cols) for(const e of leads) for(const f of [e.fields, e.pfields]) if(f) for(const k of Object.keys(f)){
+      if(f[k]==='' && DATES.has(cols.get(k)?.uidt)) f[k]=null;
+    }
     // Deletes (D1-only): NocoDB's copy goes; already gone (404) is fine. Nothing else for that lead.
     for(const e of leads.filter(x=>x.del)){
       const r=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records`, {method:'DELETE', body:[{Id:e.del}]}).catch(()=>null);
