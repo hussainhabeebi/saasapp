@@ -44,7 +44,7 @@ function openGroup(id){
       ${m.pending?cell('Awaiting verification',money(m.pending),'style="color:var(--amber)"'):''}${m.overpaid?cell('Overpaid',money(m.overpaid),'style="color:var(--violet)"'):''}${m.charges?cell('Cancellation charges',money(m.charges)):''}${m.refunded?cell('Refunded',money(m.refunded)):''}${m.refundable?cell('Still to settle',money(m.refundable),'style="color:var(--red)"'):''}</div>
     <div class="flt">${can('record')&&m.pax?`<button class="btn sun" data-act="newPay" data-group="${g.id}">💳 Record payment</button>`:''}${can('passengers')?`<button class="btn primary" data-act="grpAdd" data-id="${g.id}">➕ Add passengers</button>${m.unnamed?`<button class="btn" data-act="grpNames" data-id="${g.id}">🪪 Add ${m.unnamed} name${m.unnamed===1?'':'s'}</button>`:''}`:''}</div>
     ${g.notes?`<div class="notice">${esc(g.notes)}</div>`:''}
-    <div class="card"><div class="card-h"><h3>🧑‍🤝‍🧑 Each passenger's account</h3></div>${paxTable(all,{dep:false})}</div>
+    <div class="card"><div class="card-h"><h3>🧑‍🤝‍🧑 Each passenger's account</h3></div>${paxTable(all,{dep:false,ctx:'grp:'+g.id})}</div>
     <div class="card"><div class="card-h"><h3>💳 Payments</h3><span class="small muted">A group payment is shared equally between the passengers who are going</span></div>${pays.length?payTable(pays):'<div class="muted small">No payments yet.</div>'}</div>
     ${moves.length?`<div class="card"><div class="card-h"><h3>↔️ Refunds and adjustments</h3></div>${moveTable(moves)}</div>`:''}`,
     `${can('passengers')?`<button class="btn sm" data-act="grpEdit" data-id="${g.id}">✏️ Edit</button>`:''}${can('audit')?`<button class="btn sm" data-act="audit" data-ent="group" data-id="${g.id}">🕘</button>`:''}`);
@@ -123,7 +123,7 @@ function undoMove(id){
   const x=(K.moves||[]).find(y=>y.id===Number(id)); if(!x) return;
   askReason(`↩ Reverse ${esc(x.move_no)} · ${money(x.amount)}`,'Reason (kept in the history)',async r=>{ await kmc('/settle/reverse',{id:x.id,reason:r}); await loadKmc(); render(); openPassenger(x.from_passenger); toast('Reversed — it stays in the history'); });
 }
-const GROUP_ACTIONS={newGrp:()=>newGroup(),openGrp:d=>openGroup(d.id),grpAdd:d=>addToGroup(d.id),grpNames:d=>nameSeats(d.id),grpEdit:d=>editGroup(d.id),toGrp:d=>newGroup({from:d.id}),settle:d=>settle(d.id,d.kind),undoMove:d=>undoMove(d.id)};
+const GROUP_ACTIONS={newGrp:d=>newGroup({departure_id:d.dep}),openGrp:d=>openGroup(d.id),grpAdd:d=>addToGroup(d.id),grpNames:d=>nameSeats(d.id),grpEdit:d=>editGroup(d.id),toGrp:d=>newGroup({from:d.id}),settle:d=>settle(d.id,d.kind),undoMove:d=>undoMove(d.id)};
 
 /* ── Reports ── */
 function groupReport(kind){

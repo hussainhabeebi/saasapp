@@ -14,6 +14,7 @@
 
      POST /kmc/groups {departure_id, name, phone, email, pax, rate, plan, notes, lead_id, names, confirm_full?}
                       {from_passenger_id, pax, rate, names, share_payments}   an existing passenger becomes the leader
+                      {passenger_ids, leader_id, notes}   passengers already booked on one departure; costs and payments stay
      POST /kmc/groups/add    {id, count, rate, names, passenger_ids, confirm_full?}
      POST /kmc/groups/names  {id, names}            names for the seats still without one
      POST /kmc/groups/update {id, leader_id, departure_id, rate, notes, confirm_full?}
@@ -138,7 +139,7 @@ export function kmcGroupReceipt(all, x, p, instalments, label){
 export const KMC_HELD=`((SELECT COALESCE(SUM(y.amount),0) FROM kmc_payments y WHERE y.client_id=?1 AND y.passenger_id=?2 AND y.status='verified' AND NOT EXISTS (SELECT 1 FROM kmc_group_payments g WHERE g.payment_id=y.id))
   +(SELECT COALESCE(SUM(amount),0) FROM kmc_moves WHERE client_id=?1 AND to_passenger=?2 AND status='active')-(SELECT COALESCE(SUM(amount),0) FROM kmc_moves WHERE client_id=?1 AND from_passenger=?2 AND status='active'))`;
 export const kmcHeld=async(env,cid,id)=>m2((await env.DB.prepare(`SELECT ${KMC_HELD} AS held`).bind(cid,id).first()).held);
-async function take(env,cid,kind,prefix,n){
+export async function kmcTake(env,cid,kind,prefix,n){
   const r=await env.DB.prepare(`INSERT INTO kmc_seq (client_id, kind, n) VALUES (?1,?2,?3) ON CONFLICT(client_id, kind) DO UPDATE SET n=n+?3 RETURNING n`).bind(cid,kind,n).first();
   return Array.from({length:n},(_,i)=>`${prefix}-${String(r.n-n+1+i).padStart(5,'0')}`);
 }
@@ -178,7 +179,7 @@ export async function kmcCancelPassenger(env,cid,p,all,money,{reason,charge,by})
   if(!(fee>=0)) throw err(400,'Cancellation charges must be a number, 0 or more.');
   if(fee>s.total_paid+0.004) throw err(400,`Cancellation charges can't be more than what was paid (${inr(s.total_paid)}).`);
   const shares=p.group_id?s.shares:[];
-  const no=fee>0?(await take(env,cid,'move','KMC-A',1))[0]:'';
+  const no=fee>0?(await kmcTake(env,cid,'move','KMC-A',1))[0]:'';
   const r=await env.DB.batch([
     env.DB.prepare(`UPDATE kmc_passengers SET status='cancelled', cancel_reason=?, updated_at=?, updated_by=? WHERE client_id=? AND id=? AND status='active'`).bind(reason,t,by,cid,p.id),
     ...shares.map(x=>env.DB.prepare(`INSERT INTO kmc_moves (client_id, move_no, kind, group_id, payment_id, src_move_id, to_passenger, amount, moved_on, note, by, at) SELECT ?,'','share',?,?,?,?,?,?,?,?,? WHERE ${gone}`)
@@ -197,7 +198,7 @@ export async function kmcGroupRoute({env,cid,path,method,body,need,by,settings,a
   // Seats: the names given, the rest "Passenger n" until someone fills them in.
   const seats=async(gid,{count,first,given,rate,plan,departure_id,start,lead_id})=>{
     if(!count) return [];
-    const nos=await take(env,cid,'booking',settings.booking_prefix,count);
+    const nos=await kmcTake(env,cid,'booking',settings.booking_prefix,count);
     return nos.flatMap((no,i)=>{ const w=i===0&&first?first:given[i-(first?1:0)];
       return [Q(`INSERT INTO kmc_passengers (client_id, booking_no, departure_id, name, phone, email, plan, package_cost, notes, lead_id, status, created_at, created_by, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?,'',?,'active',?,?,?,?)`,
           cid,no,departure_id,w?.name||`Passenger ${start+i}`,w?.phone||'',w?.email||'',plan||'',rate,i===0&&first?lead_id||null:null,t,by,t,by),
@@ -207,6 +208,20 @@ export async function kmcGroupRoute({env,cid,path,method,body,need,by,settings,a
 
   if(path==='/groups'){
     need('passengers');
+    // Passengers booked one by one become a group as they are: each keeps their own cost and payments.
+    if(Array.isArray(body.passenger_ids)){
+      const ids=[...new Set(body.passenger_ids.map(Number).filter(Boolean))], pax=[]; if(ids.length<2) throw err(400,'Choose at least 2 passengers.'); tooMany(ids.length);
+      const found=new Map((await load()).passengers.map(p=>[p.id,p]));
+      for(const id of ids){ const p=found.get(id); if(!p||p.status!=='active') throw err(400,'Only active passengers can be in a group. Refresh and choose again.'); if(p.group_id) throw err(409,`${p.name} is already in a group.`); pax.push(p); }
+      if(pax.some(p=>p.departure_id!==pax[0].departure_id)) throw err(400,'A group travels on one departure batch. Choose passengers of the same batch.');
+      const lead=pax.find(p=>p.id===Number(body.leader_id))||pax[0], [group_no]=await kmcTake(env,cid,'group','KMC-G',1);
+      await env.DB.batch([
+        Q(`INSERT INTO kmc_groups (client_id, group_no, departure_id, leader_id, rate, notes, created_at, created_by, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?,?,?)`,cid,group_no,lead.departure_id,lead.id,m2(lead.package_cost),text(body.notes),t,by,t,by),
+        ...pax.map(p=>Q(`INSERT INTO kmc_group_members (passenger_id, client_id, group_id, named, at) SELECT ?, ?, id, 1, ? FROM kmc_groups WHERE client_id=? AND group_no=?`,p.id,cid,t,cid,group_no))]);
+      const g=await Q(`SELECT id FROM kmc_groups WHERE client_id=? AND group_no=?`,cid,group_no).first();
+      await audit('group',g.id,'create',{group_no,leader:lead.name,passengers:pax.length,from:pax.map(p=>p.booking_no).join(', ')});
+      return json({ok:true, id:g.id, group_no, leader_id:lead.id});
+    }
     const base=body.from_passenger_id?await paxOf(body.from_passenger_id):null;
     if(body.from_passenger_id&&(!base||base.status!=='active')) throw err(400,'This booking is not active.');
     if(base?.group_id) throw err(409,'This passenger is already in a group.');
@@ -215,7 +230,7 @@ export async function kmcGroupRoute({env,cid,path,method,body,need,by,settings,a
     if(!(n>=2)) throw err(400,'A group needs at least 2 passengers, the leader included.');
     tooMany(n); if(given.length>n-1) throw err(400,`${given.length} names were given for ${n-1} passengers besides the leader. Raise the number of passengers.`);
     await kmcSeats(env,cid,departure_id,base?n-1:n,body);
-    const [group_no]=await take(env,cid,'group','KMC-G',1), plan=clip(body.plan,60)||base?.plan||'';
+    const [group_no]=await kmcTake(env,cid,'group','KMC-G',1), plan=clip(body.plan,60)||base?.plan||'';
     await env.DB.batch([
       Q(`INSERT INTO kmc_groups (client_id, group_no, departure_id, rate, notes, created_at, created_by, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?,?)`,cid,group_no,departure_id,rate,text(body.notes),t,by,t,by),
       ...(base?[Q(`INSERT INTO kmc_group_members (passenger_id, client_id, group_id, named, at) SELECT ?, ?, id, 1, ? FROM kmc_groups WHERE client_id=? AND group_no=?`,base.id,cid,t,cid,group_no),
@@ -284,7 +299,7 @@ export async function kmcGroupRoute({env,cid,path,method,body,need,by,settings,a
       const s=money.groups[p.group_id]; if(!s?.pax) throw err(400,'There is no group booking to adjust this against.');
       if(amount>s.balance+0.004) throw err(400,`The group has only ${inr(s.balance)} left to pay.`);
     }
-    const [no]=await take(env,cid,'move','KMC-A',1);
+    const [no]=await kmcTake(env,cid,'move','KMC-A',1);
     // Checked again in the statement itself, so two people settling at once can't give the same money twice.
     const r=await Q(`INSERT INTO kmc_moves (client_id, move_no, kind, group_id, from_passenger, to_passenger, amount, moved_on, method, reference, note, by, at) SELECT ?1,?3,?4,?5,?2,?6,?7,?8,?9,?10,?11,?12,?13 WHERE ${KMC_HELD}>=?7-0.004`,
       cid,p.id,no,kind,p.group_id||null,to?.id||null,amount,moved_on,kind==='refund'?method_:'',kind==='refund'?reference:'',text(body.note,300),by,t).run();
