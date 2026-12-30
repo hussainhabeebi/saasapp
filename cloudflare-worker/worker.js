@@ -6038,7 +6038,7 @@ async function chatHandoverCore(env, payload, lead_id, takeover){
   const patch=takeover
     // SlaAlerted 'Yes': someone is already on it, so no "waiting for a human" SLA alert.
     ?{Id:Number(lead_id), Handover:'Yes', HandoverBy:by, HandoverAt:new Date().toISOString(), SlaAlerted:'Yes'}
-    :{Id:Number(lead_id), Handover:'No', HandoverBy:'', HandoverAt:'', SlaAlerted:'No'};
+    :{Id:Number(lead_id), Handover:'No', HandoverBy:'', HandoverAt:null, SlaAlerted:'No'};
   // Hospitality: handing back also moves the lead off the "human_handover" stage — Follow-up V3
   // and the classic engine treat that stage as a hold, so a handed-back guest never got another
   // follow-up (hospitality audit, Dec 2026). Other industries keep their stage as before.

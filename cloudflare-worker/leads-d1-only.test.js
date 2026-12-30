@@ -215,3 +215,13 @@ test('a column added while NocoDB could not take it (waiting to be sent) is kept
   const got=await body(await send('GET', '/1'));
   assert.equal(got.VisaType, 'Tourist 30 days');
 });
+
+test('a date cleared with a blank reaches NocoDB as empty (null) — Postgres refuses a blank date', async()=>{
+  await send('PATCH', '', {Id:2, Date:'', Name:'Renamed'});
+  await drainNow();
+  const p=nc.calls.find(c=>c.method==='PATCH');
+  assert.ok(p, 'copied to NocoDB');
+  const row=[].concat(p.body)[0];
+  assert.equal(row.Date, null);
+  assert.equal(row.Name, 'Renamed', 'other blanks/text untouched');
+});

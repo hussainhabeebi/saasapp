@@ -297,7 +297,7 @@ test('the handover lifts after 2 days; a teammate\'s manual takeover does not', 
 });
 
 test('lifting marks the lead new, unless the team moved its stage on', ()=>{
-  assert.deepEqual(hilloraReleasePatch({Stage:'human_handover'}), {Handover:'No', HandoverBy:'', HandoverAt:'', SlaAlerted:'No', Stage:'new'});
+  assert.deepEqual(hilloraReleasePatch({Stage:'human_handover'}), {Handover:'No', HandoverBy:'', HandoverAt:null, SlaAlerted:'No', Stage:'new'});
   assert.equal(hilloraReleasePatch({Stage:'booked'}).Stage, undefined);
   assert.equal(hilloraReleasePatch({Stage:'booked'}).Handover, 'No');
 });
