@@ -1,7 +1,7 @@
 /* Fazil Desk: Documents and Policies pages, uploading, and sending a document to a customer.
    Uses the helpers of fazil-desk.js. Server: cloudflare-worker/fazil-library.js. */
 const FD_API='https://leadvyne-api-proxy.leadvyne.workers.dev/fazil/';
-const DOC_KIND={package:'Package PDF',brochure:'Brochure',fare:'Fare',contract:'Contract, only for managers and accounts',other:'Internal document'};
+const DOC_KIND={package:'Package PDF',umrah:'Umrah package PDF',brochure:'Brochure',fare:'Fare',contract:'Contract, only for managers and accounts',other:'Internal document'};
 const fdPost=(path,body)=>api(FD_API+path,{method:'POST',body:JSON.stringify(body)});
 const kb=n=>n>1048576?`${(n/1048576).toFixed(1)} MB`:`${Math.max(1,Math.round(n/1024))} KB`;
 
@@ -34,19 +34,25 @@ function dropZone(el,done){
 function sure(title,text,label){ return new Promise(ok=>{ const m=modal({title,body:`<p>${text}</p>`,foot:`<button class="btn" data-close>Keep it</button><button class="btn primary" data-yes>${label}</button>`,focus:'[data-close]'}); m.querySelector('[data-yes]').onclick=()=>{ ok(true); shut(m,true); }; const i=setInterval(()=>{ if(!m.isConnected){ clearInterval(i); ok(false); } },150); }); }
 
 /* ── Send to a customer: nothing goes out before "Send" is pressed ── */
-function sendDoc({name,blob,caption}){
-  let to=null;
-  const m=modal({title:`Send ${esc(name)}`,body:`<div class="field"><label for="sdQ">Customer</label><input id="sdQ" type="search" placeholder="Name or phone number" autocomplete="off"></div><div class="pick one" id="sdL"></div><div class="field"><label for="sdC">Message with the PDF</label><textarea id="sdC" rows="3">${esc(caption||name)}</textarea></div><div class="er" role="alert" style="color:var(--red)" id="sdE"></div>`,
+// files: several PDFs, one after another; the message goes with the first.   to: the customer already chosen.   done(lead id): after everything was sent
+function sendDoc({name,blob,caption,files=[{name,blob}],to=null,done}){
+  files=[...files]; let first=true; if(to&&!findLead(to)) to=null;
+  const m=modal({title:`Send ${esc(name)}`,body:`<div class="field"><label for="sdQ">Customer</label><input id="sdQ" type="search" placeholder="Name or phone number" autocomplete="off"></div><div class="pick one" id="sdL"></div><div class="field"><label for="sdC">Message with the PDF${files.length>1?'s':''}</label><textarea id="sdC" rows="3">${esc(caption||name)}</textarea></div><div class="er" role="alert" style="color:var(--red)" id="sdE"></div>`,
     foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" id="sdS" disabled>Choose a customer</button>',focus:'#sdQ'});
-  const btn=m.querySelector('#sdS'), er=m.querySelector('#sdE'), list=()=>{ const q=lc(m.querySelector('#sdQ').value), L=leads.filter(l=>isOpen(l)||q).filter(l=>!q||matches(l,q)).slice(0,6); m.querySelector('#sdL').innerHTML=L.map(l=>`<label><input type="radio" name="sd" value="${l.Id}" ${to===l.Id?'checked':''}><span><b>${esc(leadName(l))}</b><br><span class="muted small">${esc([leadPhone(l),tripLine(tripOf(l))].filter(Boolean).join(' · '))}</span></span></label>`).join('')||'<p class="muted">No customer found.</p>'; };
-  list(); m.querySelector('#sdQ').oninput=list;
-  m.addEventListener('change',e=>{ if(e.target.name==='sd'){ to=Number(e.target.value); btn.disabled=false; btn.textContent=`Send to ${leadName(findLead(to))}`; } });
+  const btn=m.querySelector('#sdS'), er=m.querySelector('#sdE'), list=()=>{ const q=lc(m.querySelector('#sdQ').value), L=leads.filter(l=>isOpen(l)||q||l.Id===to).filter(l=>!q||matches(l,q)).sort((a,b)=>(b.Id===to)-(a.Id===to)).slice(0,6); m.querySelector('#sdL').innerHTML=L.map(l=>`<label><input type="radio" name="sd" value="${l.Id}" ${to===l.Id?'checked':''}><span><b>${esc(leadName(l))}</b><br><span class="muted small">${esc([leadPhone(l),tripLine(tripOf(l))].filter(Boolean).join(' · '))}</span></span></label>`).join('')||'<p class="muted">No customer found.</p>'; };
+  const ready=()=>{ btn.disabled=false; btn.textContent=`Send to ${leadName(findLead(to))}`; };
+  list(); m.querySelector('#sdQ').oninput=list; if(to) ready();
+  m.addEventListener('change',e=>{ if(e.target.name==='sd'){ to=Number(e.target.value); ready(); } });
   btn.onclick=async()=>{
     const l=findLead(to); btn.disabled=true; btn.textContent='Sending…'; er.textContent='';
     try{
       const row=await leadRow(to,'Id,ConversationID'); if(!row?.ConversationID) throw new Error(`${leadName(l)} has no WhatsApp chat yet. They must write to you first.`);
-      const fd=new FormData(), f=await blob(); fd.append('conv_id',row.ConversationID); fd.append('lead_id',String(to)); fd.append('caption',m.querySelector('#sdC').value.trim()); fd.append('file',f,name.replace(/[^\w .()-]+/g,'').trim()+'.pdf');
-      await api(WORKER+'/quote/send',{method:'POST',body:fd}); shut(m,true); toast(`${name} was sent to ${leadName(l)}`);
+      const text=m.querySelector('#sdC').value.trim();
+      while(files.length){
+        const x=files[0], fd=new FormData(), f=await x.blob(); fd.append('conv_id',row.ConversationID); fd.append('lead_id',String(to)); fd.append('caption',first?text:x.name); fd.append('file',f,x.name.replace(/[^\w .()-]+/g,'').trim()+'.pdf');
+        await api(WORKER+'/quote/send',{method:'POST',body:fd}); files.shift(); first=false;       // a second try sends only what is left
+      }
+      shut(m,true); toast(`${name} was sent to ${leadName(l)}`); done?.(to);
     }catch(e){ er.textContent=e.message; btn.disabled=false; btn.textContent=`Send to ${leadName(l)}`; }
   };
 }
@@ -70,7 +76,7 @@ function renderDocuments(){
 function docAdd(files){
   files=files.filter(f=>/pdf$/i.test(f.type)||/\.pdf$/i.test(f.name)); if(!files.length) return toast('Only PDF files can be added here','err');
   const one=files.length===1;
-  formModal({title:one?'Add a document':`Add ${files.length} documents`,values:{n:one?files[0].name.replace(/\.pdf$/i,''):'',k:'brochure'},saveLabel:'Add',fields:[...(one?[{k:'n',label:'Name',req:true,span:true}]:[]),{k:'k',label:'Kind',type:'select',blank:false,span:true,options:Object.entries(DOC_KIND).filter(([k])=>!['package','fare','contract'].includes(k)),hint:'An internal document never gets a link for customers.'}],
+  formModal({title:one?'Add a document':`Add ${files.length} documents`,values:{n:one?files[0].name.replace(/\.pdf$/i,''):'',k:'brochure'},saveLabel:'Add',fields:[...(one?[{k:'n',label:'Name',req:true,span:true}]:[]),{k:'k',label:'Kind',type:'select',blank:false,span:true,options:Object.entries(DOC_KIND).filter(([k])=>!['package','umrah','fare','contract'].includes(k)),hint:'An internal document never gets a link for customers.'}],
     onSave:async v=>{ const left=[]; for(const f of files){ try{ await fdUpload(f,{kind:v.k,name:one?v.n:''}); }catch(e){ left.push(f); if(left.length===1) left.why=e.message; } } loadDocs(); if(left.length){ files=left; throw new Error(one?left.why:`Not added: ${left.map(f=>f.name).join(', ')}. ${left.why} Press Add to try these again.`); } toast(one?'Document added':`${files.length} documents added`); }});
 }
 const docReplace=id=>{ const f=findDoc(id); pickFiles('application/pdf,.pdf',false,async([x])=>{ if(!await sure('Replace this document?',`<b>${esc(x.name)}</b> becomes the current version of <b>${esc(f.name)}</b>. ${f.link?'Links you already sent will open the new version. ':''}The old version stays here.`,'Replace')) return; toast('Uploading…'); try{ await fdUpload(x,{doc_id:id}); toast('New version is now the current one'); }catch(e){ toast(`Not replaced: ${e.message}`,'err'); } loadDocs(); }); };
@@ -99,7 +105,7 @@ const LB_ACTIONS={
   docSend:d=>{ const f=findDoc(d.id); sendDoc({name:f.name,blob:()=>fdBlob(f.id)}); },
   docRename:d=>{ const f=findDoc(d.id); formModal({title:'Change the name',values:{n:f.name},fields:[{k:'n',label:'Name',req:true,span:true}],onSave:async v=>{ await fdPost('files/rename',{doc_id:d.id,name:v.n}); loadDocs(); }}); },
   docRemove:async d=>{ const f=findDoc(d.id); if(!await sure('Remove this document?',`<b>${esc(f.name)}</b> and its ${f.versions>1?`${f.versions} versions`:'file'} will be removed.${f.link?' Links you already sent will stop working.':''}`,'Remove')) return;
-    try{ if(f.kind==='package'&&f.owner_id) await pkUnlink(f); if(f.kind==='fare'){ await fdPost('fares/unlink',{doc_id:d.id}); FARES=null; } await fdPost('files/remove',{doc_id:d.id}); if(f.kind==='contract') CONS=null; toast(`${f.name} was removed`); }catch(e){ toast(`Not removed: ${e.message}`,'err'); } loadDocs(); },
+    try{ if(f.kind==='package'&&f.owner_id) await pkUnlink(f); if(f.kind==='umrah'){ await fdPost('umrah/unlink',{doc_id:d.id}); UMS=null; } if(f.kind==='fare'){ await fdPost('fares/unlink',{doc_id:d.id}); FARES=null; } await fdPost('files/remove',{doc_id:d.id}); if(f.kind==='contract') CONS=null; toast(`${f.name} was removed`); }catch(e){ toast(`Not removed: ${e.message}`,'err'); } loadDocs(); },
   polEdit:d=>polEdit(d.id), polReload:()=>{ polErr=''; POL=null; renderPolicies(); },
   polRemove:async d=>{ const p=POL.find(x=>x.id===Number(d.id)); if(!await sure('Remove this policy?',`<b>${esc(p.title)}</b> will be removed from this list. Packages that already use its text keep it.`,'Remove')) return; try{ await fdPost('policies',{id:p.id,remove:true}); toast('Policy removed'); }catch(e){ toast(e.message,'err'); } loadPolicies(); },
 };

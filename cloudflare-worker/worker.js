@@ -12,7 +12,7 @@ import {esaSyncOrders,esaCheckNow,esaRunCron} from './ecom-sheet-auto.js';
 import {efHandleRoute} from './ecom-forms.js';
 import {ocHandleRoute,ocSweepReviews,ocReviewHeldLeads} from './ecom-confirm.js';
 import {ecrmHandleRoute} from './ecom-crm.js';
-import {FD_SKIN, fdHandleRoute, fdAdminChose, fdEnabled, fdSharedBlob, fdFaresTick, fdContractsTick} from './fazil-routes.js';
+import {FD_SKIN, fdHandleRoute, fdAdminChose, fdEnabled, fdSharedBlob, fdFaresTick, fdContractsTick, fdUmrahTick, fdTravelledTick} from './fazil-routes.js';
 import {clnHandleRoute, clnTick, clnOn, clnOnPaymentPaid, clnBotContext} from './cleaning.js';
 import {ecMode,ecSetMode,ecServe,ecDrain,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
 import {hospBotPromptBlock} from './hospitality-bot-context.js';
@@ -62054,7 +62054,7 @@ async function d1BusySummaryLine(env){
 }
 
 // Fazil Desk — fazil-routes.js
-const FAZIL_DEPS={json, requireSession, getClient:getClientByIdD1First, nccLatest, ai:taAiGeminiCall, report:(...a)=>reportOpsError(...a), nc:ncFetch, properties:taPropertyEnsureSchema, mail:coldReallocEmail,
+const FAZIL_DEPS={json, requireSession, getClient:getClientByIdD1First, nccLatest, ai:taAiGeminiCall, report:(...a)=>reportOpsError(...a), nc:ncFetch, properties:taPropertyEnsureSchema, mail:coldReallocEmail, readDoc:uoGeminiRead,
   columns:async(env, table, want)=>{ const {names}=await ncTableMeta(env, table); if(names.length) for(const [n, type] of Object.entries(want)) await ncEnsureField(env, table, names, n, type); }};
 export default {
   async fetch(request, env, ctx){
@@ -63207,6 +63207,8 @@ export default {
       // Fazil Desk: fares that expired and holds that ran out → closed / seats back for the bot (fazil-fares.js).
       ctx.waitUntil(fdFaresTick(env, FAZIL_DEPS).catch(e=>reportOpsError(env, 'fazil fares', e)));
       ctx.waitUntil(fdContractsTick(env, FAZIL_DEPS).catch(e=>reportOpsError(env, 'fazil contracts', e)));   // contracts that end in 60 / 30 days
+      ctx.waitUntil(fdUmrahTick(env, FAZIL_DEPS).catch(e=>reportOpsError(env, 'fazil umrah', e)));   // next departure, seats and price
+      ctx.waitUntil(fdTravelledTick(env, FAZIL_DEPS).catch(e=>reportOpsError(env, 'fazil travelled', e)));   // once a day
       ctx.waitUntil(d1TuneNightly(env).catch(e=>reportOpsError(env, 'D1 tuning', e)));
       // Ecommerce accounts' Google Sheets: Orders sheet in, leads sheet out — ecom-sheet-auto.js.
       ctx.waitUntil(esaRunCron(env, ECOM_SHEET_DEPS).catch(e=>reportOpsError(env, 'ecom sheets', e)));

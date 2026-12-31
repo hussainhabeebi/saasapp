@@ -22,7 +22,7 @@ function renderPackages(){
   if(!PKGS&&!pkErr&&!renderPackages.on){ renderPackages.on=true; loadPackages().finally(()=>{ renderPackages.on=false; }); }
   const q=lc(pkQ), L=(PKGS||[]).filter(p=>!q||lc([p.name,p.destination,p.type].join(' ')).includes(q));
   const row=p=>{ const x=PKX[p.Id]||{}, pdf=x.pdf||p.pdf_url; return `<div class="li wrap"><button class="t" style="text-align:left" data-act="pkOpen" data-id="${p.Id}"><b>${esc(p.name||'Package')}</b><span>${esc([p.destination,Number(p.nights)?plural(Number(p.nights),'night'):'',pkPrice(p)?`${money(pkPrice(p),p.currency)} per person`:'No price yet'].filter(Boolean).join(' · '))}</span></button>${x.days?pill('blue',plural(x.days,'day')+' planned'):pill('gray','No day plan')}${pdf?pill('green','PDF ready'):pill('amber','No PDF')}<div class="acts-row">${x.pdf?`<button class="btn sm" data-act="pkSend" data-id="${p.Id}">Send</button>`:''}<button class="btn sm" data-act="pkOpen" data-id="${p.Id}">Change</button><button class="btn sm" data-act="pkMore" data-id="${p.Id}" aria-label="More for ${esc(p.name)}">More</button></div></div>`; };
-  const el=draw('packages',`${head('Packages',PKGS&&!pkErr?plural(PKGS.length,'package'):'','<button class="btn" data-page="pkgtools">Import and older tools</button><button class="btn primary" data-act="pkNew">'+ic('plus')+'New package</button>')}
+  const el=draw('packages',`${head('Packages',PKGS&&!pkErr?plural(PKGS.length,'package'):'','<button class="btn" data-page="pkgtools">Import and older tools</button><button class="btn" data-act="pkRead">Read an old PDF</button><button class="btn primary" data-act="pkNew">'+ic('plus')+'New package</button>')}
     ${pkErr==='none'?`<div class="card">${emptyBox('Packages are not set up yet','Open the older tools once. They prepare the packages list for this account.','<button class="btn primary" data-page="pkgtools">Set up packages</button>')}</div>`
     :`<div class="filters keep"><input class="inp" type="search" id="pkQ" placeholder="Name or destination" aria-label="Find a package" value="${esc(pkQ)}"></div><div class="card">${pkErr?`<div class="empty"><b>Packages could not be loaded</b>${esc(pkErr)}<div><button class="btn" data-act="pkReload">Try again</button></div></div>`:!PKGS?lines(5):L.map(row).join('')||(q?emptyBox('Nothing found','Try another name or place.'):emptyBox('No packages yet','Make your first package with its day plan, photos and PDF.','<button class="btn primary" data-act="pkNew">New package</button>'))}</div>`}`);
   const s=el&&$('pkQ'); if(s) s.oninput=()=>{ pkQ=s.value; clearTimeout(renderPackages.t); renderPackages.t=setTimeout(()=>{ if(page!=='packages') return; renderPackages(); const x=$('pkQ'); x.focus(); x.setSelectionRange(x.value.length,x.value.length); },250); };
@@ -30,9 +30,9 @@ function renderPackages(){
 
 /* ── One package ── */
 const pkKey=()=>`fdesk_draft_pkg_${PK.id||'new'}_${clientId}_${myEmail}`;
-const pkForm=()=>({b:PK.b,days:PK.days,policies:PK.policies,show:PK.show});
+const pkForm=()=>({b:PK.b,days:PK.days,policies:PK.policies,show:PK.show,...(PK.check?{check:PK.check}:{})});
 const pkFill=(b,d)=>({b,days:d.days.map(x=>({...x,k:uid(),price:x.price??''})),policies:d.policies.map(x=>({...x,k:uid()})),show:d.show_day_price});
-async function openPackage(id){
+async function openPackage(id,read){
   if(PK&&!pkLeave()) return; PK=null; const tok=openPackage.tok=uid(); go('package'); draw('package',`${head('Package','Loading…')}<div class="card">${lines(5)}</div>`);
   try{
     if(!PKGS||id&&!pkgOf(id)) await loadPackages(); if(pkErr==='none') return go('packages'); if(pkErr) throw new Error(pkErr);
@@ -41,7 +41,7 @@ async function openPackage(id){
     const b=Object.fromEntries([...PK_TEXT.map(k=>[k,String(p[k]??'')]),...PK_NUM.map(k=>[k,Number(p[k])?String(Number(p[k])):'']),...PK_COVER.map(k=>[k,String(p[k]||'')])]);
     if(!b.sell_price&&pkPrice(p)) b.sell_price=String(pkPrice(p)); b.type=b.type||'tour'; b.currency=b.currency||cur(); b.inclusions=FDPdf.list(p.inclusions).join('\n'); b.exclusions=FDPdf.list(p.exclusions).join('\n');
     PK={id:Number(id)||0,version:one.version,pdf:one.pdf||null,link:String(p.pdf_url||''),dirty:false,...pkFill(b,one.data)};
-    const old=parseJSON(localStorage.getItem(pkKey()),null); if(old?.b) PK.old=old;
+    if(read) pkFromPdf(read); else{ const old=parseJSON(localStorage.getItem(pkKey()),null); if(old?.b) PK.old=old; }
     pkDraw();
   }catch(e){ if(page==='package') draw('package',`${head('Package')}<div class="card"><div class="empty"><b>This package could not be opened</b>${esc(e.message)}<div><button class="btn" data-page="packages">Back to packages</button></div></div></div>`); }
 }
@@ -61,7 +61,7 @@ function pkDraw(focus){
   const own=PK.pdf, pdfText=own?`${own.made==='desk'?'Made here':'Your own PDF'}, version ${own.version}, ${esc(fmtDT(own.at))}`:PK.link?'The bot now sends a PDF from a link that was added earlier.':'No PDF yet. The bot cannot send one for this package.';
   const el=$('page-package'); el._html=null; el.innerHTML=`<div class="phead pkbar"><button class="icon-btn" data-page="packages" aria-label="Back to packages" title="Back to packages">${ic('fold')}</button><h1>${esc(PK.id?b.name||'Package':'New package')}</h1><span id="pkState"></span><div class="grow"></div><button class="btn" data-act="pkPreview">Preview PDF</button><button class="btn" data-act="pkDownload">Download</button><button class="btn primary" id="pkSave" data-act="pkSave">Save</button></div>
     ${PK.old?`<div class="notice">You have changes here that were never saved.<button class="btn sm" data-act="pkOld">Use them</button><button class="btn sm" data-act="pkOldNo">Delete them</button></div>`:''}
-    <div class="card"><div class="card-h"><h2>Details</h2></div><div class="g3">${f('name','Package name',{req:1,ph:'Kerala family tour'})}${f('destination','Destination',{ph:'Kochi, Munnar, Alleppey'})}${f('nights','Nights',{num:1})}${f('type','Type',{opts:keep(PK_TYPES,b.type)})}${f('region','Region',{opts:keep([['','Not set'],['international','International'],['domestic','Domestic']],b.region)})}${f('currency','Currency',{opts:keep(PK_CUR.map(c=>[c,c]),b.currency)})}</div></div>
+    ${PK.check?pkCheckCard():''}<div class="card"><div class="card-h"><h2>Details</h2></div><div class="g3">${f('name','Package name',{req:1,ph:'Kerala family tour'})}${f('destination','Destination',{ph:'Kochi, Munnar, Alleppey'})}${f('nights','Nights',{num:1})}${f('type','Type',{opts:keep(PK_TYPES,b.type)})}${f('region','Region',{opts:keep([['','Not set'],['international','International'],['domestic','Domestic']],b.region)})}${f('currency','Currency',{opts:keep(PK_CUR.map(c=>[c,c]),b.currency)})}</div></div>
     <div class="card"><div class="card-h"><h2>Selling price per person</h2></div><div class="g4">${f('sell_price','Adult',{num:1})}${f('child_price','Child with bed',{num:1})}${f('child_nobed_price','Child without bed',{num:1})}${f('infant_price','Infant',{num:1})}</div></div>
     <div class="card"><div class="card-h"><h2>Day by day</h2><div class="acts-row"><button class="btn sm" data-act="pkArrange">Arrange my places</button><button class="btn sm" data-act="pkDayAdd">${ic('plus')}Add a day</button></div></div>
       <div id="pkDays">${PK.days.map(day).join('')||emptyBox('No days yet','Add a day, or enter your places and let Fazil Desk put them in days.','<button class="btn" data-act="pkDayAdd">Add day 1</button>')}</div>
@@ -72,7 +72,7 @@ function pkDraw(focus){
       <div class="photos cover">${PK_COVER.filter(k=>b[k]).map((k,i)=>`<figure class="ph"><img src="${esc(pkSrc(b[k]))}" alt="Photo ${i+1}" onerror="this.alt='Photo from a link'"><div><button data-act="pkCovDel" data-id="${k}" aria-label="Remove photo ${i+1}">Remove</button></div></figure>`).join('')}${PK_COVER.some(k=>!b[k])?`<button class="addph" data-act="pkCov">${ic('plus')}<span>${PK.covUp?'Uploading…':'Add photos (3 at most)'}</span></button>`:''}</div>
       <div class="li wrap" style="margin-top:12px"><div class="t"><b>Customer PDF</b><span style="white-space:normal">${pdfText}</span></div><div class="acts-row">${own?`<button class="btn sm" data-act="docOpen" data-id="${own.id}">Open</button><button class="btn sm" data-act="pkSendThis">Send</button>`:''}<button class="btn sm" data-act="pkUpload">Upload my own PDF</button><button class="btn sm primary" data-act="pkPublish">${own?'Make it again':'Make the PDF'}</button></div></div>${own?.made==='desk'?'<p class="muted small">It is made again each time you save, and the link always opens the newest one.</p>':''}</div>
     <details class="card"><summary>More settings</summary><div class="g2" style="margin-top:12px">${f('keywords','Words customers use',{ph:'kerala tour, houseboat',hint:'With commas. A message with one of them gets this package.'})}${f('booking_url','Booking link',{ph:'https://'})}${f('notes','Notes for your team',{area:3,span:1,hint:'Never printed in the PDF.'})}</div></details>`;
-  $('content').scrollTop=top; pkState(); pkPhotos(el);
+  $('content').scrollTop=top; pkState(); pkPhotos(el); el.classList.toggle('beside',!!PK.check); if(PK.check) pkOrig(el);
   const days=$('pkDays');
   if(PK.days.length){
     FDBoard.attach(days,{card:'.ph',column:'.pkday',grip:'button',onDrop:pkPhTo,scroller:$('content')});
@@ -129,12 +129,29 @@ async function pkCols(names){
   for(const n of names) if(!pkCols.has.has(n)){ await ncPost(`${NC}/api/v2/meta/tables/${encodeURIComponent(pkTable())}/columns`,{column_name:n,title:n,uidt:/price$/.test(n)?'Decimal':n==='region'?'SingleLineText':'LongText'}); pkCols.has.add(n); }
 }
 const pkRow=b=>({...Object.fromEntries(PK_TEXT.map(k=>[k,b[k].trim()])),...Object.fromEntries(PK_NUM.map(k=>[k,Number(b[k])||0])),...Object.fromEntries(PK_COVER.map(k=>[k,b[k]])),nights:Math.round(Number(b.nights)||0),keywords:b.keywords.split(',').map(x=>x.trim()).filter(Boolean).join(', '),inclusions:JSON.stringify(FDPdf.list(b.inclusions.split('\n'))),exclusions:JSON.stringify(FDPdf.list(b.exclusions.split('\n')))});
+/* An old PDF is read into a new package. It is only a draft on this page: nothing is saved, and the bot gets nothing,
+   until someone has compared it with the original and said so. The original stays under Documents. */
+async function pkRead(file){
+  if(!/\.pdf$/i.test(file.name)&&file.type!=='application/pdf') return toast('Choose a PDF file','err'); if(file.size>10*1048576) return toast('The PDF is larger than 10 MB. Make it smaller first.','err');
+  const m=modal({title:'Reading the PDF',foot:'',body:`<p>${esc(file.name)}</p><p class="muted">This can take a minute. Please keep this window open.</p>${lines(2)}`});
+  try{ const f=await fdUpload(file,{kind:'other',name:file.name.replace(/\.pdf$/i,'')}); if(DOCS) loadDocs(); const r=await fdPost('packages/read',{doc_id:f.doc_id}); if(!m.isConnected) return toast('The PDF was not used. It is saved under Documents.'); shut(m,true); openPackage(0,r); }
+  catch(e){ const open=m.isConnected; shut(m,true); if(open) toast(`The PDF could not be read: ${e.message}`,'err'); }
+}
+function pkFromPdf({draft:d,file}){
+  for(const k of ['name','destination','nights','currency','sell_price','child_price','child_nobed_price','infant_price']) if(d[k]!=null&&d[k]!=='') PK.b[k]=String(d[k]); PK.b.inclusions=d.inclusions.join('\n'); PK.b.exclusions=d.exclusions.join('\n');
+  PK.days=d.days.map(x=>({...pkBlank(),...x,k:uid()})); PK.check={id:file.id,name:file.name,unclear:d.unclear,ok:false}; PK.dirty=true; localStorage.setItem(pkKey(),JSON.stringify(pkForm()));
+}
+const pkCheckCard=()=>`<div class="card checkpdf"><div class="card-h"><h2>Compare with the original</h2><button class="btn sm" data-act="docOpen" data-id="${PK.check.id}">Open the original</button></div><p>This was read from <b>${esc(PK.check.name)}</b>. Check the prices, days and dates. Nothing is saved yet.</p>${PK.check.unclear.length?`<div class="notice" style="margin-top:10px"><div><b>Please check:</b><ul style="padding-left:18px">${PK.check.unclear.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></div></div>`:''}<iframe class="orig" title="The original PDF"></iframe><label class="sw" style="margin-top:12px"><input type="checkbox" id="pkOk" ${PK.check.ok?'checked':''}>I checked this with the original</label></div>`;
+// The original is shown beside the draft where the screen is wide enough; a phone opens it on its own.
+async function pkOrig(el){ const pk=PK, c=pk.check, box=el.querySelector('.orig'); el.querySelector('#pkOk').onchange=e=>{ c.ok=e.target.checked; pkTouch(); }; if(innerWidth<1250) return; try{ pk.orig=pk.orig||URL.createObjectURL(new Blob([await fdBlob(c.id)],{type:'application/pdf'})); if(box.isConnected) box.src=pk.orig; }catch(e){} }
+
 function pkCheck(){
   const b=PK.b, bad=(k,t)=>{ const f=document.querySelector(`#page-package [data-f="${k}"]`); f.closest('details')?.setAttribute('open',''); f.classList.add('bad'); f.querySelector('.er').textContent=t; f.querySelector('[data-p]').focus(); return false; };
   document.querySelectorAll('#page-package .field .er').forEach(x=>x.textContent='');
   if(!b.name.trim()) return bad('name','Please fill in the package name');
   for(const k of PK_NUM) if(Number(b[k])<0) return bad(k,'This cannot be less than 0');
   if(b.booking_url.trim()&&!/^https?:\/\/\S+\.\S+/i.test(b.booking_url.trim())) return bad('booking_url','Enter a full link that starts with https://');
+  if(PK.check&&!PK.check.ok){ toast('First compare the package with the original PDF, then tick "I checked this"','warn'); document.getElementById('pkOk')?.focus(); return false; }
   if(PK.days.some(d=>d.up)||PK.covUp){ toast('Please wait until the photos are uploaded','warn'); return false; }
   return true;
 }
@@ -152,6 +169,7 @@ async function pkSave(quiet){
       pk.id=Number(d.Id); localStorage.removeItem(old); await plan();                             // from here a second try changes this package; it never makes another
     }
     if(PK===pk&&JSON.stringify(pkForm())===sent){ PK.dirty=false; localStorage.removeItem(pkKey()); }
+    pk.check=null;
     if(pk.pdf?.made==='desk'){ PK.busy='Updating the PDF…'; pkState(); try{ await pkMakePdf(pk); }catch(e){ toast(`The package is saved, but its PDF is still the old one: ${e.message}. Press "Make it again".`,'warn'); quiet=true; } }
     pk.busy=''; pkChanged(); if(PK===pk) pkDraw(); if(!quiet) toast('Package saved'); return true;
   }catch(e){
@@ -167,12 +185,16 @@ function pkClash(e){
 function pkChanged(){ loadPackages(); if(DOCS) loadDocs(); if(_frames.ta) liveRefresh(_frames.ta); }
 
 /* ── PDF: always from what is saved ── */
+// The name, contact and logo on top of every customer PDF.
+async function fdAgency(){
+  const c=clientRecord||{}, src=String(c.quote_logo_url||c.brand_logo_url||c.logo_url||'').trim(); let logo=null;
+  if(src) try{ const b=/^data:/.test(src)?src:URL.createObjectURL(await (await fetch(src)).blob()), i=await FDPdf.image(b), cv=document.createElement('canvas'), k=Math.min(1,400/i.w); cv.width=i.w*k; cv.height=i.h*k; cv.getContext('2d').drawImage(i.img,0,0,cv.width,cv.height); logo={url:cv.toDataURL('image/png'),w:i.w,h:i.h}; }catch(e){}   // a logo that cannot be read is left out
+  return {logo,agency:{name:c.quote_header_title||c.client_name||'',phone:c.support_phone||c.phone||'',email:c.support_email||''}};
+}
 async function pkDoc(pk){
   const plan={days:pk.days.map(d=>({...d,price:d.price===''||d.price==null?null:Number(d.price)})),policies:pk.policies,show_day_price:pk.show}, photos=new Map();
   await Promise.all(plan.days.flatMap(d=>d.photos).map(async id=>{ try{ photos.set(id,await pkPhoto(id)); }catch(e){ throw new Error('One of the photos could not be loaded. Remove it, or try again'); } }));
-  const c=clientRecord||{}, src=String(c.quote_logo_url||c.brand_logo_url||c.logo_url||'').trim(); let logo=null;
-  if(src) try{ const b=/^data:/.test(src)?src:URL.createObjectURL(await (await fetch(src)).blob()), i=await FDPdf.image(b), cv=document.createElement('canvas'), k=Math.min(1,400/i.w); cv.width=i.w*k; cv.height=i.h*k; cv.getContext('2d').drawImage(i.img,0,0,cv.width,cv.height); logo={url:cv.toDataURL('image/png'),w:i.w,h:i.h}; }catch(e){}   // a logo that cannot be read is left out
-  return FDPdf.build({pkg:pkRow(pk.b),plan,photos,logo,agency:{name:c.quote_header_title||c.client_name||'',phone:c.support_phone||c.phone||'',email:c.support_email||''}});
+  return FDPdf.build({pkg:pkRow(pk.b),plan,photos,...await fdAgency()});
 }
 async function pkMakePdf(pk){
   const f=(await pkDoc(pk)).output('blob'), x=await fdUpload(new File([f],'package.pdf',{type:'application/pdf'}),{kind:'package',owner_id:pk.id,name:pk.b.name.trim(),doc_id:pk.pdf?.doc_id,made:'desk'});
@@ -221,11 +243,11 @@ async function pkPolicy(){
 // The same button again after a move, or the other one at the first or last place.
 const pkFocus=(k,...acts)=>acts.map(a=>document.querySelector(`.pkday[data-id="${k}"] [data-act=${a}]:not(:disabled)`)).find(Boolean)?.focus();
 const PK_ACTIONS={
-  pkNew:()=>openPackage(0), pkOpen:d=>openPackage(d.id), pkReload:()=>{ pkErr=''; PKGS=null; renderPackages(); }, pkSave:()=>pkSave(), pkPreview:()=>pkPreview(), pkDownload:()=>pkPreview(true), pkPublish:()=>pkPublish(),
+  pkNew:()=>openPackage(0), pkRead:()=>pickFiles('application/pdf,.pdf',false,([f])=>pkRead(f)), pkOpen:d=>openPackage(d.id), pkReload:()=>{ pkErr=''; PKGS=null; renderPackages(); }, pkSave:()=>pkSave(), pkPreview:()=>pkPreview(), pkDownload:()=>pkPreview(true), pkPublish:()=>pkPublish(),
   pkUpload:()=>pickFiles('application/pdf,.pdf',false,([f])=>pkPublish(f)), pkSend:d=>pkSendDoc(pkgOf(d.id),PKX[d.id].pdf), pkSendThis:async()=>{ if(!await pkSaved()) return; pkSendDoc({...pkRow(PK.b),Id:PK.id},PK.pdf); },
   pkMore:d=>{ const p=pkgOf(d.id), m=modal({title:esc(p.name),foot:'',body:`<div class="pick one">${PKX[d.id]?.pdf?`<button data-act="pkCopyLink" data-id="${d.id}">${ic('doc')}Copy the PDF link</button>`:''}<button data-act="pkCopy" data-id="${d.id}">${ic('box')}Make a copy</button><button data-act="pkDelete" data-id="${d.id}">${ic('x')}Delete</button></div>`}); m.addEventListener('click',e=>{ if(e.target.closest('[data-act]')) setTimeout(()=>shut(m,true)); }); },
   pkCopyLink:d=>copyLink(PKX[d.id].pdf.link), pkCopy:d=>pkCopy(d.id), pkDelete:d=>pkDelete(d.id), pkArrange, pkPol:()=>pkPolicy(),
-  pkOld:()=>{ const o=PK.old; PK.b={...PK.b,...o.b}; PK.days=o.days.map(({up,...d})=>d); PK.policies=o.policies; PK.show=!!o.show; pkTouch(); pkDraw(); }, pkOldNo:()=>{ localStorage.removeItem(pkKey()); PK.old=null; pkDraw(); },
+  pkOld:()=>{ const o=PK.old; PK.b={...PK.b,...o.b}; PK.days=o.days.map(({up,...d})=>d); PK.policies=o.policies; PK.show=!!o.show; PK.check=o.check||null; pkTouch(); pkDraw(); }, pkOldNo:()=>{ localStorage.removeItem(pkKey()); PK.old=null; pkDraw(); },
   pkDayAdd:()=>{ const d=pkBlank(); PK.days.push(d); pkTouch(); pkDraw(); const t=document.querySelector(`[data-p="d.${d.k}.title"]`); t.focus(); t.scrollIntoView({block:'center'}); },
   pkUp:d=>{ pkDayTo(d.id,PK.days.findIndex(x=>x.k===d.id)-1); pkFocus(d.id,'pkUp','pkDown'); }, pkDown:d=>{ pkDayTo(d.id,PK.days.findIndex(x=>x.k===d.id)+1); pkFocus(d.id,'pkDown','pkUp'); },
   pkDayDel:d=>{ const i=PK.days.findIndex(x=>x.k===d.id), pk=PK, [x]=PK.days.splice(i,1); pkTouch(); pkDraw(); toast(`Day ${i+1} was removed`,'',()=>{ if(PK!==pk) return; PK.days.splice(i,0,x); pkTouch(); pkDraw(); }); },

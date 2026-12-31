@@ -388,10 +388,10 @@ const isTravel=()=>lc(clientRecord?.industry).includes('travel')||yes(clientReco
 //  ta: a travel-agency.html page (one shared frame)   lt: a Travel Settings tab (one shared frame)   src: its own page
 const MODULES={
   inbox:      {label:'WhatsApp Inbox',      icon:'chat', src:()=>`chats.html?${qsAuth()}&skin=travel`, frame:'chats', perm:'chats'},
-  quotes:     {label:'Quotations',          icon:'doc', ta:'itineraries'},
+  quotesold:  {label:'Older quotations',    icon:'doc', ta:'itineraries'},      // made before Fazil Desk; opened from Quotations
   pkgtools:   {label:'Older package tools', icon:'box', ta:'packages'},      // import and set-up; opened from Packages
   pkgpro:     {label:'Packages Pro',        icon:'box', ta:'pkgpro', on:c=>yes(c.pkg_pro_enabled)||(!String(c.pkg_pro_enabled||'').trim()&&c.industry==='travel')},
-  umrah:      {label:'Umrah Packages',      icon:'moon', ta:'umrah'},
+  umrahold:   {label:'Pilgrims and photos', icon:'moon', ta:'umrah'},            // opened from Umrah Packages
   visas:      {label:'Visa',                icon:'pass', ta:'visas'},
   live:       {label:'Live Flights',        icon:'plane', src:()=>`live-travel-agency.html?${qsAuth()}`, perm:'agency', travel:true},
   properties: {label:'Older hotels page',   icon:'bed', ta:'properties'},     // videos and season prices for customers; opened from Hotels & Houseboats
@@ -421,6 +421,9 @@ const PAGES={
   fares:{label:'Fares',icon:'tag',draw:()=>renderFares(),travel:true,perm:'agency'},                    // fazil-fares.js; seats are counted there, so the two older fare pages are not used
   // fazil-contracts.js. contract = one contract open. money: only for a login that may see costs.
   stays:{label:'Hotels & Houseboats',icon:'bed',draw:()=>renderStays(),travel:true,perm:'agency'}, contracts:{label:'Contracts & Rates',icon:'book',draw:()=>renderCons(),travel:true,perm:'agency',money:true}, contract:{label:'Contract',icon:'book',draw:()=>renderContract(),travel:true,perm:'agency',money:true,under:'contracts'},
+  // fazil-quotes.js, fazil-umrah.js. quote and umrahpkg = one open.
+  quotes:{label:'Quotations',icon:'doc',draw:()=>renderQuotes(),travel:true,perm:'agency'}, quote:{label:'Quotation',icon:'doc',draw:()=>renderQuote(),travel:true,perm:'agency',under:'quotes'},
+  umrah:{label:'Umrah Packages',icon:'moon',draw:()=>renderUmrah(),travel:true,perm:'agency'}, umrahpkg:{label:'Umrah package',icon:'moon',draw:()=>renderUmrahOne(),travel:true,perm:'agency',under:'umrah'},
   documents:{label:'Documents',icon:'doc',draw:()=>renderDocuments(),travel:true,perm:'agency'}, policies:{label:'Policies',icon:'list',draw:()=>renderPolicies(),travel:true,perm:'agency'},
 };
 const NAV=[
@@ -450,7 +453,7 @@ function navCount(p){
 const NOTE={pipeline:'new',followups:'due',trips:'new requests'};
 function buildNav(){
   const f=document.activeElement?.closest?.('#sideNav')&&document.activeElement.dataset.page;
-  const at=PAGES[page]?.under||({pkgtools:'packages',properties:'stays'}[page]||page);
+  const at=PAGES[page]?.under||({pkgtools:'packages',properties:'stays',quotesold:'quotes',umrahold:'umrah'}[page]||page);
   $('sideNav').innerHTML=NAV.map(([g,items])=>{ const on=items.filter(pageOn); if(!on.length) return '';
     return (g?`<h2>${esc(g)}</h2>`:'')+on.map(p=>{ const i=infoOf(p), n=navCount(p); return `<button data-page="${p}" title="${esc(i.label)}" class="${p===at?'active':''}" ${p===at?'aria-current="page"':''}>${ic(i.icon)}<span class="lb">${esc(i.label)}</span><span class="cnt" ${n?`aria-label="${n} ${NOTE[p]}"`:''}>${n}</span></button>`; }).join(''); }).join('');
   if(f) $('sideNav').querySelector(`[data-page="${f}"]`)?.focus();
@@ -458,12 +461,14 @@ function buildNav(){
 }
 function go(p,o={}){
   if(!pageOn(p)) p='dashboard';
-  if(page==='package'&&p!=='package'&&!pkLeave()||page==='contract'&&p!=='contract'&&!ctLeave()) return;
+  if(page==='package'&&p!=='package'&&!pkLeave()||page==='contract'&&p!=='contract'&&!ctLeave()||page==='quote'&&p!=='quote'&&!QT.leave()||page==='umrahpkg'&&p!=='umrahpkg'&&!UM.leave()) return;
   if(p==='packages'&&o.action==='new') return openPackage(0);
+  if(p==='quotes'&&o.action==='new') return openQuote(0,{lead:o.lead});
+  if(p==='umrah'&&o.action==='new') return openUmrah(0);
   if(p==='stays'&&o.action==='new'){ go('stays'); return stayForm(0); }
   if(p==='contracts'&&o.action==='new') return openContract(0);
   if(p==='fares'&&o.action==='new'){ go('fares'); return fareForm(); }
-  const was=page, mod=MODULES[p]; page=p; closePops(); if(p==='packages'&&was!==p&&PKGS) loadPackages(); if(p==='fares'&&was!==p&&FARES) loadFares(); if(p==='stays'&&was!==p&&STAYS) loadStays(); if(p==='contracts'&&was!==p&&CONS) loadCons();
+  const was=page, mod=MODULES[p]; page=p; closePops(); if(p==='packages'&&was!==p&&PKGS) loadPackages(); if(p==='fares'&&was!==p&&FARES) loadFares(); if(p==='stays'&&was!==p&&STAYS) loadStays(); if(p==='contracts'&&was!==p&&CONS) loadCons(); if(p==='quotes'&&was!==p&&QUOTES) loadQuotes(); if(p==='umrah'&&was!==p&&UMS) loadUmrah();
   if(was!==p&&SETTINGS.includes(was)) refreshAccount();                         // name, team or modules may have changed
   else if(was!==p&&MODULES[was]&&!mod&&Date.now()-_refreshAt>15000) refresh(true);  // a chat, trip or payment may have
   $('content').classList.toggle('framed',!!mod); $('content').classList.toggle('fit',p==='pipeline'); $('content').scrollTop=0;
@@ -577,11 +582,11 @@ const ACTIONS={
   col:d=>{ _cols[d.k]=d.open==='1'?'shut':'open'; localStorage.setItem('fdesk_cols_'+clientId,JSON.stringify(_cols)); render(); document.querySelector(`.col[data-col="${CSS.escape(d.k)}"] .col-h`)?.focus(); },
   newLead:()=>newLeadForm(), trip:d=>{ closeOverlays(); go('trips',{open:{id:d.id}}); },
   newTrip:d=>{ const l=findLead(d.id); closeOverlays(); go('trips',{open:l?{name:leadName(l),phone:isIg(l)?'':String(l.Phone||'')}:undefined,action:l?undefined:'new'}); },
-  newQuote:d=>{ const l=findLead(d.id); closeOverlays(); go('quotes',{action:'new'}); if(l) toast(`New quotation for ${leadName(l)}${isIg(l)?'':` (${l.Phone})`}`); },
+  newQuote:d=>{ closeOverlays(); go('quotes',{action:'new',lead:d.id}); },
   add:d=>{ closeOverlays(); go(d.p,{action:'new'}); }, talked:d=>setStatus(d.id,'first_call').then(ok=>ok&&openLead(d.id)), filters:()=>$('page-pipeline').querySelector('.filters').classList.toggle('open',_fOpen=!_fOpen),
   sent:d=>setStatus(d.id,'quote_sent').then(ok=>ok&&openLead(d.id)),
 };
-Object.assign(ACTIONS,LB_ACTIONS,PK_ACTIONS,FA_ACTIONS,SY_ACTIONS,CT_ACTIONS);
+Object.assign(ACTIONS,LB_ACTIONS,PK_ACTIONS,FA_ACTIONS,SY_ACTIONS,CT_ACTIONS,QT_ACTIONS,UM_ACTIONS);
 let _wired=false;
 function wire(){
   if(_wired) return; _wired=true;
@@ -599,7 +604,7 @@ function wire(){
   });
   const mini=on=>{ document.body.classList.toggle('nav-mini',on); localStorage.setItem('fdesk_nav_mini',on?'1':''); };
   mini(!!localStorage.getItem('fdesk_nav_mini')); $('navFold').onclick=()=>mini(!document.body.classList.contains('nav-mini'));
-  $('btnRefresh').onclick=()=>{ refresh(); ({packages:loadPackages,documents:loadDocs,policies:loadPolicies,fares:loadFares,stays:loadStays,contracts:loadCons,dashboard:()=>{ if(FARES) loadFares(); if(CONS) loadCons(); }})[page]?.(); };
+  $('btnRefresh').onclick=()=>{ refresh(); ({packages:loadPackages,documents:loadDocs,policies:loadPolicies,fares:loadFares,stays:loadStays,contracts:loadCons,quotes:loadQuotes,umrah:loadUmrah,dashboard:()=>{ if(FARES) loadFares(); if(CONS) loadCons(); }})[page]?.(); };
   $('page-package').addEventListener('input',pkInput);
   const s=$('topSearch'); s.oninput=()=>findAll(s.value); s.onfocus=()=>{ if(s.value) findAll(s.value); };
   document.querySelector('.find').onkeydown=e=>{
@@ -608,7 +613,7 @@ function wire(){
     else if(e.key==='Enter'&&e.target===s&&lc(s.value)){ Object.assign(PF,{q:s.value.trim(),owner:'',when:'',dest:'',step:''}); s.value=''; saveFilters(); go('pipeline'); }
   };
   document.addEventListener('keydown',e=>{ if(e.key==='Escape'){ if(document.querySelector('.pop:not(.hidden)')) closePops(); else closeTop(); } if(e.key==='Tab') keepFocus(e); });
-  window.addEventListener('beforeunload',e=>{ if(PK?.dirty||CT?.dirty||[...document.querySelectorAll('.modal-bg')].some(m=>m._dirty?.())) e.preventDefault(); });
+  window.addEventListener('beforeunload',e=>{ if(PK?.dirty||CT?.dirty||QT.x?.dirty||UM.x?.dirty||[...document.querySelectorAll('.modal-bg')].some(m=>m._dirty?.())) e.preventDefault(); });
 }
 function closePops(){ document.querySelectorAll('.pop').forEach(p=>p.classList.add('hidden')); ['btnNew','meBtn'].forEach(b=>$(b).setAttribute('aria-expanded','false')); }
 function buildNew(){
@@ -619,9 +624,12 @@ const matches=(l,q)=>{ const d=digits(q); return lc(leadName(l)).includes(q)||(d
 function findAll(v){
   const q=lc(v), box=$('findBox'); box.classList.toggle('hidden',!q); if(!q) return;
   const d=digits(q), L=leads.filter(l=>matches(l,q)), T=pageOn('trips')?trips.filter(b=>lc([b.client_name,b.package_name,b.destination].join(' ')).includes(q)||(d.length>2&&digits(b.client_phone).includes(d))):[];
+  if(pageOn('quotes')&&!QUOTES&&!qtErr) loadQuotes().then(()=>{ if($('topSearch').value===v&&!box.classList.contains('hidden')) findAll(v); });
+  const Q=pageOn('quotes')?(QUOTES||[]).filter(x=>lc([x.ref,x.name,x.title,x.destination].join(' ')).includes(q)||(d.length>2&&digits(x.phone).includes(d))):[];
   const grp=(t,n,x)=>n?`<h4>${t}</h4>${x}`:'';
   box.innerHTML=grp('Enquiries',L.length,L.slice(0,6).map(l=>`<button data-act="lead" data-id="${l.Id}">${ic('people')}<span><b>${esc(leadName(l))}</b><span class="muted small">${esc([leadPhone(l),statusInfo(statusOf(l)).label].join(' · '))}</span></span></button>`).join('')+(L.length>6?`<div class="none">${L.length-6} more. Press Enter to see all.</div>`:''))
     +grp('Trips',T.length,T.slice(0,6).map(b=>`<button data-act="trip" data-id="${Number(b.Id)}">${ic('ticket')}<span><b>${esc(b.client_name||'Customer')}</b><span class="muted small">${esc([b.package_name||b.destination,fmtDate(depart(b))].filter(Boolean).join(' · '))}</span></span></button>`).join(''))
+    +grp('Quotations',Q.length,Q.slice(0,6).map(x=>`<button data-act="qtOpen" data-id="${x.id}">${ic('doc')}<span><b>${esc(x.ref)}, ${esc(x.name)}</b><span class="muted small">${esc([x.title||x.destination,money(x.totals.all.sell,x.currency)].filter(Boolean).join(' · '))}</span></span></button>`).join(''))
     ||`<div class="none">${GOT.leads?'Nothing found. Try the last digits of the phone number.':'Still loading…'}</div>`;
 }
 function openMore(){
@@ -702,11 +710,11 @@ function renderDashboard(){
   const reply=open.filter(waitingReply).length, fu=leads.filter(l=>['over','today'].includes(fuState(l))), late=fu.filter(l=>fuState(l)==='over').length;
   const soon=trips.filter(b=>sold(b)&&depart(b)>=t&&depart(b)<=addDays(t,14)).sort((a,b)=>depart(a).localeCompare(depart(b))), owe=trips.filter(b=>due(b)>0), req=trips.filter(b=>tripSt(b)==='requested').length;
   const by=Array(8).fill(0); leads.forEach(l=>{ if(inFlow(l)) by[stepOf(l)]++; });
-  const M=HOME?.money, C=HOME?.to_confirm, first=staffName(myEmail).split(' ')[0];
+  const M=HOME?.money, W=HOME?.quotes, C=HOME?.to_confirm, first=staffName(myEmail).split(' ')[0];
   const task=(x,label,act,c='amber')=>x?`<button class="li" ${act}><div class="t"><b>${label}</b></div><span class="big" style="color:var(--${c})">${x}</span></button>`:'';
   const tasks=[task(late,'Follow-ups that are late','data-page="followups"','red'),task(fu.length-late,'Follow-ups due today','data-page="followups"'),task(req,'New trip requests','data-page="trips"','blue'),
     ...(T&&C?[task(C.hotel,'Hotel bookings to confirm','data-page="trips"'),task(C.houseboat,'Houseboat bookings to confirm','data-page="trips"'),task(C.other,'Other services to confirm','data-page="trips"')]:[]),
-    task(faToday(),'Fares that end today','data-page="fares"'), task(M?.overdue_bills,'Supplier payments that are late','data-page="accounts"','red')].join('');
+    pageOn('quotes')?task(W?.ending,'Quotations that end in 2 days','data-act="qtShow" data-s="late"'):'', task(faToday(),'Fares that end today','data-page="fares"'), task(M?.overdue_bills,'Supplier payments that are late','data-page="accounts"','red')].join('');
   draw('dashboard',`
     ${head(`${h<12?'Good morning':h<17?'Good afternoon':'Good evening'}, ${esc(first)}`,esc(new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})))}
     ${!isTravel()?`<div class="notice">The travel pages are not switched on for this account. ${seesAll()?'Switch on Travel Agency in Settings, Modules.':'Ask the account owner to switch them on.'}</div>`:yes(clientRecord?.bot_reply_disabled)&&seesAll()?'<div class="notice">Bot replies are switched off, so customers only hear from your team.<button class="btn sm" data-page="gensettings">Open settings</button></div>':''}
@@ -715,7 +723,7 @@ function renderDashboard(){
     <div class="kpis">
       ${kpi('New enquiries',n(fresh),'today','var(--blue)','data-page="pipeline"')}
       ${kpi('Waiting for reply',n(reply),'customers wrote last','var(--coral)',pageOn('inbox')?'data-page="inbox"':'')}
-      ${kpi('Quotes awaiting reply',n(by[4]),'sent, no answer yet','var(--violet)','data-act="step" data-s="4"')}
+      ${pageOn('quotes')?kpi('Quotes awaiting reply',W?W.waiting:homeErr?'—':wait,'sent, no answer yet','var(--violet)','data-act="qtShow" data-s="wait"'):''}
       ${T?kpi('Departing in 14 days',tn(soon.length),'confirmed trips','var(--accent)','data-page="trips"'):''}
       ${M?kpi('Confirmed sales',sums(M.sales),`${plural(M.trips,'trip')} this month`,'var(--green)','data-page="trips"')+kpi('Margin',sums(M.margin),M.no_cost?`${plural(M.no_cost,'trip')} without a cost left out`:'this month','var(--sun)','data-page="accounts"'):''}
       ${T?kpi('Balance to collect',tn(sumMoney(owe,due)),plural(owe.length,'trip'),'var(--red)','data-page="trips"'):''}
@@ -837,7 +845,7 @@ function openLead(id){
     <div class="card">${flow}</div>
     <div class="card"><div class="card-h"><h2>Trip details</h2>${stPill(l)}</div><div class="kv">${kv('Route',t.route)}${kv('Travel date',fmtDate(t.date)||t.date)}${t.back?kv('Return',fmtDate(t.back)||t.back):''}${kv('Travellers',t.pax||'')}${t.topic?kv('Service',t.topic):''}${kv('Handled by',l.Owner?staffName(l.Owner):'No one yet')}</div></div>
     <div class="card"><div class="card-h"><h2>Follow-up</h2>${f?pill(f==='over'?'red':f==='today'?'amber':'blue',`${f==='over'?'Late: ':''}${esc(fuText(nextFu(l)))}`):''}</div><div class="acts-row"><button class="btn" data-act="fu" data-id="${l.Id}">${ic('clock')}${nextFu(l)?'Change follow-up':'Set follow-up'}</button>${nextFu(l)?`<button class="btn" data-act="fuDone" data-id="${l.Id}">${ic('check')}Mark as done</button>`:''}</div></div>
-    ${pageOn('trips')?`<div class="card"><div class="card-h"><h2>Trips</h2><button class="btn sm" data-act="newTrip" data-id="${l.Id}">Create trip</button></div>${mine.map(tripRow).join('')||emptyBox('No trip yet','Create one when the customer says yes.')}</div>`:''}
+    ${quoteCard(l)}${pageOn('trips')?`<div class="card"><div class="card-h"><h2>Trips</h2><button class="btn sm" data-act="newTrip" data-id="${l.Id}">Create trip</button></div>${mine.map(tripRow).join('')||emptyBox('No trip yet','Create one when the customer says yes.')}</div>`:''}
     <div class="card"><div class="card-h"><h2>Move to</h2></div>${stagePick(k)}</div>`,
     `<button class="btn sm" data-act="chat" data-id="${l.Id}">${ic('chat')}Chat</button>${callable(l)?`<a class="btn sm" href="tel:+${digits(l.Phone)}">${ic('phone')}Call</a>`:wa?'':''}`);
   o.querySelectorAll('[data-mv]').forEach(b=>b.onclick=async()=>{ if(b.dataset.mv===statusOf(l)) return; await setStatus(id,b.dataset.mv); if(o.isConnected) openLead(id); });

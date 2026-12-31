@@ -17,7 +17,7 @@
 // The package record itself (name, price, PDF link) stays in the account's own Packages table, which the
 // WhatsApp bot reads. Only the extra details are here.
 import {onceForKey} from './isolate-once.js';
-import {FD_KINDS, FD_POLICY_TYPES, FD_MAX_FILE, FD_MAX_IMAGE, fdFileType, fdCleanPackage, fdArrange} from './fazil.js';
+import {FD_KINDS, FD_POLICY_TYPES, FD_MAX_FILE, FD_MAX_IMAGE, fdFileType, fdCleanPackage, fdArrange, FD_MAX_READ, FD_READ_PROMPT, fdParsePackage} from './fazil.js';
 
 // Same as migrations/0164_fazil_library.sql.
 export const FL_SCHEMA=[
@@ -140,6 +140,16 @@ export async function flHandle(request, env, deps, url, {cid, email, role, sees_
     const id=Number(body.id)||0; if(!id) throw bad(400, 'Which package?');
     await env.DB.batch([db(`DELETE FROM fd_packages WHERE client_id=? AND package_id=?`, cid, id), db(`UPDATE fd_files SET removed_at=? WHERE client_id=? AND owner_type='package' AND owner_id=? AND removed_at=''`, at, cid, id)]);
     return json({});
+  }
+  // An old package PDF → a draft for staff to check. Nothing is saved or published here; the PDF itself stays in Documents.
+  if(path==='packages/read'&&post){
+    const f=await current(body.doc_id), o=await read(env, f.r2_key); if(!o||f.mime!=='application/pdf') throw bad(400, 'Choose a PDF file.');
+    if(f.size>FD_MAX_READ) throw bad(413, 'This PDF is larger than 10 MB, so it cannot be read here. The file is kept in Documents. Enter the package yourself.');
+    if(!deps.readDoc||!env.GEMINI_API_KEY) throw bad(503, 'Reading PDFs is not set up. The file is kept in Documents. Enter the package yourself.');
+    const b=new Uint8Array(await o.arrayBuffer()); let s=''; for(let i=0; i<b.length; i+=32768) s+=String.fromCharCode(...b.subarray(i, i+32768));
+    let raw; try{ raw=await deps.readDoc(env, f.mime, btoa(s), FD_READ_PROMPT); }catch(e){ throw bad(502, 'The PDF could not be read this time. The file is kept in Documents. Try again in a minute.'); }
+    const draft=fdParsePackage(raw); if(!draft) throw bad(422, 'Nothing could be read from this PDF. It may be a scan. The file is kept in Documents. Enter the package yourself.');
+    return json({draft, file:show(base, f)});
   }
   if(path==='packages/arrange'&&post){
     const places=[...new Set((Array.isArray(body.places)?body.places:[]).map(p=>clip(p, 120)).filter(Boolean))].slice(0,60), days=Math.min(60, Math.max(1, Math.round(Number(body.days))||1));

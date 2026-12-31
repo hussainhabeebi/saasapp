@@ -10591,8 +10591,23 @@ table). Every `/fazil/*` route and `POST /dashboard-skin` refuse any other accou
   enter the cost. Weekend days are set on the page (Friday and Saturday at first).
 - **Contract alerts:** the every-minute cron (`fdContractsTick`) emails the owner and managers once at 60 days and
   once at 30 days before the end (needs `RESEND_API_KEY`), but not when the next contract is already entered.
-- **Not built yet:** quotation builder, Umrah room prices, PDF reading (phases 5 to 7
-  of the plan). Today's modules open in their place.
+- **Quotations** (`fazil-quotes.js`; server `cloudflare-worker/fazil-quotes.js`, `migrations/0167`): Tour, Hotel or
+  both, with separate PDFs. A contract rate is copied to the line, so a later contract change does not reach it.
+  The server never sends costs, suppliers or margins of a quotation to a sales login. A change after sending makes a
+  new version; the old one is kept. Each part is accepted on its own: the lines become services of one trip (found
+  again by `quote_ref`), so accepting twice never makes a second one. Nothing is sent to the customer by accepting.
+  The older quotations are under Quotations → Older quotations.
+- **Trips and the Trip File page are shared with other dashboards** and still show costs to sales staff there.
+- **Umrah Packages** (`fazil-umrah.js`; server `cloudflare-worker/fazil-umrah.js`): several departures, a price for
+  4, 3 and 2 in a room, with and without flight, for adult, child and infant. Only managers and accounts change them.
+  Prices are in `fd_umrah_prices`; the next departure, its free seats, the lowest price and the PDF link are copied to
+  the account's Umrah table, which the bot reads (`fdUmrahTick` repeats a copy that failed and moves on when a
+  departure has passed). A departure linked to Umrah & Visa Ops takes its seats from there. The older page is under
+  Umrah Packages → Pilgrims and photos.
+- **Read an old PDF** (Packages): needs `GEMINI_API_KEY`, 10 MB at most. The result is a draft beside the original;
+  it can be saved only after someone ticks that they compared it. The original stays in Documents.
+- **Travelled:** once a day `fdTravelledTick` moves confirmed trips whose return date has passed to Travelled, only
+  for accounts with Fazil Desk.
 
 ## 🌿 Hospitality Skin (`hospitality-skin.html`)
 
