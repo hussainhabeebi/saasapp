@@ -156,20 +156,26 @@ export async function fcHandle(request, env, deps, url, {cid, email, role, sees_
     const w=[...new Set((Array.isArray(body.weekend)?body.weekend:[]).map(Number))].filter(n=>Number.isInteger(n)&&n>=0&&n<=6).sort();
     await db(`UPDATE fd_settings SET data_json=json_set(data_json,'$.weekend',json(?)), updated_at=?, updated_by=? WHERE client_id=?`, JSON.stringify(w), at, email, cid).run(); return json({weekend:w});
   }
-  if(path==='contracts/find'){
-    const trip=body.trip==='day'?'day':'night', from=clip(body.from, 10), to=trip==='day'?from:clip(body.to, 10), ok=d=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&!isNaN(Date.parse(d)), n=(k, d=0)=>Math.max(d, Math.min(99, Math.floor(Number(body[k])||0))), stay=Number(body.stay_id)||0, q=clip(body.q, 80).toLowerCase();
-    if(!ok(from)) throw bad(400, 'Enter the first day.', {field:'from'}); if(trip==='night'&&(!ok(to)||to<=from)) throw bad(400, 'The last day must be after the first day.', {field:'to'}); if(fdDaysLeft(to, from)>90) throw bad(400, 'Choose 90 nights or fewer.', {field:'to'});
-    const last=trip==='day'?from:fdAddDays(to, -1), need={rooms:n('rooms', 1), extra_bed:n('extra_bed'), child_bed:n('child_bed'), child_nobed:n('child_nobed')};
-    const [props, deals, rates, dates, weekend]=await Promise.all([all(`SELECT id, name, property_type, location FROM ta_properties WHERE client_id=?`, own), all(`SELECT * FROM fd_contracts WHERE client_id=? AND removed_at='' AND start_date<=? AND end_date>=?`, cid, last, from),
-      all(`SELECT r.* FROM fd_rates r JOIN fd_contracts c ON c.id=r.contract_id AND c.client_id=r.client_id WHERE r.client_id=? AND c.removed_at='' AND r.trip=? AND r.from_date<=? AND r.to_date>=?`, cid, trip, last, from), all(`SELECT * FROM fd_stay_dates WHERE client_id=? AND from_date<=? AND to_date>=? ORDER BY id`, cid, last, from), weekendOf(env, cid)]);
-    const list=[];
-    for(const p of props){
-      if(stay?p.id!==stay:q&&!`${p.name} ${p.location||''}`.toLowerCase().includes(q)) continue;
-      const cs=deals.filter(c=>c.stay_id===p.id).map(c=>({...c, rates:rates.filter(r=>r.contract_id===c.id)})), kinds=new Map(cs.flatMap(c=>c.rates).map(r=>[r.room.trim().toLowerCase()+'|'+r.meal, r]));
-      for(const r of kinds.values()){ const nights=fdStayNights({contracts:cs, dates:dates.filter(d=>d.stay_id===p.id), room:r.room, meal:r.meal, trip, from, to, weekend}); list.push({stay_id:p.id, stay:p.name, kind:p.property_type, location:p.location||'', room:r.room, meal:r.meal, trip, nights, ...fdStayTotal(nights, need)}); }
-    }
-    const rank={ok:0, part:1, full:2, blackout:3}, sum=x=>Object.values(x.total)[0]||0, cur=x=>Object.keys(x.total)[0]||'~';
-    return json({list:list.sort((a, b)=>rank[a.status]-rank[b.status]||cur(a).localeCompare(cur(b))||sum(a)-sum(b)).slice(0,100), more:list.length>100});
-  }
+  if(path==='contracts/find') return json(await fcFind(env, cid, body));
   return null;
+}
+
+/* The cost of the given nights in every contract that has a rate for them. Also used for quotations (fazil-quotes.js),
+   which copies the answer into the line. → {list, more} with costs: the caller decides who may see them. */
+export async function fcReady(env, deps){ await deps.properties(env); await ensure(env); }
+export async function fcFind(env, cid, body){
+  const db=(q, ...a)=>env.DB.prepare(q).bind(...a), all=async(q, ...a)=>(await db(q, ...a).all()).results||[], own=String(cid);
+  const trip=body.trip==='day'?'day':'night', from=clip(body.from, 10), to=trip==='day'?from:clip(body.to, 10), ok=d=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&!isNaN(Date.parse(d)), n=(k, d=0)=>Math.max(d, Math.min(99, Math.floor(Number(body[k])||0))), stay=Number(body.stay_id)||0, q=clip(body.q, 80).toLowerCase();
+  if(!ok(from)) throw bad(400, 'Enter the first day.', {field:'from'}); if(trip==='night'&&(!ok(to)||to<=from)) throw bad(400, 'The last day must be after the first day.', {field:'to'}); if(fdDaysLeft(to, from)>90) throw bad(400, 'Choose 90 nights or fewer.', {field:'to'});
+  const last=trip==='day'?from:fdAddDays(to, -1), need={rooms:n('rooms', 1), extra_bed:n('extra_bed'), child_bed:n('child_bed'), child_nobed:n('child_nobed')};
+  const [props, deals, rates, dates, weekend]=await Promise.all([all(`SELECT id, name, property_type, location FROM ta_properties WHERE client_id=?`, own), all(`SELECT * FROM fd_contracts WHERE client_id=? AND removed_at='' AND start_date<=? AND end_date>=?`, cid, last, from),
+    all(`SELECT r.* FROM fd_rates r JOIN fd_contracts c ON c.id=r.contract_id AND c.client_id=r.client_id WHERE r.client_id=? AND c.removed_at='' AND r.trip=? AND r.from_date<=? AND r.to_date>=?`, cid, trip, last, from), all(`SELECT * FROM fd_stay_dates WHERE client_id=? AND from_date<=? AND to_date>=? ORDER BY id`, cid, last, from), weekendOf(env, cid)]);
+  const list=[];
+  for(const p of props){
+    if(stay?p.id!==stay:q&&!`${p.name} ${p.location||''}`.toLowerCase().includes(q)) continue;
+    const cs=deals.filter(c=>c.stay_id===p.id).map(c=>({...c, rates:rates.filter(r=>r.contract_id===c.id)})), kinds=new Map(cs.flatMap(c=>c.rates).map(r=>[r.room.trim().toLowerCase()+'|'+r.meal, r]));
+    for(const r of kinds.values()){ const nights=fdStayNights({contracts:cs, dates:dates.filter(d=>d.stay_id===p.id), room:r.room, meal:r.meal, trip, from, to, weekend}); list.push({stay_id:p.id, stay:p.name, kind:p.property_type, location:p.location||'', room:r.room, meal:r.meal, trip, nights, ...fdStayTotal(nights, need)}); }
+  }
+  const rank={ok:0, part:1, full:2, blackout:3}, sum=x=>Object.values(x.total)[0]||0, cur=x=>Object.keys(x.total)[0]||'~';
+  return {list:list.sort((a, b)=>rank[a.status]-rank[b.status]||cur(a).localeCompare(cur(b))||sum(a)-sum(b)).slice(0,100), more:list.length>100};
 }

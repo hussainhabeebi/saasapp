@@ -5,12 +5,12 @@
 // only, so no other account's data or dashboard changes.
 //
 //   GET /fazil/session   {role, sees_money}            may this login use Fazil Desk, and as what
-//   GET /fazil/home      {to_confirm, money?}          money is sent only to a role allowed to see it
+//   GET /fazil/home      {to_confirm, quotes, money?}  money is sent only to a role allowed to see it
 //
 //   the rest             documents, policies, packages: fazil-library.js; fares: fazil-fares.js; hotels and
-//                          contracts: fazil-contracts.js
+//                          contracts: fazil-contracts.js; quotations: fazil-quotes.js; Umrah packages: fazil-umrah.js
 //
-// Nothing here writes to trips, accounts or the WhatsApp bot.
+// Only an accepted quotation (fazil-quotes.js) and the daily Travelled job (fazil-trips.js) write to trips.
 import {onceForKey} from './isolate-once.js';
 import {tfOn, tfLoad, tfLoadSettings, tfSnapFromTrip, todayIso} from './travel-accounts.js';
 import {tpEnsureSchema} from './trip-file.js';
@@ -19,8 +19,11 @@ import {FD_SKIN, fdRole, fdSeesMoney, fdMoney, fdToConfirm, fdCanLibrary} from '
 import {flHandle, flShare, flSharedBlob} from './fazil-library.js';
 import {ffHandle, fdFaresTick} from './fazil-fares.js';
 import {fcHandle, fdContractsTick} from './fazil-contracts.js';
+import {fqHandle, fqCounts} from './fazil-quotes.js';
+import {fuHandle, fdUmrahTick} from './fazil-umrah.js';
+import {fdTravelledTick} from './fazil-trips.js';
 
-export {flSharedBlob as fdSharedBlob, fdFaresTick, fdContractsTick};
+export {flSharedBlob as fdSharedBlob, fdFaresTick, fdContractsTick, fdUmrahTick, fdTravelledTick};
 
 export {FD_SKIN};
 // Same as migrations/0163_fazil_desk.sql.
@@ -57,7 +60,7 @@ export async function fdHandleRoute(request, env, deps, url){
     const settings=await tfLoadSettings(env, cid), role=fdRole(c, sess.email||'-', settings), sees_money=fdSeesMoney(role);
     if(path==='/fazil/session'&&get) return json({ok:true, role, sees_money});
     if(path==='/fazil/home'&&get){
-      if(!tfOn(c)) return json({ok:true, role, to_confirm:{hotel:0, houseboat:0, other:0}});
+      if(!tfOn(c)) return json({ok:true, role, to_confirm:{hotel:0, houseboat:0, other:0}, quotes:await fqCounts(env, cid)});
       await tpEnsureSchema(env);
       const data=await tfLoad(env, cid);
       // Trip Accounts keeps its own copy of each trip, refreshed when it is opened. Use the newer Trips read for this answer.
@@ -68,13 +71,13 @@ export async function fdHandleRoute(request, env, deps, url){
       for(const s of list.map(tfSnapFromTrip)) if(s) by.set(s.trip_id, {...by.get(s.trip_id), ...s});
       data.trips=[...by.values()];
       const services=(await env.DB.prepare(`SELECT trip_id, type, confirm_status FROM tp_services WHERE client_id=? AND status='active'`).bind(cid).all()).results||[];
-      const out={ok:true, role, to_confirm:fdToConfirm(services, data.trips)};
+      const out={ok:true, role, to_confirm:fdToConfirm(services, data.trips), quotes:await fqCounts(env, cid)};
       if(sees_money) out.money=fdMoney(data, settings, {currency:(await accountCurrency(env, cid, c, settings.currency)).currency, today:todayIso()});
       return json(out);
     }
-    if(/^\/fazil\/(files|policies|packages|fares|stays|contracts)(\/|$)/.test(path)){
+    if(/^\/fazil\/(files|policies|packages|fares|stays|contracts|quotes|umrah)(\/|$)/.test(path)){
       if(!fdCanLibrary(c, sess.email)) return json({error:'Your login has no access to packages, fares, hotels and documents. Ask the account owner.'}, 403);
-      const who={cid, c, role, sees_money, email:String(sess.email||'').trim().toLowerCase()}, r=await ({fares:ffHandle, stays:fcHandle, contracts:fcHandle}[path.split('/')[2]]||flHandle)(request, env, deps, url, who); if(r) return r;
+      const who={cid, c, role, sees_money, email:String(sess.email||'').trim().toLowerCase()}, r=await ({fares:ffHandle, stays:fcHandle, contracts:fcHandle, quotes:fqHandle, umrah:fuHandle}[path.split('/')[2]]||flHandle)(request, env, deps, url, who); if(r) return r;
     }
     return json({error:'Not found'}, 404);
   }catch(e){

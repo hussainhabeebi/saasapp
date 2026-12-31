@@ -21,7 +21,7 @@ const TRIPS = [
   { Id: 1, client_name: 'Yusuf', client_phone: '+971 50 000 0004', package_name: 'Umrah 7 nights', departure_date: day(4), pax: 3, currency: 'AED', sell_price: 9000, deposit: 6000, status: 'confirmed' },
   { Id: 2, client_name: 'Maya', client_phone: '971500000099', destination: 'Bali', departure_date: day(6), pax: 1, currency: 'USD', sell_price: 900, deposit: 0, status: 'advance_paid' },
   { Id: 3, client_name: 'Leena', client_phone: '971500000005', destination: 'Houseboat, Alleppey', departure_date: day(12), pax: 6, sell_price: 4200, status: 'quoted' }];
-const HOME = { ok: true, role: 'manager', to_confirm: { hotel: 3, houseboat: 1, other: 0 }, money: { month: '2026-01', sales: { AED: 84000 }, margin: { AED: 11200 }, supplier_due: { AED: 17300 }, trips: 9, no_cost: 1, overdue_bills: 2 } };
+const HOME = { ok: true, role: 'manager', quotes: { waiting: 6, ending: 2 }, to_confirm: { hotel: 3, houseboat: 1, other: 0 }, money: { month: '2026-01', sales: { AED: 84000 }, margin: { AED: 11200 }, supplier_due: { AED: 17300 }, trips: 9, no_cost: 1, overdue_bills: 2 } };
 // row: what the server holds for one enquiry when it is read again before a save.
 async function boot(page, { me = OWNER, extra = {}, hash = '', home = HOME, allowed = true, leads = LEADS(), row = {}, saveFails = false } = {}) {
   const calls = [], errors = [], db = leads, state = { row, saveFails };
@@ -36,7 +36,7 @@ async function boot(page, { me = OWNER, extra = {}, hash = '', home = HOME, allo
     if (p.startsWith('/fazil/') && !allowed) return route.fulfill({ status: 403, json: { error: 'no', code: 'fd_not_enabled' } });
     if (p === '/fazil/session') return route.fulfill({ json: { ok: true, role: 'manager', sees_money: true } });
     if (p === '/fazil/home') return route.fulfill({ json: home });
-    if (p === '/fazil/contracts' || p === '/fazil/stays') return route.fulfill({ json: { ok: true, list: [], suppliers: [], weekend: [5, 6] } });
+    if (['/fazil/contracts', '/fazil/stays', '/fazil/quotes', '/fazil/umrah'].includes(p)) return route.fulfill({ json: { ok: true, list: [], suppliers: [], weekend: [5, 6] } });
     if (p.startsWith('/nocodb/api/v2/meta/')) return route.fulfill({ json: { columns: ['Id', 'Name', 'Phone', 'Owner', 'SharedWith', 'Date', 'Stage', 'QualAnswers', 'Destination', 'LastMsgAt', 'LastCustomerMsgAt', 'TravelStatus', 'TravelStatusAt', 'TravelStatusBy', 'TravelStatusLog', 'TravelFollowUpAt', 'TravelLostReason', 'CreatedVia', 'UpdatedAt'].map(title => ({ title })) } });
     if (p.includes('/tables/ftrips/')) return route.fulfill({ json: { list: TRIPS } });
     if (m === 'PATCH') { if (state.saveFails) return route.fulfill({ status: 503, json: { error: 'the database is busy' } }); Object.assign(db.find(l => l.Id === body.Id) || {}, body); return route.fulfill({ json: { ok: true } }); }
@@ -54,7 +54,7 @@ async function drag(page, from, to) { const [x, y] = await mid(from.locator('.nm
 
 test('home shows the flow, the money and today\'s work; customer text is never run', async ({ page }) => {
   const { errors } = await boot(page);
-  await expect(kpi(page, 'Waiting for reply')).toContainText('1'); await expect(kpi(page, 'Quotes awaiting reply')).toContainText('1');
+  await expect(kpi(page, 'Waiting for reply')).toContainText('1'); await expect(kpi(page, 'Quotes awaiting reply')).toContainText('6'); await expect(page.locator('#page-dashboard')).toContainText('Quotations that end in 2 days');
   await expect(kpi(page, 'Confirmed sales')).toContainText('AED\u00a084,000'); await expect(kpi(page, 'Supplier dues')).toContainText('2 bills late');
   await expect(kpi(page, 'Balance to collect')).toContainText('AED 3,000 + USD 900');            // currencies are never added together
   const n = i => page.locator('#page-dashboard .flow .dot').nth(i);
