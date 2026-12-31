@@ -12,7 +12,7 @@ import {esaSyncOrders,esaCheckNow,esaRunCron} from './ecom-sheet-auto.js';
 import {efHandleRoute} from './ecom-forms.js';
 import {ocHandleRoute,ocSweepReviews,ocReviewHeldLeads} from './ecom-confirm.js';
 import {ecrmHandleRoute} from './ecom-crm.js';
-import {FD_SKIN, fdHandleRoute, fdAdminChose, fdEnabled, fdSharedBlob, fdFaresTick} from './fazil-routes.js';
+import {FD_SKIN, fdHandleRoute, fdAdminChose, fdEnabled, fdSharedBlob, fdFaresTick, fdContractsTick} from './fazil-routes.js';
 import {clnHandleRoute, clnTick, clnOn, clnOnPaymentPaid, clnBotContext} from './cleaning.js';
 import {ecMode,ecSetMode,ecServe,ecDrain,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
 import {hospBotPromptBlock} from './hospitality-bot-context.js';
@@ -18067,6 +18067,8 @@ async function travelMaybeSendPropertyMedia(env, c, clientId, convId, {userText,
             .catch(e=>reportOpsError(env, 'taSendPropertyFolderPhotos', e, {clientId, propertyId:p.id}));
           continue;
         }
+        // A Fazil Desk photo is read from storage: the Worker cannot fetch its own address.
+        if(await fdSharedBlob(env, item.url).catch(()=>null)){ await taSendPackageMediaItem(env, c, convId, {...item, kind:item.field==='pdf_url'?'pdf':'image'}); continue; }
         await sendDriveMediaToChatwoot(c, convId, item.url, item.caption||'', item.filename||'');
       }
     }
@@ -62052,7 +62054,7 @@ async function d1BusySummaryLine(env){
 }
 
 // Fazil Desk — fazil-routes.js
-const FAZIL_DEPS={json, requireSession, getClient:getClientByIdD1First, nccLatest, ai:taAiGeminiCall, report:(...a)=>reportOpsError(...a), nc:ncFetch,
+const FAZIL_DEPS={json, requireSession, getClient:getClientByIdD1First, nccLatest, ai:taAiGeminiCall, report:(...a)=>reportOpsError(...a), nc:ncFetch, properties:taPropertyEnsureSchema, mail:coldReallocEmail,
   columns:async(env, table, want)=>{ const {names}=await ncTableMeta(env, table); if(names.length) for(const [n, type] of Object.entries(want)) await ncEnsureField(env, table, names, n, type); }};
 export default {
   async fetch(request, env, ctx){
@@ -63204,6 +63206,7 @@ export default {
     else if(event.cron==='* * * * *'){ ctx.waitUntil(bcjRunDue(env, bcjDeps(env)).catch(e=>reportOpsError(env, 'broadcast jobs', e)));
       // Fazil Desk: fares that expired and holds that ran out → closed / seats back for the bot (fazil-fares.js).
       ctx.waitUntil(fdFaresTick(env, FAZIL_DEPS).catch(e=>reportOpsError(env, 'fazil fares', e)));
+      ctx.waitUntil(fdContractsTick(env, FAZIL_DEPS).catch(e=>reportOpsError(env, 'fazil contracts', e)));   // contracts that end in 60 / 30 days
       ctx.waitUntil(d1TuneNightly(env).catch(e=>reportOpsError(env, 'D1 tuning', e)));
       // Ecommerce accounts' Google Sheets: Orders sheet in, leads sheet out — ecom-sheet-auto.js.
       ctx.waitUntil(esaRunCron(env, ECOM_SHEET_DEPS).catch(e=>reportOpsError(env, 'ecom sheets', e)));

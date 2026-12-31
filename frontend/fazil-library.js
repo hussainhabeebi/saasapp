@@ -1,7 +1,7 @@
 /* Fazil Desk: Documents and Policies pages, uploading, and sending a document to a customer.
    Uses the helpers of fazil-desk.js. Server: cloudflare-worker/fazil-library.js. */
 const FD_API='https://leadvyne-api-proxy.leadvyne.workers.dev/fazil/';
-const DOC_KIND={package:'Package PDF',brochure:'Brochure',fare:'Fare',other:'Internal document'};
+const DOC_KIND={package:'Package PDF',brochure:'Brochure',fare:'Fare',contract:'Contract, only for managers and accounts',other:'Internal document'};
 const fdPost=(path,body)=>api(FD_API+path,{method:'POST',body:JSON.stringify(body)});
 const kb=n=>n>1048576?`${(n/1048576).toFixed(1)} MB`:`${Math.max(1,Math.round(n/1024))} KB`;
 
@@ -61,7 +61,7 @@ function renderDocuments(){
   const q=lc(docQ), L=(DOCS||[]).filter(f=>(!docK||f.kind===docK)&&(!q||lc(f.name).includes(q)));
   const el=draw('documents',`${head('Documents','PDFs for customers and for your team','<button class="btn primary" data-act="docAdd">'+ic('plus')+'Add a PDF</button>')}
     <div class="drop" id="docDrop"><b>Drop PDF files here</b><span class="muted">or use the button above</span></div>
-    <div class="filters keep"><input class="inp" type="search" id="docQ" placeholder="Document name" aria-label="Find a document" value="${esc(docQ)}"><select class="inp" id="docK" aria-label="Kind"><option value="">All kinds</option>${Object.entries(DOC_KIND).map(([k,t])=>`<option value="${k}" ${k===docK?'selected':''}>${t}</option>`).join('')}</select></div>
+    <div class="filters keep"><input class="inp" type="search" id="docQ" placeholder="Document name" aria-label="Find a document" value="${esc(docQ)}"><select class="inp" id="docK" aria-label="Kind"><option value="">All kinds</option>${Object.entries(DOC_KIND).filter(([k])=>k!=='contract'||FDME.sees_money).map(([k,t])=>`<option value="${k}" ${k===docK?'selected':''}>${t}</option>`).join('')}</select></div>
     <div class="card">${docErr?`<div class="empty"><b>Documents could not be loaded</b>${esc(docErr)}<div><button class="btn" data-act="docReload">Try again</button></div></div>`:!DOCS?lines(4):L.map(f=>`<div class="li wrap"><div class="t"><b>${esc(f.name)}</b><span>${DOC_KIND[f.kind]||''} · version ${f.version} · ${kb(f.size)} · ${esc(fmtDate(f.at))} by ${esc(staffName(f.by))}</span></div><div class="acts-row">${f.link?`<button class="btn sm" data-act="docSend" data-id="${f.doc_id}">Send</button>`:''}<button class="btn sm" data-act="docOpen" data-id="${f.id}">Open</button><button class="btn sm" data-act="docMore" data-id="${f.doc_id}" aria-label="More for ${esc(f.name)}">More</button></div></div>`).join('')||(DOCS.length?emptyBox('Nothing found','Change the name or the kind.'):emptyBox('No documents yet','Add a brochure or any other PDF. Package and fare PDFs show here by themselves.'))}</div>`);
   if(!el) return;
   dropZone($('docDrop'),docAdd); $('docK').onchange=e=>{ docK=e.target.value; renderDocuments(); };
@@ -70,7 +70,7 @@ function renderDocuments(){
 function docAdd(files){
   files=files.filter(f=>/pdf$/i.test(f.type)||/\.pdf$/i.test(f.name)); if(!files.length) return toast('Only PDF files can be added here','err');
   const one=files.length===1;
-  formModal({title:one?'Add a document':`Add ${files.length} documents`,values:{n:one?files[0].name.replace(/\.pdf$/i,''):'',k:'brochure'},saveLabel:'Add',fields:[...(one?[{k:'n',label:'Name',req:true,span:true}]:[]),{k:'k',label:'Kind',type:'select',blank:false,span:true,options:Object.entries(DOC_KIND).filter(([k])=>k!=='package'&&k!=='fare'),hint:'An internal document never gets a link for customers.'}],
+  formModal({title:one?'Add a document':`Add ${files.length} documents`,values:{n:one?files[0].name.replace(/\.pdf$/i,''):'',k:'brochure'},saveLabel:'Add',fields:[...(one?[{k:'n',label:'Name',req:true,span:true}]:[]),{k:'k',label:'Kind',type:'select',blank:false,span:true,options:Object.entries(DOC_KIND).filter(([k])=>!['package','fare','contract'].includes(k)),hint:'An internal document never gets a link for customers.'}],
     onSave:async v=>{ const left=[]; for(const f of files){ try{ await fdUpload(f,{kind:v.k,name:one?v.n:''}); }catch(e){ left.push(f); if(left.length===1) left.why=e.message; } } loadDocs(); if(left.length){ files=left; throw new Error(one?left.why:`Not added: ${left.map(f=>f.name).join(', ')}. ${left.why} Press Add to try these again.`); } toast(one?'Document added':`${files.length} documents added`); }});
 }
 const docReplace=id=>{ const f=findDoc(id); pickFiles('application/pdf,.pdf',false,async([x])=>{ if(!await sure('Replace this document?',`<b>${esc(x.name)}</b> becomes the current version of <b>${esc(f.name)}</b>. ${f.link?'Links you already sent will open the new version. ':''}The old version stays here.`,'Replace')) return; toast('Uploading…'); try{ await fdUpload(x,{doc_id:id}); toast('New version is now the current one'); }catch(e){ toast(`Not replaced: ${e.message}`,'err'); } loadDocs(); }); };
@@ -99,7 +99,7 @@ const LB_ACTIONS={
   docSend:d=>{ const f=findDoc(d.id); sendDoc({name:f.name,blob:()=>fdBlob(f.id)}); },
   docRename:d=>{ const f=findDoc(d.id); formModal({title:'Change the name',values:{n:f.name},fields:[{k:'n',label:'Name',req:true,span:true}],onSave:async v=>{ await fdPost('files/rename',{doc_id:d.id,name:v.n}); loadDocs(); }}); },
   docRemove:async d=>{ const f=findDoc(d.id); if(!await sure('Remove this document?',`<b>${esc(f.name)}</b> and its ${f.versions>1?`${f.versions} versions`:'file'} will be removed.${f.link?' Links you already sent will stop working.':''}`,'Remove')) return;
-    try{ if(f.kind==='package'&&f.owner_id) await pkUnlink(f); if(f.kind==='fare'){ await fdPost('fares/unlink',{doc_id:d.id}); FARES=null; } await fdPost('files/remove',{doc_id:d.id}); toast(`${f.name} was removed`); }catch(e){ toast(`Not removed: ${e.message}`,'err'); } loadDocs(); },
+    try{ if(f.kind==='package'&&f.owner_id) await pkUnlink(f); if(f.kind==='fare'){ await fdPost('fares/unlink',{doc_id:d.id}); FARES=null; } await fdPost('files/remove',{doc_id:d.id}); if(f.kind==='contract') CONS=null; toast(`${f.name} was removed`); }catch(e){ toast(`Not removed: ${e.message}`,'err'); } loadDocs(); },
   polEdit:d=>polEdit(d.id), polReload:()=>{ polErr=''; POL=null; renderPolicies(); },
   polRemove:async d=>{ const p=POL.find(x=>x.id===Number(d.id)); if(!await sure('Remove this policy?',`<b>${esc(p.title)}</b> will be removed from this list. Packages that already use its text keep it.`,'Remove')) return; try{ await fdPost('policies',{id:p.id,remove:true}); toast('Policy removed'); }catch(e){ toast(e.message,'err'); } loadPolicies(); },
 };

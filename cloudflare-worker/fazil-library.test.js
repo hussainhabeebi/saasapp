@@ -46,7 +46,7 @@ test('an internal document never gets a link; the real file type decides', async
   const f=(await call('files', {form:{file:PDF, kind:'other'}})).data.file; assert.equal(f.link, '');
   db.prepare(`UPDATE fd_files SET share_token=? WHERE id=?`).run('a'.repeat(32), f.id); assert.equal((await call('share/'+'a'.repeat(32), {who:''})).status, 404);
   assert.equal((await call('files', {form:{file:'<html>', kind:'package'}})).status, 415); assert.equal((await call('files', {form:{file:JPG, kind:'package'}})).status, 415); assert.equal((await call('files', {form:{file:PDF, kind:'photo'}})).status, 415);
-  assert.equal((await call('files', {form:{file:PDF, kind:'contract'}})).status, 400); assert.equal((await call('files', {form:{file:JPG, kind:'photo'}})).data.file.link, '');
+  assert.equal((await call('files', {form:{file:PDF, kind:'nonsense'}})).status, 400); assert.equal((await call('files', {form:{file:JPG, kind:'photo'}})).data.file.link, '');
   assert.equal((await call('files')).data.list.length, 1); assert.equal(fdFileType(bytes('GIF89a')), null);
 });
 

@@ -51,7 +51,8 @@ export function fdCanLibrary(c, email){
   return !Array.isArray(mods)||mods.includes('agency');
 }
 // public: may have a link that opens without a login. An internal document never gets one.
-export const FD_KINDS={package:{public:true}, brochure:{public:true}, fare:{public:true}, cover:{public:true, image:true}, photo:{image:true}, other:{}};
+// contract: only for roles that may see costs (fazil-library.js).
+export const FD_KINDS={package:{public:true}, brochure:{public:true}, fare:{public:true}, contract:{}, cover:{public:true, image:true}, photo:{image:true}, other:{}};
 export const FD_POLICY_TYPES=['cancellation','refund','payment','booking','exclusions','terms'];
 export const FD_MAX_FILE=20*1024*1024, FD_MAX_IMAGE=5*1024*1024;      // WhatsApp takes pictures up to 5 MB
 
@@ -112,3 +113,65 @@ export function fdCleanFare(b){
   return {total, expires_at:at?new Date(ms).toISOString():'', fields:{sector:`${from} → ${to}`, from_city:from, to_city:to, fare_price:m2(price), currency, airline:t('airline'), flight_number:t('flight_number',40), departure_date:t('departure_date')||null, return_date:t('return_date')||null,
     departure_time:t('departure_time',10), arrival_time:t('arrival_time',10), baggage_allowance:t('baggage_allowance'), cabin_class:t('cabin_class',30), fare_type:t('fare_type',30), remarks:text(b?.remarks,1500), booking_deadline:at?t('expires_day')||new Date(ms).toISOString().slice(0,10):null}};
 }
+
+/* ═════════ Hotels, houseboats and supplier contracts (storage in fazil-contracts.js) ═════════ */
+export const FD_MEALS=['room_only','breakfast','half_board','full_board','all_inclusive'], FD_WEEKEND=[5,6];      // Friday and Saturday nights, until the account chooses
+export const fdAddDays=(d, n)=>new Date(Date.parse(d+'T00:00:00Z')+n*864e5).toISOString().slice(0,10);
+export const fdDaysLeft=(end, today)=>Math.round((Date.parse(end)-Date.parse(today))/864e5);
+const same=(a, b)=>String(a||'').trim().toLowerCase()===String(b||'').trim().toLowerCase(), within=(r, d)=>r.from_date<=d&&d<=r.to_date;
+const span=r=>Math.round((Date.parse(r.to_date)-Date.parse(r.from_date))/864e5);
+
+/* The supplier's cost for each night. A date that is not available gives no rate, and the reason. Then: a
+   contract that is active that night, the shortest season that matches, and a weekend (or weekday) row before
+   an all-days row. Two rows that are still equal: the contract that started last. No row: staff enter the cost.
+   trip 'day' = a houseboat day cruise on the first date. */
+export function fdStayNights({contracts=[], dates=[], room='', meal='', trip='night', from, to, weekend=FD_WEEKEND}){
+  const out=[], n=trip==='day'?1:Math.max(0, Math.min(90, fdDaysLeft(to, from)));
+  for(let i=0; i<n; i++){
+    const date=fdAddDays(from, i), wk=weekend.includes(new Date(date).getUTCDay()), live=contracts.filter(c=>c.start_date<=date&&date<=c.end_date), ids=new Set([0, ...live.map(c=>Number(c.id))]);
+    const units=dates.filter(d=>!d.blackout&&!Number(d.contract_id)&&within(d, date)).at(-1)?.units??null, night={date, weekend:wk, units}, off=dates.find(d=>d.blackout&&ids.has(Number(d.contract_id))&&within(d, date));
+    if(off){ out.push({...night, status:'blackout', reason:off.reason||'Not available on this date'}); continue; }
+    const hit=live.flatMap(c=>c.rates.filter(r=>within(r, date)&&same(r.room, room)&&r.meal===meal&&r.trip===trip&&(r.day_type==='all'||r.day_type===(wk?'weekend':'weekday'))).map(r=>({c, r})))
+      .sort((a, b)=>span(a.r)-span(b.r)||(a.r.day_type==='all')-(b.r.day_type==='all')||b.c.start_date.localeCompare(a.c.start_date)||b.c.id-a.c.id)[0];
+    out.push(hit?{...night, status:'rate', contract_id:hit.c.id, rate_id:hit.r.id, season:hit.r.season, day_type:hit.r.day_type, currency:hit.c.currency, cost:hit.r.cost, extra_bed:hit.r.extra_bed, child_bed:hit.r.child_bed, child_nobed:hit.r.child_nobed}
+      :{...night, status:'manual', reason:live.length?'No rate in the contract for this night':'No contract on this night'});
+  }
+  return out;
+}
+/* The whole stay. Currencies are never added together. An extra that the contract has no price for is named in
+   missing: no price is not the same as free. */
+export function fdStayTotal(nights, {rooms=1, extra_bed=0, child_bed=0, child_nobed=0}={}){
+  const total={}, missing=new Set(), more={extra_bed, child_bed, child_nobed};
+  for(const x of nights){ if(x.status!=='rate') continue; let sum=x.cost*rooms; for(const k in more) if(more[k]>0) x[k]==null?missing.add(k):sum+=x[k]*more[k]; total[x.currency]=m2((total[x.currency]||0)+sum); }
+  const units=nights.map(x=>x.units).filter(u=>u!=null), least=units.length?Math.min(...units):null;
+  return {total, missing:[...missing], units:least, status:nights.some(x=>x.status==='blackout')?'blackout':least!=null&&least<rooms?'full':nights.every(x=>x.status==='rate')&&!missing.size?'ok':'part'};
+}
+
+// A contract as typed → what is stored. A mistake comes back as {error, field} or {error, row} (row of rates or dates, from 1).
+export function fdCleanContract(b){
+  const bad=(error, x={})=>({error, ...x}), d=v=>line(v,10), start=d(b?.start_date), end=d(b?.end_date), currency=line(b?.currency,3).toUpperCase(), L=x=>Array.isArray(x)?x:[];
+  if(!isDay(start)) return bad('Enter the first day of the contract.', {field:'start_date'}); if(!isDay(end)) return bad('Enter the last day of the contract.', {field:'end_date'});
+  if(end<start) return bad('The last day is before the first day.', {field:'end_date'}); if(!/^[A-Z]{3}$/.test(currency)) return bad('Choose the currency.', {field:'currency'});
+  if(L(b.rates).length>300||L(b.dates).length>200) return bad('This contract has too many rows. Split it into two contracts.');
+  const rates=[], dates=[], seen=new Map();
+  for(const [i, r] of L(b.rates).entries()){
+    const row=i+1, at=(field, error)=>bad(`Rate ${row}: ${error}`, {row, field, part:'rates'}), num=k=>r?.[k]===''||r?.[k]==null?null:Number(r[k]);
+    const x={room:line(r?.room,80), meal:FD_MEALS.includes(r?.meal)?r.meal:'', trip:r?.trip==='day'?'day':'night', season:line(r?.season,60), from_date:d(r?.from_date)||start, to_date:d(r?.to_date)||end, day_type:['weekday','weekend'].includes(r?.day_type)?r.day_type:'all', cost:num('cost'), extra_bed:num('extra_bed'), child_bed:num('child_bed'), child_nobed:num('child_nobed')};
+    if(!x.room) return at('room', 'enter the room type.'); if(!isDay(x.from_date)) return at('from_date', 'enter a full date.'); if(!isDay(x.to_date)) return at('to_date', 'enter a full date.');
+    if(x.to_date<x.from_date) return at('to_date', 'the last day is before the first day.'); if(x.from_date<start) return at('from_date', 'this is before the contract starts.'); if(x.to_date>end) return at('to_date', 'this is after the contract ends.');
+    if(!(x.cost>0)) return at('cost', 'enter the cost.');
+    for(const k of ['cost','extra_bed','child_bed','child_nobed']) if(x[k]!=null){ if(!(x[k]>=0)) return at(k, 'enter an amount.'); x[k]=m2(x[k]); }
+    const key=[x.room.toLowerCase(), x.meal, x.trip, x.from_date, x.to_date, x.day_type].join('|'); if(seen.has(key)) return at('room', `this is the same room, meals and dates as rate ${seen.get(key)}. Remove one of them.`); seen.set(key, row); rates.push(x);
+  }
+  for(const [i, r] of L(b.dates).entries()){ const x=fdCleanDate({...r, blackout:true}); if(x.error) return bad(`Date ${i+1}: ${x.error}`, {row:i+1, field:x.field, part:'dates'}); dates.push(x); }
+  return {start_date:start, end_date:end, currency, ref:line(b?.ref,80), terms:text(b?.terms), child_terms:text(b?.child_terms), rates, dates};
+}
+// Dates a stay is not available, or how many units the supplier has.
+export function fdCleanDate(b){
+  const from_date=line(b?.from_date,10), to_date=line(b?.to_date,10)||from_date, blackout=b?.blackout?1:0, units=blackout?null:Number(b?.units);
+  if(!isDay(from_date)) return {error:'Enter the first date.', field:'from_date'}; if(!isDay(to_date)||to_date<from_date) return {error:'The last date must not be before the first.', field:'to_date'};
+  if(!blackout&&(b?.units===''||b?.units==null||!Number.isInteger(units)||units<0||units>999)) return {error:'Enter how many are available.', field:'units'};
+  return {from_date, to_date, blackout, units, reason:line(b?.reason,160)};
+}
+// The extras of a stay; name, place, rooms and customer price are in ta_properties.
+export const fdCleanStay=b=>({...Object.fromEntries(['contact','phone','email','check_in','check_out','bedrooms','ac','route','trips'].map(k=>[k, line(b?.[k],160)])), meals:(Array.isArray(b?.meals)?b.meals:String(b?.meals||'').split(',')).filter(m=>FD_MEALS.includes(m)), notes:text(b?.notes,2000)});
