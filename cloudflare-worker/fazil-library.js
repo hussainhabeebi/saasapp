@@ -47,6 +47,9 @@ function send(o, f, cache){
   return new Response(o.body, {headers:{'Content-Type':f.mime, 'Content-Disposition':`inline; filename="${name}.${ext(f.mime)}"; filename*=UTF-8''${encodeURIComponent(f.name).replace(/['()*]/g, c=>'%'+c.charCodeAt(0).toString(16))}.${ext(f.mime)}`, 'Cache-Control':cache, 'X-Content-Type-Options':'nosniff'}});
 }
 
+// A document's customer link, for the record the bot reads. '' = no such document.
+export async function flLink(env, url, cid, doc, kind){ await flEnsure(env); const f=await env.DB.prepare(`SELECT * FROM fd_files WHERE client_id=? AND doc_id=? AND kind=? AND is_current=1 AND removed_at=''`).bind(cid, doc, kind).first(); return f?linkOf(String(env.WORKER_BASE_URL||url.origin).replace(/\/$/,''), f):''; }
+
 const SHARE=/\/fazil\/share\/([0-9a-f]{32})(?:\.\w{3})?(?:[?#]|$)/;
 async function shared(env, url){
   const t=SHARE.exec(String(url||''))?.[1]; if(!t||!env?.DB) return null;

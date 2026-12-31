@@ -12,7 +12,7 @@ import {esaSyncOrders,esaCheckNow,esaRunCron} from './ecom-sheet-auto.js';
 import {efHandleRoute} from './ecom-forms.js';
 import {ocHandleRoute,ocSweepReviews,ocReviewHeldLeads} from './ecom-confirm.js';
 import {ecrmHandleRoute} from './ecom-crm.js';
-import {FD_SKIN, fdHandleRoute, fdAdminChose, fdEnabled, fdSharedBlob} from './fazil-routes.js';
+import {FD_SKIN, fdHandleRoute, fdAdminChose, fdEnabled, fdSharedBlob, fdFaresTick} from './fazil-routes.js';
 import {clnHandleRoute, clnTick, clnOn, clnOnPaymentPaid, clnBotContext} from './cleaning.js';
 import {ecMode,ecSetMode,ecServe,ecDrain,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
 import {hospBotPromptBlock} from './hospitality-bot-context.js';
@@ -62051,6 +62051,9 @@ async function d1BusySummaryLine(env){
   return `D1 busy (overloaded) since yesterday: ${r} quer${r===1?'y':'ies'} retried automatically${g?`, ${g} still failed after retries (last: ${String(t.lastSql||y.lastSql||'').slice(0, 60)})`:', none failed'}.`;
 }
 
+// Fazil Desk — fazil-routes.js
+const FAZIL_DEPS={json, requireSession, getClient:getClientByIdD1First, nccLatest, ai:taAiGeminiCall, report:(...a)=>reportOpsError(...a), nc:ncFetch,
+  columns:async(env, table, want)=>{ const {names}=await ncTableMeta(env, table); if(names.length) for(const [n, type] of Object.entries(want)) await ncEnsureField(env, table, names, n, type); }};
 export default {
   async fetch(request, env, ctx){
     d1GuardInstall(env);
@@ -62356,7 +62359,7 @@ export default {
       else if(url.pathname.startsWith('/ecom/orders/') && (res=await ocHandleRoute(request, env, ECOM_CONFIRM_DEPS, url))){ /* ✅ Confirmed + predicted orders — ecom-confirm.js */ }
       else if(url.pathname.startsWith('/cleaning/') && (res=await clnHandleRoute(request, env, cleaningDeps(ctx), url))){ /* 🧹 Cleaning — cleaning.js */ }
       else if(url.pathname.startsWith('/ecom-crm/') && (res=await ecrmHandleRoute(request, env, ECOM_CRM_DEPS, url))){ /* 🛍️ Ecom CRM skin — ecom-crm.js */ }
-      else if(url.pathname.startsWith('/fazil/')){ res=await fdHandleRoute(request, env, {json, requireSession, getClient:getClientByIdD1First, nccLatest, ai:taAiGeminiCall, report:(...a)=>reportOpsError(...a)}, url); /* Fazil Desk — fazil-routes.js */ }
+      else if(url.pathname.startsWith('/fazil/')){ res=await fdHandleRoute(request, env, FAZIL_DEPS, url); /* Fazil Desk — fazil-routes.js */ }
       else if(url.pathname==='/ecom/orders/index' && request.method==='GET'){ res=await handleEcomOrdersIndex(request, env); }
       else if(url.pathname==='/ecom/orders/insights' && request.method==='GET'){ res=await handleEcomOrdersInsights(request, env); }
       else if(url.pathname==='/ecom/orders/session' && request.method==='GET'){ res=await handleEcomOrderSession(request, env); }
@@ -63199,6 +63202,8 @@ export default {
     // 5-minute break between batches needs finer than the 15-minute tick. Cheap when idle: one
     // indexed D1 query.
     else if(event.cron==='* * * * *'){ ctx.waitUntil(bcjRunDue(env, bcjDeps(env)).catch(e=>reportOpsError(env, 'broadcast jobs', e)));
+      // Fazil Desk: fares that expired and holds that ran out → closed / seats back for the bot (fazil-fares.js).
+      ctx.waitUntil(fdFaresTick(env, FAZIL_DEPS).catch(e=>reportOpsError(env, 'fazil fares', e)));
       ctx.waitUntil(d1TuneNightly(env).catch(e=>reportOpsError(env, 'D1 tuning', e)));
       // Ecommerce accounts' Google Sheets: Orders sheet in, leads sheet out — ecom-sheet-auto.js.
       ctx.waitUntil(esaRunCron(env, ECOM_SHEET_DEPS).catch(e=>reportOpsError(env, 'ecom sheets', e)));

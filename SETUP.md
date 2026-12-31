@@ -10575,8 +10575,14 @@ table). Every `/fazil/*` route and `POST /dashboard-skin` refuse any other accou
   Packages → Import and older tools.
 - **Files** go to `ECOM_CATEGORY_MEDIA` under `fazil/` until the private bucket is turned on (optional; steps
   in `wrangler.toml` at `FAZIL_DOCS`). Files saved before that still open.
-- **Not built yet:** one Fares screen, contracts and rates, quotation builder, Umrah room prices, PDF
-  reading (phases 3 to 7 of the plan). Today's modules open in their place.
+- **Fares** (`fazil-fares.js`; server `cloudflare-worker/fazil-fares.js`, `migrations/0165`) is one screen for
+  the account's Group and Special fares, in place of the two older pages. The fare record stays in the
+  account's own tables, which the bot reads. Left = total − booked − held, checked and booked in one
+  statement. A change is copied to the record (seats, status, PDF link); the every-minute cron
+  (`fdFaresTick`) closes a fare at its exact time, gives back seats of a hold that ran out, and repeats a
+  copy that failed. Seats typed in an older fare count as its total. Photos and video on an older fare are kept.
+- **Not built yet:** contracts and rates, quotation builder, Umrah room prices, PDF reading (phases 4 to 7
+  of the plan). Today's modules open in their place.
 
 ## 🌿 Hospitality Skin (`hospitality-skin.html`)
 

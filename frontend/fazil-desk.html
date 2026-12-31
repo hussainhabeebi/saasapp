@@ -6,7 +6,7 @@
 <!-- Android app (TWA) pop-up handling — inert in a normal browser, see twa.js -->
 <script src="twa.js?v=2"></script>
 <!-- Fazil Desk: fazil.ai's own dashboard (custom dashboard 'fazil-desk', given by Leadvyne Admin only).
-     Its pages are in fazil-desk.js, fazil-packages.js and fazil-library.js, the drag and drop in fazil-board.js. Nothing here is shared with
+     Its pages are in fazil-desk.js, fazil-packages.js, fazil-fares.js and fazil-library.js, the drag and drop in fazil-board.js. Nothing here is shared with
      another dashboard: the existing modules open inside it in frames, unchanged. -->
 <title>Fazil Desk</title>
 <meta name="theme-color" content="#063B3F">
@@ -209,6 +209,11 @@ body.fd-drag,body.fd-drag *{cursor:grabbing!important;user-select:none!important
 textarea{resize:vertical;line-height:1.45}
 summary{font-size:17px;font-weight:700;cursor:pointer;min-height:30px}
 
+/* Fares */
+.drop.slim{flex-direction:row;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;text-align:left;margin-bottom:14px;flex-wrap:wrap}.drop.slim b{overflow-wrap:anywhere;min-width:0}
+.seatbox{min-width:120px}.seatbox b{font-size:20px}.bar{height:6px;border-radius:6px;background:var(--line);overflow:hidden;margin-top:4px}.bar i{display:block;height:100%;background:var(--accent)}
+.kpis.three{grid-template-columns:repeat(3,minmax(0,1fr))}.modal details{margin-top:14px}
+
 /* Side panel, windows, messages */
 .overlay{position:fixed;inset:0;background:rgba(6,42,45,.42);z-index:60;display:flex;justify-content:flex-end;animation:fade .15s ease}
 .drawer{width:min(700px,100%);height:100%;background:var(--bg);display:flex;flex-direction:column;box-shadow:var(--shadow-lg);animation:slide .18s ease}
@@ -314,6 +319,7 @@ summary{font-size:17px;font-weight:700;cursor:pointer;min-height:30px}
       <section class="page" id="page-followups"></section>
       <section class="page" id="page-packages"></section>
       <section class="page" id="page-package"></section>
+      <section class="page" id="page-fares"></section>
       <section class="page" id="page-documents"></section>
       <section class="page" id="page-policies"></section>
       <section class="page" id="page-frame"><div id="frames"></div></section>
@@ -324,9 +330,10 @@ summary{font-size:17px;font-weight:700;cursor:pointer;min-height:30px}
 <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 <script src="fazil-board.js?v=2"></script>
 <script src="fazil-pdf.js?v=1"></script>
-<script src="fazil-library.js?v=1"></script>
+<script src="fazil-library.js?v=2"></script>
 <script src="fazil-packages.js?v=1"></script>
-<script src="fazil-desk.js?v=2"></script>
+<script src="fazil-fares.js?v=1"></script>
+<script src="fazil-desk.js?v=3"></script>
 <script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
 </body>
 </html>

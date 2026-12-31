@@ -86,3 +86,29 @@ export function fdArrange(places, days, answer){
   if(all.length!==places.length||new Set(all).size!==all.length||!all.every(n=>Number.isInteger(n)&&n>=1&&n<=places.length)) return null;
   return g.map(l=>l.map(n=>places[Number(n)-1]));
 }
+
+/* ═════════ Fares (storage in fazil-fares.js) ═════════ */
+export const FD_FARE_SOURCES=['group','special'];
+/* Seats left = total − booked − held; a hold whose time is over no longer counts.
+   state: open, limited (few left), full, expired, closed (by hand). Only open and limited are offered. */
+export function fdFareState({total=null, booked=0, held=0, expires_at='', deadline='', departure='', closed=false}, now){
+  const left=total==null?null:Math.max(0, total-booked-held), today=now.slice(0,10), past=d=>!!d&&d.slice(0,10)<today;
+  const state=closed?'closed':(expires_at?expires_at<=now:past(deadline))||past(departure)?'expired':left===0?'full':left!=null&&left<total&&left<=Math.max(3, Math.ceil(total*0.2))?'limited':'open';
+  return {left, state};
+}
+// The word the bot knows: it skips a closed fare.
+export const fdFareStatus=state=>state==='open'?'available':state==='limited'?'limited':'closed';
+const isDay=v=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&!isNaN(Date.parse(v));
+// What staff typed → the columns of the fare tables. A mistake comes back as {field, error}.
+export function fdCleanFare(b){
+  const t=(k,n=80)=>line(b?.[k],n), bad=(field,error)=>({field,error}), from=t('from'), to=t('to'), price=Number(b?.price);
+  if(!from) return bad('from','Enter where the flight starts.'); if(!to) return bad('to','Enter where the flight goes.');
+  if(!(price>0)) return bad('price','Enter the price per person.');
+  const currency=t('currency',3).toUpperCase(); if(!/^[A-Z]{3}$/.test(currency)) return bad('currency','Choose the currency.');
+  const raw=b?.total, total=raw===''||raw==null?null:Number(raw); if(total!=null&&!(Number.isInteger(total)&&total>=0&&total<=5000)) return bad('total','Enter the seats as a whole number.');
+  for(const k of ['departure_date','return_date','expires_day']) if(t(k)&&!isDay(t(k))) return bad(k,'Enter a full date.');
+  if(t('return_date')&&t('departure_date')&&t('return_date')<t('departure_date')) return bad('return_date','The return is before the departure.');
+  const at=t('expires_at',40), ms=at?Date.parse(at):0; if(at&&isNaN(ms)) return bad('expires_day','Enter the expiry date and time.');
+  return {total, expires_at:at?new Date(ms).toISOString():'', fields:{sector:`${from} → ${to}`, from_city:from, to_city:to, fare_price:m2(price), currency, airline:t('airline'), flight_number:t('flight_number',40), departure_date:t('departure_date')||null, return_date:t('return_date')||null,
+    departure_time:t('departure_time',10), arrival_time:t('arrival_time',10), baggage_allowance:t('baggage_allowance'), cabin_class:t('cabin_class',30), fare_type:t('fare_type',30), remarks:text(b?.remarks,1500), booking_deadline:at?t('expires_day')||new Date(ms).toISOString().slice(0,10):null}};
+}

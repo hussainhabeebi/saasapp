@@ -391,8 +391,6 @@ const MODULES={
   pkgtools:   {label:'Older package tools', icon:'box', ta:'packages'},      // import and set-up; opened from Packages
   pkgpro:     {label:'Packages Pro',        icon:'box', ta:'pkgpro', on:c=>yes(c.pkg_pro_enabled)||(!String(c.pkg_pro_enabled||'').trim()&&c.industry==='travel')},
   umrah:      {label:'Umrah Packages',      icon:'moon', ta:'umrah'},
-  groupfares: {label:'Group Fares',         icon:'tag', ta:'groupfares'},
-  specialfares:{label:'Special Fares',      icon:'tag', ta:'specialfares'},
   visas:      {label:'Visa',                icon:'pass', ta:'visas'},
   live:       {label:'Live Flights',        icon:'plane', src:()=>`live-travel-agency.html?${qsAuth()}`, perm:'agency', travel:true},
   properties: {label:'Hotels & Houseboats', icon:'bed', ta:'properties'},
@@ -419,11 +417,12 @@ const PAGES={
   dashboard:{label:'Home',icon:'home',draw:()=>renderDashboard()}, pipeline:{label:'Enquiries',icon:'board',draw:()=>renderPipeline()}, followups:{label:'Follow-ups',icon:'clock',draw:()=>renderFollowups()},
   // fazil-packages.js, fazil-library.js. package = one package open for changing, not in the menu.
   packages:{label:'Packages',icon:'box',draw:()=>renderPackages(),travel:true,perm:'agency'}, package:{label:'Package',icon:'box',draw:()=>renderPackage(),travel:true,perm:'agency',under:'packages'},
+  fares:{label:'Fares',icon:'tag',draw:()=>renderFares(),travel:true,perm:'agency'},                    // fazil-fares.js; seats are counted there, so the two older fare pages are not used
   documents:{label:'Documents',icon:'doc',draw:()=>renderDocuments(),travel:true,perm:'agency'}, policies:{label:'Policies',icon:'list',draw:()=>renderPolicies(),travel:true,perm:'agency'},
 };
 const NAV=[
   ['', ['dashboard','inbox','pipeline','followups']],
-  ['Sell', ['quotes','packages','pkgpro','umrah','groupfares','specialfares','visas','live']],
+  ['Sell', ['quotes','packages','pkgpro','umrah','fares','visas','live']],
   ['Suppliers', ['properties']],
   ['Operations', ['trips','umrahops','accounts','travellers','finance','accounting']],
   ['Library', ['documents','policies']],
@@ -458,7 +457,8 @@ function go(p,o={}){
   if(!pageOn(p)) p='dashboard';
   if(page==='package'&&p!=='package'&&!pkLeave()) return;
   if(p==='packages'&&o.action==='new') return openPackage(0);
-  const was=page, mod=MODULES[p]; page=p; closePops(); if(p==='packages'&&was!==p&&PKGS) loadPackages();
+  if(p==='fares'&&o.action==='new'){ go('fares'); return fareForm(); }
+  const was=page, mod=MODULES[p]; page=p; closePops(); if(p==='packages'&&was!==p&&PKGS) loadPackages(); if(p==='fares'&&was!==p&&FARES) loadFares();
   if(was!==p&&SETTINGS.includes(was)) refreshAccount();                         // name, team or modules may have changed
   else if(was!==p&&MODULES[was]&&!mod&&Date.now()-_refreshAt>15000) refresh(true);  // a chat, trip or payment may have
   $('content').classList.toggle('framed',!!mod); $('content').classList.toggle('fit',p==='pipeline'); $('content').scrollTop=0;
@@ -576,7 +576,7 @@ const ACTIONS={
   add:d=>{ closeOverlays(); go(d.p,{action:'new'}); }, talked:d=>setStatus(d.id,'first_call').then(ok=>ok&&openLead(d.id)), filters:()=>$('page-pipeline').querySelector('.filters').classList.toggle('open',_fOpen=!_fOpen),
   sent:d=>setStatus(d.id,'quote_sent').then(ok=>ok&&openLead(d.id)),
 };
-Object.assign(ACTIONS,LB_ACTIONS,PK_ACTIONS);
+Object.assign(ACTIONS,LB_ACTIONS,PK_ACTIONS,FA_ACTIONS);
 let _wired=false;
 function wire(){
   if(_wired) return; _wired=true;
@@ -594,7 +594,7 @@ function wire(){
   });
   const mini=on=>{ document.body.classList.toggle('nav-mini',on); localStorage.setItem('fdesk_nav_mini',on?'1':''); };
   mini(!!localStorage.getItem('fdesk_nav_mini')); $('navFold').onclick=()=>mini(!document.body.classList.contains('nav-mini'));
-  $('btnRefresh').onclick=()=>{ refresh(); ({packages:loadPackages,documents:loadDocs,policies:loadPolicies})[page]?.(); };
+  $('btnRefresh').onclick=()=>{ refresh(); ({packages:loadPackages,documents:loadDocs,policies:loadPolicies,fares:loadFares,dashboard:FARES&&loadFares})[page]?.(); };
   $('page-package').addEventListener('input',pkInput);
   const s=$('topSearch'); s.oninput=()=>findAll(s.value); s.onfocus=()=>{ if(s.value) findAll(s.value); };
   document.querySelector('.find').onkeydown=e=>{
@@ -608,7 +608,7 @@ function wire(){
 function closePops(){ document.querySelectorAll('.pop').forEach(p=>p.classList.add('hidden')); ['btnNew','meBtn'].forEach(b=>$(b).setAttribute('aria-expanded','false')); }
 function buildNew(){
   const add=(p,label,icon)=>pageOn(p)?`<button data-act="add" data-p="${p}">${ic(icon)}${label}</button>`:'';
-  $('newMenu').innerHTML=`<button data-act="newLead">${ic('people')}Enquiry</button>${add('quotes','Quotation','doc')}${add('trips','Trip','ticket')}${add('packages','Package','box')}${add('umrah','Umrah package','moon')}${add('groupfares','Group fare','tag')}${add('specialfares','Special fare','tag')}`;
+  $('newMenu').innerHTML=`<button data-act="newLead">${ic('people')}Enquiry</button>${add('quotes','Quotation','doc')}${add('trips','Trip','ticket')}${add('packages','Package','box')}${add('umrah','Umrah package','moon')}${add('fares','Fare','tag')}`;
 }
 const matches=(l,q)=>{ const d=digits(q); return lc(leadName(l)).includes(q)||(d.length>2&&digits(l.Phone).includes(d))||lc(tripLine(tripOf(l))).includes(q); };
 function findAll(v){
@@ -651,23 +651,24 @@ function drawer(title,sub,body,actions=''){
   show(o,'.x'); if(old) o._back=old._back; o.querySelector('.drawer-b').scrollTop=at; return o;
 }
 /* A form: fields → onSave(values). Mistakes are shown beside the field; onSave may throw {field, message}.
+   top: HTML above the fields. A field with more:true goes under "More details"; list: names to choose from.
    draft: a name under which what was typed is kept on this device until it is saved. */
-function formModal({title,fields,values={},saveLabel='Save',onSave,note,draft}){
+function formModal({title,fields,values={},saveLabel='Save',onSave,note,draft,top='',again}){
   const key=draft&&`fdesk_draft_${draft}_${clientId}_${myEmail}`, kept=key?parseJSON(localStorage.getItem(key),null):null, v0={...values,...kept};
   const fld=f=>{
     const v=v0[f.k]??'', id='f_'+f.k, a=`id="${id}" data-k="${f.k}" aria-describedby="${id}_e"`;
     const input=f.type==='select'?`<select ${a}>${f.blank!==false?`<option value="">${esc(f.blank||'Choose')}</option>`:''}${f.options.map(o=>{ const [val,lab]=Array.isArray(o)?o:[o,o]; return `<option value="${esc(val)}" ${String(val)===String(v)?'selected':''}>${esc(lab)}</option>`; }).join('')}</select>`
-      :f.type==='textarea'?`<textarea ${a} rows="5" placeholder="${esc(f.ph||'')}">${esc(v)}</textarea>`:`<input ${a} type="${f.type||'text'}" value="${esc(v)}" placeholder="${esc(f.ph||'')}" ${f.type==='number'?'min="0" step="1" inputmode="numeric"':''} autocomplete="off">`;
+      :f.type==='textarea'?`<textarea ${a} rows="5" placeholder="${esc(f.ph||'')}">${esc(v)}</textarea>`:`<input ${a} type="${f.type||'text'}" value="${esc(v)}" placeholder="${esc(f.ph||'')}" ${f.type==='number'?`min="0" step="${f.step||1}" inputmode="${f.step?'decimal':'numeric'}"`:''} ${f.list?`list="${id}_l"`:''} autocomplete="off">${f.list?`<datalist id="${id}_l">${f.list.map(o=>`<option value="${esc(o)}">`).join('')}</datalist>`:''}`;
     return `<div class="field ${f.span?'span':''}" data-f="${f.k}"><label for="${id}">${esc(f.label)}${f.req?' <span class="req" aria-hidden="true">*</span>':''}</label>${input}${f.hint?`<div class="hint">${esc(f.hint)}</div>`:''}<div class="er" id="${id}_e"></div></div>`;
   };
-  const m=modal({title,body:`${note?`<p class="muted">${note}</p>`:''}${kept?'<div class="notice">This is your unfinished draft.<button class="btn sm" data-fresh>Start again</button></div>':''}<div class="g2">${fields.map(fld).join('')}</div><div class="er" data-err role="alert" style="color:var(--red)"></div>`,
+  const m=modal({title,body:`${note?`<p class="muted">${note}</p>`:''}${kept?'<div class="notice">This is your unfinished draft.<button class="btn sm" data-fresh>Start again</button></div>':''}${top}<div class="g2">${fields.filter(f=>!f.more).map(fld).join('')}</div>${fields.some(f=>f.more)?`<details><summary>More details</summary><div class="g2" style="margin-top:12px">${fields.filter(f=>f.more).map(fld).join('')}</div></details>`:''}<div class="er" data-err role="alert" style="color:var(--red)"></div>`,
     foot:`<button class="btn" data-close>Cancel</button><button class="btn primary" data-save>${esc(saveLabel)}</button>`,focus:'[data-k]'});
   const read=()=>Object.fromEntries([...m.querySelectorAll('[data-k]')].map(x=>[x.dataset.k,x.value.trim()])), start=JSON.stringify(read()), btn=m.querySelector('[data-save]');
-  const bad=(k,html)=>{ const f=k&&m.querySelector(`[data-f="${k}"]`); if(!f){ m.querySelector('[data-err]').innerHTML=html; return; } f.classList.add('bad'); f.querySelector('.er').innerHTML=html; f.querySelector('[data-k]').setAttribute('aria-invalid','true'); };
+  const bad=(k,html)=>{ const f=k&&m.querySelector(`[data-f="${k}"]`); if(!f){ m.querySelector('[data-err]').innerHTML=html; return; } f.classList.add('bad'); f.closest('details')?.setAttribute('open',''); f.querySelector('.er').innerHTML=html; f.querySelector('[data-k]').setAttribute('aria-invalid','true'); };
   const clear=()=>{ m.querySelectorAll('.bad').forEach(x=>x.classList.remove('bad')); m.querySelectorAll('.er').forEach(x=>x.innerHTML=''); m.querySelectorAll('[aria-invalid]').forEach(x=>x.removeAttribute('aria-invalid')); };
-  let saved=false; m._dirty=()=>!saved&&!key&&JSON.stringify(read())!==start;     // a draft is kept, so there is nothing to lose
+  let saved=false; m._dirty=()=>!saved&&!key&&(m._more||JSON.stringify(read())!==start);     // a draft is kept, so there is nothing to lose
   m.addEventListener('input',()=>{ if(key) localStorage.setItem(key,JSON.stringify(read())); });
-  const fresh=m.querySelector('[data-fresh]'); if(fresh) fresh.onclick=()=>{ localStorage.removeItem(key); shut(m,true); formModal({title,fields,values,saveLabel,onSave,note,draft}); };
+  const fresh=m.querySelector('[data-fresh]'); if(fresh) fresh.onclick=()=>{ localStorage.removeItem(key); shut(m,true); again?again():formModal({title,fields,values,saveLabel,onSave,note,draft,top}); };
   const save=async()=>{
     if(btn.disabled) return; clear(); const v=read(), miss=fields.filter(f=>f.req&&!v[f.k]);
     if(miss.length){ miss.forEach(f=>bad(f.k,`Please fill in: ${esc(f.label)}`)); m.querySelector('.bad [data-k]').focus(); return; }
@@ -700,7 +701,7 @@ function renderDashboard(){
   const task=(x,label,act,c='amber')=>x?`<button class="li" ${act}><div class="t"><b>${label}</b></div><span class="big" style="color:var(--${c})">${x}</span></button>`:'';
   const tasks=[task(late,'Follow-ups that are late','data-page="followups"','red'),task(fu.length-late,'Follow-ups due today','data-page="followups"'),task(req,'New trip requests','data-page="trips"','blue'),
     ...(T&&C?[task(C.hotel,'Hotel bookings to confirm','data-page="trips"'),task(C.houseboat,'Houseboat bookings to confirm','data-page="trips"'),task(C.other,'Other services to confirm','data-page="trips"')]:[]),
-    task(M?.overdue_bills,'Supplier payments that are late','data-page="accounts"','red')].join('');
+    task(faToday(),'Fares that end today','data-page="fares"'), task(M?.overdue_bills,'Supplier payments that are late','data-page="accounts"','red')].join('');
   draw('dashboard',`
     ${head(`${h<12?'Good morning':h<17?'Good afternoon':'Good evening'}, ${esc(first)}`,esc(new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})))}
     ${!isTravel()?`<div class="notice">The travel pages are not switched on for this account. ${seesAll()?'Switch on Travel Agency in Settings, Modules.':'Ask the account owner to switch them on.'}</div>`:yes(clientRecord?.bot_reply_disabled)&&seesAll()?'<div class="notice">Bot replies are switched off, so customers only hear from your team.<button class="btn sm" data-page="gensettings">Open settings</button></div>':''}
@@ -717,6 +718,7 @@ function renderDashboard(){
     ${homeErr?`<div class="notice">Sales, supplier and confirmation figures could not be loaded. <button class="btn sm" data-act="retry">Try again</button></div>`:''}
     <div class="row"><div class="card"><div class="card-h"><h2>Needs action today</h2></div>${tasks||(GOT.leads?emptyBox('All done','Nothing is waiting for you right now.'):lines(3))}</div>
       <div class="card"><div class="card-h"><h2>Customers to answer</h2>${needs.length?`<span class="muted small">${needs.length}</span>`:''}</div>${needs.slice(0,6).map(l=>personRow(l,withTeam(l)?pill('violet','With your team'):pill('amber','Reply'))).join('')||(GOT.leads?emptyBox('No one is waiting','New WhatsApp messages show here.'):lines(3))}</div></div>
+    ${fareCard()}
     ${T?`<div class="card"><div class="card-h"><h2>Next departures</h2><button class="btn sm" data-page="trips">All trips</button></div>${tripsErr?`<div class="empty">Trips could not be loaded: ${esc(tripsErr)}</div>`:soon.slice(0,6).map(tripRow).join('')||(GOT.trips?emptyBox('No confirmed departures in the next 14 days','Trips show here once they are confirmed or an advance is paid.'):lines(2))}</div>`:''}`);
 }
 const personRow=(l,x='')=>`<div class="li"><button class="t" style="text-align:left" data-act="lead" data-id="${l.Id}"><b>${esc(leadName(l))}</b><span>${esc(tripLine(tripOf(l))||leadPhone(l))}</span></button>${x}<button class="icon-btn" data-act="chat" data-id="${l.Id}" title="Chat" aria-label="Chat with ${esc(leadName(l))}">${ic('chat')}</button></div>`;
@@ -818,7 +820,7 @@ function nextStep(l,n){
   const b=(act,t,main,x='')=>`<button class="btn ${main?'primary':''}" data-act="${act}" data-id="${l.Id}" ${x}>${t}</button>`, pg=(p,t)=>pageOn(p)?`<button class="btn" data-page="${p}">${t}</button>`:'';
   const T=tripsOf(l).filter(x=>['advance_paid','confirmed'].includes(tripSt(x)))[0], openTrip=T?`<button class="btn primary" data-act="trip" data-id="${Number(T.Id)}">Open the trip</button>`:'';
   const quote=main=>pageOn('quotes')?b('newQuote','New quotation',main):'', trip=main=>pageOn('trips')?b('newTrip','Create trip',main):'';
-  return [b('chat','Open chat',1)+b('talked','Mark as contacted'), pg('packages','Packages')+pg('umrah','Umrah packages')+pg('groupfares','Fares')+quote(1), quote(1)+b('chat','Open chat'), b('chat','Open chat',1)+b('sent','Mark as sent'), b('chat','Open chat',1)+b('fu','Set follow-up')+quote(0)+trip(0), trip(1), openTrip||trip(1), openTrip||pg('trips','Open trips')][n]||'';
+  return [b('chat','Open chat',1)+b('talked','Mark as contacted'), pg('packages','Packages')+pg('umrah','Umrah packages')+pg('fares','Fares')+quote(1), quote(1)+b('chat','Open chat'), b('chat','Open chat',1)+b('sent','Mark as sent'), b('chat','Open chat',1)+b('fu','Set follow-up')+quote(0)+trip(0), trip(1), openTrip||trip(1), openTrip||pg('trips','Open trips')][n]||'';
 }
 function openLead(id){
   const l=findLead(id); if(!l) return toast('This enquiry is not in your list','err');
