@@ -10567,8 +10567,22 @@ table). Every `/fazil/*` route and `POST /dashboard-skin` refuse any other accou
 - **Setting a follow-up date** keeps the customer in the same column (the Travel Agency skin moves them).
 - **Sales, margin and supplier dues** come from `GET /fazil/home`, only for a manager or accounts role
   (Trip Accounts → Settings → Roles). Trips and Trip Accounts opened inside follow their own rules.
-- **Not built yet:** document library, package editor, one Fares screen, contracts and rates, quotation
-  builder, Umrah room prices, PDF reading (phases 2 to 7 of the plan). Today's modules open in their place.
+- **Packages, Documents, Policies** (`fazil-packages.js`, `fazil-library.js`, `fazil-pdf.js`; server
+  `cloudflare-worker/fazil-library.js`, `migrations/0164`). Name, prices, photos and PDF link stay in the
+  account's own Packages table, which the bot reads; the day plan and policies are in `fd_packages`. A
+  package's PDF has one link that always opens the newest version without signing in. Day prices are
+  printed only when "Show day prices in the customer PDF" is on. The older module is under
+  Packages → Import and older tools.
+- **Files** go to `ECOM_CATEGORY_MEDIA` under `fazil/` until the private bucket is turned on (optional; steps
+  in `wrangler.toml` at `FAZIL_DOCS`). Files saved before that still open.
+- **Fares** (`fazil-fares.js`; server `cloudflare-worker/fazil-fares.js`, `migrations/0165`) is one screen for
+  the account's Group and Special fares, in place of the two older pages. The fare record stays in the
+  account's own tables, which the bot reads. Left = total − booked − held, checked and booked in one
+  statement. A change is copied to the record (seats, status, PDF link); the every-minute cron
+  (`fdFaresTick`) closes a fare at its exact time, gives back seats of a hold that ran out, and repeats a
+  copy that failed. Seats typed in an older fare count as its total. Photos and video on an older fare are kept.
+- **Not built yet:** contracts and rates, quotation builder, Umrah room prices, PDF reading (phases 4 to 7
+  of the plan). Today's modules open in their place.
 
 ## 🌿 Hospitality Skin (`hospitality-skin.html`)
 
