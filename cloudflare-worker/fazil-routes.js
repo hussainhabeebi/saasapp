@@ -7,12 +7,17 @@
 //   GET /fazil/session   {role, sees_money}            may this login use Fazil Desk, and as what
 //   GET /fazil/home      {to_confirm, money?}          money is sent only to a role allowed to see it
 //
-// Read only: nothing here writes to trips, accounts or the WhatsApp bot.
+//   the rest             documents, policies, packages: fazil-library.js
+//
+// Nothing here writes to trips, accounts or the WhatsApp bot.
 import {onceForKey} from './isolate-once.js';
 import {tfOn, tfLoad, tfLoadSettings, tfSnapFromTrip, todayIso} from './travel-accounts.js';
 import {tpEnsureSchema} from './trip-file.js';
 import {accountCurrency} from './books-link.js';
-import {FD_SKIN, fdRole, fdSeesMoney, fdMoney, fdToConfirm} from './fazil.js';
+import {FD_SKIN, fdRole, fdSeesMoney, fdMoney, fdToConfirm, fdCanLibrary} from './fazil.js';
+import {flHandle, flShare, flSharedBlob} from './fazil-library.js';
+
+export {flSharedBlob as fdSharedBlob};
 
 export {FD_SKIN};
 // Same as migrations/0163_fazil_desk.sql.
@@ -41,6 +46,7 @@ export async function fdHandleRoute(request, env, deps, url){
   let cid=0;
   try{
     if(!env.DB) return json({error:'Unavailable'}, 503);
+    if(path.startsWith('/fazil/share/')&&get) return flShare(env, url.pathname);     // a customer opens it: no login
     const sess=await requireSession(request, env); if(!sess) return json({error:'Invalid or expired session'}, 401);
     cid=Number(sess.cid);
     if(!await fdEnabled(env, cid)) return json({error:'This dashboard is not available for your account.', code:'fd_not_enabled'}, 403);
@@ -63,8 +69,13 @@ export async function fdHandleRoute(request, env, deps, url){
       if(sees_money) out.money=fdMoney(data, settings, {currency:(await accountCurrency(env, cid, c, settings.currency)).currency, today:todayIso()});
       return json(out);
     }
+    if(/^\/fazil\/(files|policies|packages)(\/|$)/.test(path)){
+      if(!fdCanLibrary(c, sess.email)) return json({error:'Your login has no access to packages and documents. Ask the account owner.'}, 403);
+      const r=await flHandle(request, env, deps, url, {cid, email:String(sess.email||'').trim().toLowerCase()}); if(r) return r;
+    }
     return json({error:'Not found'}, 404);
   }catch(e){
+    if(e.plain) return json({error:e.message, ...(e.code?{code:e.code}:{}), ...(e.by?{by:e.by}:{})}, e.status);   // written for the person using it
     await Promise.resolve(deps.report?.(env, 'Fazil Desk', e, {clientId:cid})).catch(()=>{});
     return json({error:'Something went wrong. Try again in a minute.'}, e.status||500);
   }

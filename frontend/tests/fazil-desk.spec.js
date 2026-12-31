@@ -29,7 +29,7 @@ async function boot(page, { me = OWNER, extra = {}, hash = '', home = HOME, allo
   await page.addInitScript(me => { localStorage.setItem('lv_session', 't'); localStorage.setItem('lv_me_email', me); window.open = u => { window.opened = u; }; }, me);
   await page.route('**/*', async route => {
     const req = route.request(), u = req.url();
-    if (u.startsWith('file://')) return /fazil-(desk|board)\.(html|js)|twa\.js|lv-impersonate\.js/.test(u) ? route.continue() : route.fulfill({ contentType: 'text/html', body: '<!DOCTYPE html><body>embedded<script>window.got=[];addEventListener("message",e=>got.push(e.data))</script></body>' });
+    if (u.startsWith('file://')) return /fazil-\w+\.(html|js)|vendor\/jspdf|twa\.js|lv-impersonate\.js/.test(u) ? route.continue() : route.fulfill({ contentType: 'text/html', body: '<!DOCTYPE html><body>embedded<script>window.got=[];addEventListener("message",e=>got.push(e.data))</script></body>' });
     if (!u.startsWith(WORKER)) return route.abort();
     const p = u.slice(WORKER.length), body = req.postData() ? JSON.parse(req.postData()) : null, m = req.method(); calls.push({ m, p, body });
     if (p === '/session/me') return route.fulfill({ json: { client_id: '9', client: client(extra), email: me } });

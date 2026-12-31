@@ -31,6 +31,7 @@ const ICON={
   horn:'<path d="M4 10v4h3l9 5V5l-9 5zM19.500 9.500a3.500 3.500 0 0 1 0 5M8 14.500l1.500 5"/>', drop:'<path d="M12 3.500s6.500 7 6.500 11a6.500 6.500 0 0 1-13 0c0-4 6.500-11 6.500-11z"/>', cal:'<rect x="3.500" y="5" width="17" height="15.500" rx="2"/><path d="M3.500 10h17M8 3v4M16 3v4"/>',
   gear:'<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100"/>', list:'<path d="M8.500 6H20M8.500 12H20M8.500 18H20M4 6h.01M4 12h.01M4 18h.01"/>',
   find:'<circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/>', plus:'<path d="M12 5v14M5 12h14"/>', x:'<path d="m6 6 12 12M18 6 6 18"/>', redo:'<path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500"/>', fold:'<path d="m11 6-6 6 6 6M19 6l-6 6 6 6"/>',
+  drag:'<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3"/>', up:'<path d="m6 14.500 6-6 6 6"/>', down:'<path d="m6 9.500 6 6 6-6"/>',
   phone:'<path d="M5 4h4l1.500 5-2.300 1.600a12 12 0 0 0 5.200 5.200L15 13.500l5 1.500v4a1.500 1.500 0 0 1-1.600 1.500A16 16 0 0 1 3.500 5.600 1.500 1.500 0 0 1 5 4z"/>', move:'<path d="M4 12h15M13.500 6.500 19 12l-5.500 5.500"/>', out:'<path d="M10 4H5v16h5M14.500 8l4.500 4-4.500 4M9.500 12H19"/>', check:'<path d="m5 12.500 4.500 4.500L19 7.500"/>',
 };
 const ic=n=>`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]||ICON.doc}</svg>`;
@@ -387,7 +388,7 @@ const isTravel=()=>lc(clientRecord?.industry).includes('travel')||yes(clientReco
 const MODULES={
   inbox:      {label:'WhatsApp Inbox',      icon:'chat', src:()=>`chats.html?${qsAuth()}&skin=travel`, frame:'chats', perm:'chats'},
   quotes:     {label:'Quotations',          icon:'doc', ta:'itineraries'},
-  packages:   {label:'Packages',            icon:'box', ta:'packages'},
+  pkgtools:   {label:'Older package tools', icon:'box', ta:'packages'},      // import and set-up; opened from Packages
   pkgpro:     {label:'Packages Pro',        icon:'box', ta:'pkgpro', on:c=>yes(c.pkg_pro_enabled)||(!String(c.pkg_pro_enabled||'').trim()&&c.industry==='travel')},
   umrah:      {label:'Umrah Packages',      icon:'moon', ta:'umrah'},
   groupfares: {label:'Group Fares',         icon:'tag', ta:'groupfares'},
@@ -416,12 +417,16 @@ const MODULES={
 };
 const PAGES={
   dashboard:{label:'Home',icon:'home',draw:()=>renderDashboard()}, pipeline:{label:'Enquiries',icon:'board',draw:()=>renderPipeline()}, followups:{label:'Follow-ups',icon:'clock',draw:()=>renderFollowups()},
+  // fazil-packages.js, fazil-library.js. package = one package open for changing, not in the menu.
+  packages:{label:'Packages',icon:'box',draw:()=>renderPackages(),travel:true,perm:'agency'}, package:{label:'Package',icon:'box',draw:()=>renderPackage(),travel:true,perm:'agency',under:'packages'},
+  documents:{label:'Documents',icon:'doc',draw:()=>renderDocuments(),travel:true,perm:'agency'}, policies:{label:'Policies',icon:'list',draw:()=>renderPolicies(),travel:true,perm:'agency'},
 };
 const NAV=[
   ['', ['dashboard','inbox','pipeline','followups']],
   ['Sell', ['quotes','packages','pkgpro','umrah','groupfares','specialfares','visas','live']],
   ['Suppliers', ['properties']],
   ['Operations', ['trips','umrahops','accounts','travellers','finance','accounting']],
+  ['Library', ['documents','policies']],
   ['More', ['campaigns','autofu','cars','services','attestation','proposals','calendar']],
   ['Settings', ['gensettings','travelset','chatstyle','wamenu','tamodules']],
 ];
@@ -443,20 +448,23 @@ function navCount(p){
 const NOTE={pipeline:'new',followups:'due',trips:'new requests'};
 function buildNav(){
   const f=document.activeElement?.closest?.('#sideNav')&&document.activeElement.dataset.page;
+  const at=PAGES[page]?.under||(page==='pkgtools'?'packages':page);
   $('sideNav').innerHTML=NAV.map(([g,items])=>{ const on=items.filter(pageOn); if(!on.length) return '';
-    return (g?`<h2>${esc(g)}</h2>`:'')+on.map(p=>{ const i=infoOf(p), n=navCount(p); return `<button data-page="${p}" title="${esc(i.label)}" class="${p===page?'active':''}" ${p===page?'aria-current="page"':''}>${ic(i.icon)}<span class="lb">${esc(i.label)}</span><span class="cnt" ${n?`aria-label="${n} ${NOTE[p]}"`:''}>${n}</span></button>`; }).join(''); }).join('');
+    return (g?`<h2>${esc(g)}</h2>`:'')+on.map(p=>{ const i=infoOf(p), n=navCount(p); return `<button data-page="${p}" title="${esc(i.label)}" class="${p===at?'active':''}" ${p===at?'aria-current="page"':''}>${ic(i.icon)}<span class="lb">${esc(i.label)}</span><span class="cnt" ${n?`aria-label="${n} ${NOTE[p]}"`:''}>${n}</span></button>`; }).join(''); }).join('');
   if(f) $('sideNav').querySelector(`[data-page="${f}"]`)?.focus();
   $('bottomNav').innerHTML=[['dashboard','Home'],['inbox','Inbox'],['pipeline','Enquiries'],['trips','Trips']].filter(([p])=>pageOn(p)).map(([p,t])=>`<button data-page="${p}" class="${p===page?'active':''}">${ic(infoOf(p).icon)}${t}</button>`).join('')+`<button data-act="more">${ic('list')}More</button>`;
 }
 function go(p,o={}){
   if(!pageOn(p)) p='dashboard';
-  const was=page, mod=MODULES[p]; page=p; closePops();
+  if(page==='package'&&p!=='package'&&!pkLeave()) return;
+  if(p==='packages'&&o.action==='new') return openPackage(0);
+  const was=page, mod=MODULES[p]; page=p; closePops(); if(p==='packages'&&was!==p&&PKGS) loadPackages();
   if(was!==p&&SETTINGS.includes(was)) refreshAccount();                         // name, team or modules may have changed
   else if(was!==p&&MODULES[was]&&!mod&&Date.now()-_refreshAt>15000) refresh(true);  // a chat, trip or payment may have
   $('content').classList.toggle('framed',!!mod); $('content').classList.toggle('fit',p==='pipeline'); $('content').scrollTop=0;
   document.querySelectorAll('.page').forEach(s=>s.classList.toggle('active',s.id===(mod?'page-frame':'page-'+p)));
   mod?showModule(p,o):PAGES[p].draw();
-  buildNav(); history.replaceState(null,'','#'+p);
+  buildNav(); history.replaceState(null,'','#'+(PAGES[p]?.under||p));
 }
 function render(){ if(!MODULES[page]) PAGES[page].draw(); }
 
@@ -568,6 +576,7 @@ const ACTIONS={
   add:d=>{ closeOverlays(); go(d.p,{action:'new'}); }, talked:d=>setStatus(d.id,'first_call').then(ok=>ok&&openLead(d.id)), filters:()=>$('page-pipeline').querySelector('.filters').classList.toggle('open',_fOpen=!_fOpen),
   sent:d=>setStatus(d.id,'quote_sent').then(ok=>ok&&openLead(d.id)),
 };
+Object.assign(ACTIONS,LB_ACTIONS,PK_ACTIONS);
 let _wired=false;
 function wire(){
   if(_wired) return; _wired=true;
@@ -585,7 +594,8 @@ function wire(){
   });
   const mini=on=>{ document.body.classList.toggle('nav-mini',on); localStorage.setItem('fdesk_nav_mini',on?'1':''); };
   mini(!!localStorage.getItem('fdesk_nav_mini')); $('navFold').onclick=()=>mini(!document.body.classList.contains('nav-mini'));
-  $('btnRefresh').onclick=()=>refresh();
+  $('btnRefresh').onclick=()=>{ refresh(); ({packages:loadPackages,documents:loadDocs,policies:loadPolicies})[page]?.(); };
+  $('page-package').addEventListener('input',pkInput);
   const s=$('topSearch'); s.oninput=()=>findAll(s.value); s.onfocus=()=>{ if(s.value) findAll(s.value); };
   document.querySelector('.find').onkeydown=e=>{
     const all=[...$('findBox').querySelectorAll('button')], i=all.indexOf(document.activeElement);
@@ -593,7 +603,7 @@ function wire(){
     else if(e.key==='Enter'&&e.target===s&&lc(s.value)){ Object.assign(PF,{q:s.value.trim(),owner:'',when:'',dest:'',step:''}); s.value=''; saveFilters(); go('pipeline'); }
   };
   document.addEventListener('keydown',e=>{ if(e.key==='Escape'){ if(document.querySelector('.pop:not(.hidden)')) closePops(); else closeTop(); } if(e.key==='Tab') keepFocus(e); });
-  window.addEventListener('beforeunload',e=>{ if([...document.querySelectorAll('.modal-bg')].some(m=>m._dirty?.())) e.preventDefault(); });
+  window.addEventListener('beforeunload',e=>{ if(PK?.dirty||[...document.querySelectorAll('.modal-bg')].some(m=>m._dirty?.())) e.preventDefault(); });
 }
 function closePops(){ document.querySelectorAll('.pop').forEach(p=>p.classList.add('hidden')); ['btnNew','meBtn'].forEach(b=>$(b).setAttribute('aria-expanded','false')); }
 function buildNew(){
@@ -647,7 +657,7 @@ function formModal({title,fields,values={},saveLabel='Save',onSave,note,draft}){
   const fld=f=>{
     const v=v0[f.k]??'', id='f_'+f.k, a=`id="${id}" data-k="${f.k}" aria-describedby="${id}_e"`;
     const input=f.type==='select'?`<select ${a}>${f.blank!==false?`<option value="">${esc(f.blank||'Choose')}</option>`:''}${f.options.map(o=>{ const [val,lab]=Array.isArray(o)?o:[o,o]; return `<option value="${esc(val)}" ${String(val)===String(v)?'selected':''}>${esc(lab)}</option>`; }).join('')}</select>`
-      :`<input ${a} type="${f.type||'text'}" value="${esc(v)}" placeholder="${esc(f.ph||'')}" ${f.type==='number'?'min="0" step="1" inputmode="numeric"':''} autocomplete="off">`;
+      :f.type==='textarea'?`<textarea ${a} rows="5" placeholder="${esc(f.ph||'')}">${esc(v)}</textarea>`:`<input ${a} type="${f.type||'text'}" value="${esc(v)}" placeholder="${esc(f.ph||'')}" ${f.type==='number'?'min="0" step="1" inputmode="numeric"':''} autocomplete="off">`;
     return `<div class="field ${f.span?'span':''}" data-f="${f.k}"><label for="${id}">${esc(f.label)}${f.req?' <span class="req" aria-hidden="true">*</span>':''}</label>${input}${f.hint?`<div class="hint">${esc(f.hint)}</div>`:''}<div class="er" id="${id}_e"></div></div>`;
   };
   const m=modal({title,body:`${note?`<p class="muted">${note}</p>`:''}${kept?'<div class="notice">This is your unfinished draft.<button class="btn sm" data-fresh>Start again</button></div>':''}<div class="g2">${fields.map(fld).join('')}</div><div class="er" data-err role="alert" style="color:var(--red)"></div>`,

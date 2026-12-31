@@ -10567,8 +10567,16 @@ table). Every `/fazil/*` route and `POST /dashboard-skin` refuse any other accou
 - **Setting a follow-up date** keeps the customer in the same column (the Travel Agency skin moves them).
 - **Sales, margin and supplier dues** come from `GET /fazil/home`, only for a manager or accounts role
   (Trip Accounts → Settings → Roles). Trips and Trip Accounts opened inside follow their own rules.
-- **Not built yet:** document library, package editor, one Fares screen, contracts and rates, quotation
-  builder, Umrah room prices, PDF reading (phases 2 to 7 of the plan). Today's modules open in their place.
+- **Packages, Documents, Policies** (`fazil-packages.js`, `fazil-library.js`, `fazil-pdf.js`; server
+  `cloudflare-worker/fazil-library.js`, `migrations/0164`). Name, prices, photos and PDF link stay in the
+  account's own Packages table, which the bot reads; the day plan and policies are in `fd_packages`. A
+  package's PDF has one link that always opens the newest version without signing in. Day prices are
+  printed only when "Show day prices in the customer PDF" is on. The older module is under
+  Packages → Import and older tools.
+- **Files** go to `ECOM_CATEGORY_MEDIA` under `fazil/` until the private bucket is turned on (optional; steps
+  in `wrangler.toml` at `FAZIL_DOCS`). Files saved before that still open.
+- **Not built yet:** one Fares screen, contracts and rates, quotation builder, Umrah room prices, PDF
+  reading (phases 3 to 7 of the plan). Today's modules open in their place.
 
 ## 🌿 Hospitality Skin (`hospitality-skin.html`)
 

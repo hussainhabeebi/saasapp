@@ -106,6 +106,15 @@ bucket_name = "leadvyne-backups"
 # binding = "UMRAH_DOCS"
 # bucket_name = "leadvyne-umrah-docs"
 
+# R2 — Fazil Desk's own private bucket (fazil-library.js: package PDFs, documents, photos). Left commented
+# out so a deploy never fails on a bucket that doesn't exist yet: until it is bound the files are kept in
+# ECOM_CATEGORY_MEDIA under fazil/, and they still open after switching. To turn on:
+#   1. wrangler r2 bucket create leadvyne-fazil-docs
+#   2. uncomment the three lines below and deploy.
+# [[r2_buckets]]
+# binding = "FAZIL_DOCS"
+# bucket_name = "leadvyne-fazil-docs"
+
 # Settings → Voice → 🎛️ "Keep made voice notes for 30 days" (vx_shared_cache, voice-settings.js).
 # Optional: without this binding the voice notes are kept in Cloudflare's edge cache instead (no setup,
 # but per data centre and it can be evicted early). To keep them in R2 (shared everywhere):

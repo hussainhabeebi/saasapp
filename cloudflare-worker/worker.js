@@ -12,7 +12,7 @@ import {esaSyncOrders,esaCheckNow,esaRunCron} from './ecom-sheet-auto.js';
 import {efHandleRoute} from './ecom-forms.js';
 import {ocHandleRoute,ocSweepReviews,ocReviewHeldLeads} from './ecom-confirm.js';
 import {ecrmHandleRoute} from './ecom-crm.js';
-import {FD_SKIN, fdHandleRoute, fdAdminChose, fdEnabled} from './fazil-routes.js';
+import {FD_SKIN, fdHandleRoute, fdAdminChose, fdEnabled, fdSharedBlob} from './fazil-routes.js';
 import {clnHandleRoute, clnTick, clnOn, clnOnPaymentPaid, clnBotContext} from './cleaning.js';
 import {ecMode,ecSetMode,ecServe,ecDrain,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
 import {hospBotPromptBlock} from './hospitality-bot-context.js';
@@ -32557,8 +32557,9 @@ async function taSendItineraryPdf(env,c,clientId,convId,pkg,itin){
 async function taSendPackageMediaItem(env,c,convId,item){
   try{
     let blob=null,filename='';
+    const fd0=await fdSharedBlob(env,item.url).catch(()=>null);   // a Fazil Desk file: read from storage (fazil-library.js)
     if(item.kind==='image'){
-      blob=await hospitalityFetchMediaBlob(env,item.url,false);
+      blob=fd0||await hospitalityFetchMediaBlob(env,item.url,false);
       if(blob)filename=/png/.test(blob.type)?'photo.png':'photo.jpg';
     }else if(item.kind==='video'){
       // A Drive video (the full file) or a direct https link; WhatsApp takes mp4 / 3gp up to 16 MB.
@@ -32578,7 +32579,8 @@ async function taSendPackageMediaItem(env,c,convId,item){
           const r=await fetch(`https://drive.usercontent.google.com/download?id=${fileId}&export=download&confirm=t`).catch(()=>null);
           raw=r?.ok?await r.blob():null;
         }
-      }else{
+      }else if(fd0)raw=fd0;
+      else{
         const r=await fetch(item.url);
         raw=r.ok?await r.blob():null;
       }
@@ -62354,7 +62356,7 @@ export default {
       else if(url.pathname.startsWith('/ecom/orders/') && (res=await ocHandleRoute(request, env, ECOM_CONFIRM_DEPS, url))){ /* ✅ Confirmed + predicted orders — ecom-confirm.js */ }
       else if(url.pathname.startsWith('/cleaning/') && (res=await clnHandleRoute(request, env, cleaningDeps(ctx), url))){ /* 🧹 Cleaning — cleaning.js */ }
       else if(url.pathname.startsWith('/ecom-crm/') && (res=await ecrmHandleRoute(request, env, ECOM_CRM_DEPS, url))){ /* 🛍️ Ecom CRM skin — ecom-crm.js */ }
-      else if(url.pathname.startsWith('/fazil/')){ res=await fdHandleRoute(request, env, {json, requireSession, getClient:getClientByIdD1First, nccLatest, report:(...a)=>reportOpsError(...a)}, url); /* Fazil Desk — fazil-routes.js */ }
+      else if(url.pathname.startsWith('/fazil/')){ res=await fdHandleRoute(request, env, {json, requireSession, getClient:getClientByIdD1First, nccLatest, ai:taAiGeminiCall, report:(...a)=>reportOpsError(...a)}, url); /* Fazil Desk — fazil-routes.js */ }
       else if(url.pathname==='/ecom/orders/index' && request.method==='GET'){ res=await handleEcomOrdersIndex(request, env); }
       else if(url.pathname==='/ecom/orders/insights' && request.method==='GET'){ res=await handleEcomOrdersInsights(request, env); }
       else if(url.pathname==='/ecom/orders/session' && request.method==='GET'){ res=await handleEcomOrderSession(request, env); }

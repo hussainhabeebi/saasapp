@@ -6,7 +6,7 @@
 <!-- Android app (TWA) pop-up handling — inert in a normal browser, see twa.js -->
 <script src="twa.js?v=2"></script>
 <!-- Fazil Desk: fazil.ai's own dashboard (custom dashboard 'fazil-desk', given by Leadvyne Admin only).
-     Its pages are in fazil-desk.js, the drag and drop in fazil-board.js. Nothing here is shared with
+     Its pages are in fazil-desk.js, fazil-packages.js and fazil-library.js, the drag and drop in fazil-board.js. Nothing here is shared with
      another dashboard: the existing modules open inside it in frames, unchanged. -->
 <title>Fazil Desk</title>
 <meta name="theme-color" content="#063B3F">
@@ -181,6 +181,34 @@ body.fd-drag,body.fd-drag *{cursor:grabbing!important;user-select:none!important
 .col.drop{background:#D3ECE7;box-shadow:0 0 0 3px var(--accent)}
 .fd-here{border:2px dashed var(--accent);border-radius:12px;color:var(--accent-ink);background:#ffffffb0;padding:13px;text-align:center;font-weight:600;flex:none}
 
+/* Packages, documents, policies */
+.drop{border:2px dashed var(--line2);border-radius:var(--r);padding:20px;text-align:center;display:flex;flex-direction:column;gap:2px;background:#fff}
+.over{border-color:var(--accent)!important;background:var(--accent-soft)!important}
+.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.g4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.li>.t[data-act]:hover b{color:var(--accent-ink)}
+.pkbar{position:sticky;top:-22px;background:var(--bg);z-index:10;margin:-22px -4px 0;padding:14px 4px 10px}.pkbar h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46vw}
+.field .lab{font-weight:600}
+#pkDays{display:flex;flex-direction:column;gap:14px}
+.pkday{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:12px;background:#fff;transition:background var(--t),box-shadow var(--t)}
+.pkday.drop{background:var(--accent-soft);box-shadow:0 0 0 3px var(--accent)}.pkday.lifted,.ph.lifted{opacity:.35}
+.pkday.fd-ghost{max-height:190px;overflow:hidden}
+.pkday-h{display:flex;align-items:center;gap:6px}.pkday-h .inp{flex:1;min-width:0;font-weight:600}.pkday-h .dn{white-space:nowrap;margin-right:4px}
+.icon-btn:disabled{opacity:.3;cursor:default}
+.grip{width:36px;height:44px;display:grid;place-items:center;border-radius:10px;color:var(--muted);cursor:grab;touch-action:manipulation;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}.grip:hover{background:var(--accent-soft)}
+.pkday-r{display:grid;grid-template-columns:auto minmax(0,1.4fr) minmax(0,1fr);gap:14px}
+.photos.cover{margin-top:10px}
+.field .chips label{font-weight:500}
+.chips{display:flex;gap:8px;flex-wrap:wrap}.chips label,.sw{display:flex;align-items:center;gap:8px;min-height:46px;padding:0 13px;border:1px solid var(--line2);border-radius:12px;font-weight:500;cursor:pointer;background:#fff}
+.chips label:has(:checked){border-color:var(--accent);background:var(--accent-soft)}.field .chips input,.sw input{padding:0;width:18px;height:18px;min-height:0;accent-color:var(--accent);flex:none}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.photos .fd-here{align-self:stretch;display:grid;place-items:center}
+.ph{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff;cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.cover .ph{cursor:default}
+.ph img{display:block;width:100%;height:100px;object-fit:cover;background:#E6F0EE;font-size:14px;color:var(--muted)}.ph>div{display:flex}
+.ph button{flex:1;min-height:40px;font-size:14px;font-weight:600;color:var(--accent-ink)}.ph button:hover{background:var(--accent-soft)}.ph.gone{border-color:var(--red)}
+.addph{min-height:142px;border:2px dashed var(--line2);border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-weight:600;color:var(--accent-ink)}.addph:hover{background:var(--accent-soft);border-color:var(--accent)}
+.pkpol{display:flex;flex-direction:column;gap:8px;padding:12px 0;border-top:1px solid var(--line)}.area{height:auto;padding:10px 12px;width:100%}
+textarea{resize:vertical;line-height:1.45}
+summary{font-size:17px;font-weight:700;cursor:pointer;min-height:30px}
+
 /* Side panel, windows, messages */
 .overlay{position:fixed;inset:0;background:rgba(6,42,45,.42);z-index:60;display:flex;justify-content:flex-end;animation:fade .15s ease}
 .drawer{width:min(700px,100%);height:100%;background:var(--bg);display:flex;flex-direction:column;box-shadow:var(--shadow-lg);animation:slide .18s ease}
@@ -257,7 +285,10 @@ body.fd-drag,body.fd-drag *{cursor:grabbing!important;user-select:none!important
   .modal-bg{align-items:flex-end;padding:0}.modal{width:100%;border-radius:20px 20px 0 0}.modal-f{padding-bottom:calc(13px + env(safe-area-inset-bottom))}.modal-f .btn{flex:1}
   .drawer-h{flex-wrap:wrap}.drawer-h>div{flex:1 1 calc(100% - 60px)}.drawer-h>.x{order:-1;margin-left:auto}.drawer-h>div{order:-2}.drawer-h>.btn{flex:1}
   .drawer-b{padding:14px}.card{padding:15px}
-  .g2,.pick{grid-template-columns:1fr}
+  .g2,.pick,.g3,.pkday-r{grid-template-columns:minmax(0,1fr)}.g4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .li.wrap{flex-wrap:wrap}.li.wrap>.t{flex:1 1 100%}.filters.keep:not(.open) select{display:block}.filters.keep{grid-template-columns:1fr!important}
+  .pkbar{top:-16px;margin-top:-16px}.pkbar h1{max-width:52vw}.pkbar .btn{flex:1;padding:8px}.pkbar .grow{flex-basis:100%;height:0}.photos{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pkday-h{flex-wrap:wrap}.pkday-h .inp{order:5;flex:1 1 100%}.pkday-h .dn{flex:1}.pkpol .pkday-h{flex-wrap:nowrap}.pkpol .pkday-h .inp{order:0;flex:1}.ph button{min-height:44px}
   .find input{padding-right:8px}.top .coral .lb2{display:none}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}.fd-ghost{transform:none}}
@@ -281,14 +312,21 @@ body.fd-drag,body.fd-drag *{cursor:grabbing!important;user-select:none!important
       <section class="page" id="page-dashboard"></section>
       <section class="page" id="page-pipeline"></section>
       <section class="page" id="page-followups"></section>
+      <section class="page" id="page-packages"></section>
+      <section class="page" id="page-package"></section>
+      <section class="page" id="page-documents"></section>
+      <section class="page" id="page-policies"></section>
       <section class="page" id="page-frame"><div id="frames"></div></section>
     </div>
   </div>
   <nav id="bottomNav" aria-label="Main menu"></nav>
 </div>
 <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
-<script src="fazil-board.js?v=1"></script>
-<script src="fazil-desk.js?v=1"></script>
+<script src="fazil-board.js?v=2"></script>
+<script src="fazil-pdf.js?v=1"></script>
+<script src="fazil-library.js?v=1"></script>
+<script src="fazil-packages.js?v=1"></script>
+<script src="fazil-desk.js?v=2"></script>
 <script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
 </body>
 </html>
