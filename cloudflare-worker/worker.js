@@ -12,6 +12,7 @@ import {esaSyncOrders,esaCheckNow,esaRunCron} from './ecom-sheet-auto.js';
 import {efHandleRoute} from './ecom-forms.js';
 import {ocHandleRoute,ocSweepReviews,ocReviewHeldLeads} from './ecom-confirm.js';
 import {ecrmHandleRoute} from './ecom-crm.js';
+import {FD_SKIN, fdHandleRoute, fdAdminChose, fdEnabled} from './fazil-routes.js';
 import {clnHandleRoute, clnTick, clnOn, clnOnPaymentPaid, clnBotContext} from './cleaning.js';
 import {ecMode,ecSetMode,ecServe,ecDrain,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
 import {hospBotPromptBlock} from './hospitality-bot-context.js';
@@ -2382,7 +2383,7 @@ export function safeClient(rec){
 // value the old NocoDB column still has.
 const CLIENT_DASHBOARDS_DDL=`CREATE TABLE IF NOT EXISTS client_dashboards (client_id INTEGER PRIMARY KEY, custom_dashboard TEXT NOT NULL DEFAULT '', updated_at TEXT, updated_by TEXT)`;
 const TRAVEL_SKIN='travel-agency';
-const CUSTOM_DASHBOARD_VALUES=new Set(['', 'flight-crm', 'scallops', 'kmc', 'hospitality', 'travel-agency', 'ecom-crm', 'cleaning']);
+const CUSTOM_DASHBOARD_VALUES=new Set(['', 'flight-crm', 'scallops', 'kmc', 'hospitality', 'travel-agency', 'ecom-crm', 'cleaning', FD_SKIN]);
 const _clientDashboardsReady=new WeakMap();
 function ensureClientDashboards(env){
   const p=onceForKey(_clientDashboardsReady, env.DB, ()=>env.DB.prepare(CLIENT_DASHBOARDS_DDL).run().catch(e=>{ _clientDashboardsReady.delete(env.DB); throw e; }));
@@ -2442,6 +2443,7 @@ async function handleAdminCustomDashboardSet(request, env){
   await ensureClientDashboards(env);
   await env.DB.prepare(`INSERT INTO client_dashboards (client_id, custom_dashboard, updated_at, updated_by) VALUES (?,?,?,'admin')
     ON CONFLICT(client_id) DO UPDATE SET custom_dashboard=excluded.custom_dashboard, updated_at=excluded.updated_at, updated_by=excluded.updated_by`).bind(cid, val, new Date().toISOString()).run();
+  await fdAdminChose(env, cid, val);   // Fazil Desk is private: only this choice opens it
   await kvDelClient(env, cid).catch(()=>{});
   const flow=[HOSPITALITY_SKIN,TRAVEL_SKIN].includes(val)?await skinChatFlow(env, val, await getClientById(env, cid).catch(()=>null), cid):{};
   return json({ok:true, client_id:cid, custom_dashboard:val, ...flow});
@@ -2459,6 +2461,7 @@ async function handleDashboardSkinSet(request, env){
   const val=String(skin||'').trim();
   if(!CUSTOM_DASHBOARD_VALUES.has(val)) return json({error:'Unknown skin: '+val}, 400);
   if(!env.DB) return json({error:'Database not configured'}, 500);
+  if(val===FD_SKIN && !await fdEnabled(env, payload.cid)) return json({error:'This dashboard is not available for your account.'}, 403);
   await ensureClientDashboards(env);
   await env.DB.prepare(`INSERT INTO client_dashboards (client_id, custom_dashboard, updated_at, updated_by) VALUES (?,?,?,?)
     ON CONFLICT(client_id) DO UPDATE SET custom_dashboard=excluded.custom_dashboard, updated_at=excluded.updated_at, updated_by=excluded.updated_by`).bind(Number(payload.cid), val, new Date().toISOString(), String(payload.email||'owner')).run();
@@ -2567,6 +2570,7 @@ async function handleAdminNocodbPassthrough(request, env, upstreamPath){
           await ensureClientDashboards(env);
           await env.DB.prepare(`INSERT INTO client_dashboards (client_id, custom_dashboard, updated_at, updated_by) VALUES (?,?,?,'admin')
             ON CONFLICT(client_id) DO UPDATE SET custom_dashboard=excluded.custom_dashboard, updated_at=excluded.updated_at, updated_by=excluded.updated_by`).bind(Number(row.Id), String(row.custom_dashboard||'').trim(), new Date().toISOString()).run();
+          await fdAdminChose(env, row.Id, String(row.custom_dashboard||'').trim());
         }
       }
     }catch(e){}
@@ -62350,6 +62354,7 @@ export default {
       else if(url.pathname.startsWith('/ecom/orders/') && (res=await ocHandleRoute(request, env, ECOM_CONFIRM_DEPS, url))){ /* ✅ Confirmed + predicted orders — ecom-confirm.js */ }
       else if(url.pathname.startsWith('/cleaning/') && (res=await clnHandleRoute(request, env, cleaningDeps(ctx), url))){ /* 🧹 Cleaning — cleaning.js */ }
       else if(url.pathname.startsWith('/ecom-crm/') && (res=await ecrmHandleRoute(request, env, ECOM_CRM_DEPS, url))){ /* 🛍️ Ecom CRM skin — ecom-crm.js */ }
+      else if(url.pathname.startsWith('/fazil/')){ res=await fdHandleRoute(request, env, {json, requireSession, getClient:getClientByIdD1First, nccLatest, report:(...a)=>reportOpsError(...a)}, url); /* Fazil Desk — fazil-routes.js */ }
       else if(url.pathname==='/ecom/orders/index' && request.method==='GET'){ res=await handleEcomOrdersIndex(request, env); }
       else if(url.pathname==='/ecom/orders/insights' && request.method==='GET'){ res=await handleEcomOrdersInsights(request, env); }
       else if(url.pathname==='/ecom/orders/session' && request.method==='GET'){ res=await handleEcomOrderSession(request, env); }
