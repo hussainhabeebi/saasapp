@@ -26526,11 +26526,17 @@ async function metaLeadgenSaveConfig(env, clientId, cfg, extra={}){
 async function handleMetaLeadgenConnect(request, env){
   const ctx=await metaLeadgenOwnerContext(request, env); if(ctx.error) return ctx.error;
   const {page_id, page_token}=await request.json().catch(()=>({}));
-  const pageId=String(page_id||'').replace(/\D/g,''), token=String(page_token||'').trim();
+  const pageId=String(page_id||'').replace(/\D/g,'');
+  let token=String(page_token||'').trim();
   if(!pageId || !token) return json({error:'Page ID and Page access token are both required.'}, 400);
   const pr=await fetch(`https://graph.facebook.com/v18.0/${pageId}?fields=id,name&access_token=${encodeURIComponent(token)}`);
   const page=await pr.json().catch(()=>({}));
   if(!pr.ok) return json({error:'Meta rejected the token for this Page: '+(page?.error?.message||'HTTP '+pr.status)}, 400);
+  // Business Settings hands out a System User token, but subscribed_apps only takes the Page's own
+  // token — swap it. A pasted Page token comes back as itself (or is refused here) and is kept.
+  const tr=await fetch(`https://graph.facebook.com/v18.0/${pageId}?fields=access_token&access_token=${encodeURIComponent(token)}`);
+  const swapped=tr.ok ? (await tr.json().catch(()=>({})))?.access_token : '';
+  if(swapped) token=String(swapped);
   const sr=await fetch(`https://graph.facebook.com/v18.0/${pageId}/subscribed_apps`, {
     method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
     body:new URLSearchParams({subscribed_fields:'leadgen', access_token:token})

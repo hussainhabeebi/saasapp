@@ -14937,7 +14937,7 @@ function renderLeadgenCard(){
       <div class="s-note" style="margin:6px 0">In <b>Meta Business Settings → Users → System users</b>, generate a token for your Page with <b>leads_retrieval</b>, <b>pages_manage_metadata</b>, <b>pages_show_list</b> and <b>pages_read_engagement</b>. Your Page ID is under Page → About → Page transparency.</div>
       <label class="form-label">Page ID</label>
       <input class="form-input" id="lgPageId" type="text" value="${esc(cfg.page_id||'')}" placeholder="123456789012345" style="margin-bottom:8px;max-width:280px">
-      <label class="form-label">Page access token</label>
+      <label class="form-label">Access token (System user or Page)</label>
       <input class="form-input" id="lgPageToken" type="password" placeholder="EAAG…" style="margin-bottom:8px">
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="save-btn" onclick="leadgenConnect()">Connect Page</button><span class="save-msg" id="lgConnectMsg"></span></div>
       <div class="s-note" style="margin-top:8px">Webhook (set once in your Meta app → Webhooks → Page → <b>leadgen</b>): <span style="font-family:var(--mono);font-size:11.5px;word-break:break-all">${esc(_leadgen.webhook_url)}</span>${_leadgen.verify_token_configured?'':' — <span style="color:var(--red)">META_LEADGEN_VERIFY_TOKEN is not set on the server yet</span>'}</div>

@@ -6,7 +6,7 @@ import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import {
+import worker, {
   normalizeStaffWhatsapp,
   parseTeamWhatsapp,
   hotLeadAlertSettings,
@@ -348,5 +348,34 @@ describe('processMetaLeadgenChange', ()=>{
 
     clients=[];
     assert.deepEqual(await processMetaLeadgenChange(env, {leadgen_id:'LG2', page_id:'999'}), {skipped:'no-client'});
+  });
+
+  // Business Settings gives out System User tokens; Meta's subscribed_apps refuses them.
+  test('Connect Page swaps a System User token for the Page token, and keeps a pasted Page token', async ()=>{
+    env.SESSION_SIGNING_KEY='k';
+    const body=btoa(JSON.stringify({cid:7, email:'boss@x.com', exp:Math.floor(Date.now()/1000)+3600}));
+    const key=await crypto.subtle.importKey('raw', new TextEncoder().encode('k'), {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
+    const sig=Buffer.from(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body))).toString('base64url');
+    const stub=globalThis.fetch, subscribed=[];
+    globalThis.fetch=async (url, init={})=>{
+      url=String(url);
+      if(url.includes('/555/subscribed_apps')){
+        const token=new URLSearchParams(String(init.body)).get('access_token'); subscribed.push(token);
+        return token.startsWith('PAGE') ? new Response('{"success":true}') : new Response(JSON.stringify({error:{message:'A page access token is required'}}), {status:400});
+      }
+      if(url.includes('/555?fields=access_token')) return url.endsWith('=SYSUSER')
+        ? new Response(JSON.stringify({id:'555', access_token:'PAGE_NEW'})) : new Response('{"error":{"message":"no"}}', {status:400});
+      if(url.includes('/555?fields=id,name')) return new Response(JSON.stringify({id:'555', name:'Acme Page'}));
+      return stub(url, init);
+    };
+    const connect=(page_token)=>worker.fetch(new Request('https://w.test/meta-leadgen/connect', {method:'POST',
+      headers:{Authorization:`Bearer ${body}.${sig}`, 'Content-Type':'application/json'}, body:JSON.stringify({page_id:'555', page_token})}), env, {waitUntil(){}});
+    const r=await connect('SYSUSER');
+    assert.equal(r.status, 200, await r.clone().text());
+    assert.doesNotMatch(await r.text(), /PAGE_NEW|SYSUSER/, 'token never goes to the browser');
+    assert.equal(clients[0].meta_leadgen_page_token, 'PAGE_NEW');
+    assert.equal((await connect('PAGE_OWN')).status, 200);
+    assert.equal(clients[0].meta_leadgen_page_token, 'PAGE_OWN');
+    assert.deepEqual(subscribed, ['PAGE_NEW', 'PAGE_OWN']);
   });
 });

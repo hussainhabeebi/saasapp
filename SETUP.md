@@ -4878,7 +4878,8 @@ Meta Lead Ads → lead created, routed to an owner, instant WhatsApp welcome, ow
 
 **Per client (dashboard):** paste the Page ID and a Page access token generated for **this same
 app** (e.g. a System User token in the client's Business Settings with the app assigned) →
-**Connect Page**. The Worker checks the token can read the Page and subscribes the Page to the
+**Connect Page**. The Worker checks the token can read the Page, swaps a System User token for the
+Page's own token (Meta's `subscribed_apps` accepts nothing else) and subscribes the Page to the
 app's `leadgen` webhook. The token is stored in `meta_leadgen_page_token` (stripped by
 `safeClient`, rejected by the `/nocodb` passthrough); `meta_leadgen_page_id` is the webhook lookup
 key; everything else is in `meta_leadgen_config`.
