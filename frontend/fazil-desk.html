@@ -214,6 +214,13 @@ summary{font-size:17px;font-weight:700;cursor:pointer;min-height:30px}
 .seatbox{min-width:120px}.seatbox b{font-size:20px}.bar{height:6px;border-radius:6px;background:var(--line);overflow:hidden;margin-top:4px}.bar i{display:block;height:100%;background:var(--accent)}
 .kpis.three{grid-template-columns:repeat(3,minmax(0,1fr))}.modal details{margin-top:14px}
 
+/* Hotels, contracts and rates */
+.thumb{width:72px;height:54px;border-radius:10px;object-fit:cover;background:var(--accent-soft);flex:none}.thumb.none{visibility:hidden}
+fieldset{border:0;min-width:0;display:contents}fieldset:disabled .field :is(input,select,textarea){background:var(--bg);color:var(--ink);opacity:1}
+.ctlist{display:flex;flex-direction:column;gap:12px}.pkday-h .dn{flex:1}.offrow{flex-direction:row;align-items:flex-end}.offrow .g3{flex:1}
+.rates{margin-top:14px;border-top:1px solid var(--line)}.rate{border-bottom:1px solid var(--line)}.rate summary{display:flex;align-items:center;gap:12px;font-size:inherit;font-weight:400;min-height:56px;padding:8px 0;flex-wrap:wrap}.rate summary .t{flex:1 1 220px;min-width:0}.rate summary .t b,.rate summary .t span{display:block}.rate summary .t span{color:var(--muted);font-size:14px}.rate summary::after{content:'Nights';font-size:14px;font-weight:600;color:var(--accent-ink);border:1px solid var(--line2);border-radius:10px;padding:8px 12px}.rate[open] summary::after{content:'Hide'}.rate .big{font-size:20px}.rate .li{padding-left:14px}
+.link{color:var(--accent-ink);font-weight:600;text-decoration:underline;font-size:inherit}
+
 /* Side panel, windows, messages */
 .overlay{position:fixed;inset:0;background:rgba(6,42,45,.42);z-index:60;display:flex;justify-content:flex-end;animation:fade .15s ease}
 .drawer{width:min(700px,100%);height:100%;background:var(--bg);display:flex;flex-direction:column;box-shadow:var(--shadow-lg);animation:slide .18s ease}
@@ -293,7 +300,7 @@ summary{font-size:17px;font-weight:700;cursor:pointer;min-height:30px}
   .g2,.pick,.g3,.pkday-r{grid-template-columns:minmax(0,1fr)}.g4{grid-template-columns:repeat(2,minmax(0,1fr))}
   .li.wrap{flex-wrap:wrap}.li.wrap>.t{flex:1 1 100%}.filters.keep:not(.open) select{display:block}.filters.keep{grid-template-columns:1fr!important}
   .pkbar{top:-16px;margin-top:-16px}.pkbar h1{max-width:52vw}.pkbar .btn{flex:1;padding:8px}.pkbar .grow{flex-basis:100%;height:0}.photos{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .pkday-h{flex-wrap:wrap}.pkday-h .inp{order:5;flex:1 1 100%}.pkday-h .dn{flex:1}.pkpol .pkday-h{flex-wrap:nowrap}.pkpol .pkday-h .inp{order:0;flex:1}.ph button{min-height:44px}
+  .thumb.none{display:none}.pkday-h{flex-wrap:wrap}.pkday-h .inp{order:5;flex:1 1 100%}.pkday-h .dn{flex:1}.pkpol .pkday-h{flex-wrap:nowrap}.pkpol .pkday-h .inp{order:0;flex:1}.ph button{min-height:44px}
   .find input{padding-right:8px}.top .coral .lb2{display:none}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}.fd-ghost{transform:none}}
@@ -320,6 +327,9 @@ summary{font-size:17px;font-weight:700;cursor:pointer;min-height:30px}
       <section class="page" id="page-packages"></section>
       <section class="page" id="page-package"></section>
       <section class="page" id="page-fares"></section>
+      <section class="page" id="page-stays"></section>
+      <section class="page" id="page-contracts"></section>
+      <section class="page" id="page-contract"></section>
       <section class="page" id="page-documents"></section>
       <section class="page" id="page-policies"></section>
       <section class="page" id="page-frame"><div id="frames"></div></section>
@@ -330,10 +340,11 @@ summary{font-size:17px;font-weight:700;cursor:pointer;min-height:30px}
 <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 <script src="fazil-board.js?v=2"></script>
 <script src="fazil-pdf.js?v=1"></script>
-<script src="fazil-library.js?v=2"></script>
+<script src="fazil-library.js?v=3"></script>
 <script src="fazil-packages.js?v=1"></script>
 <script src="fazil-fares.js?v=1"></script>
-<script src="fazil-desk.js?v=3"></script>
+<script src="fazil-contracts.js?v=1"></script>
+<script src="fazil-desk.js?v=4"></script>
 <script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
 </body>
 </html>

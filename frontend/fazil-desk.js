@@ -51,6 +51,7 @@ const TRIP={requested:['New request','amber'],contacted:['Contacted','blue'],quo
 /* ═════════ State ═════════ */
 let sessionToken=localStorage.getItem('lv_session')||'';
 let myEmail=(localStorage.getItem('lv_me_email')||'').toLowerCase();
+let FDME={};                                       // {role, sees_money} from /fazil/session; the server checks again on every call
 let clientId='', clientRecord=null, leadCols=new Set(), leads=[], trips=[], tripsErr='', HOME=null, homeErr='';
 let GOT={};                                     // what has arrived: leads, trips. Until then placeholders are shown
 let page='dashboard';
@@ -304,7 +305,7 @@ async function idbGet(k){ try{ const db=await idb(); return await new Promise(re
 async function idbSet(k,v){ try{ const db=await idb(); await new Promise(res=>{ const t=db.transaction(IDB_STORE,'readwrite'); t.objectStore(IDB_STORE).put(v,k); t.oncomplete=t.onerror=()=>res(); }); }catch(e){} }
 const snapKey=()=>`snap_${clientId}_${myEmail}`;
 let _snapT=null;
-function saveSnapSoon(){ if(window.LV_IMPERSONATING) return; clearTimeout(_snapT); _snapT=setTimeout(()=>{ if(GOT.leads&&!_saving) idbSet(snapKey(),{v:1,client:clientRecord,leads,trips,GOT,cols:[...leadCols]}); },800); }
+function saveSnapSoon(){ if(window.LV_IMPERSONATING) return; clearTimeout(_snapT); _snapT=setTimeout(()=>{ if(GOT.leads&&!_saving) idbSet(snapKey(),{v:1,me:FDME,client:clientRecord,leads,trips,GOT,cols:[...leadCols]}); },800); }
 const dropSnap=()=>{ clearTimeout(_snapT); return new Promise(ok=>{ try{ const q=indexedDB.deleteDatabase(IDB_NAME); q.onsuccess=q.onerror=q.onblocked=()=>ok(); }catch(e){ ok(); } setTimeout(ok,500); }); };
 const failed=bad=>bad.length?`Could not load ${bad.join(', ')}. <button class="btn sm" data-act="retry">Try again</button>`:'';
 const toDashboard=()=>location.replace('dashboard.html');
@@ -318,7 +319,7 @@ async function boot(){
   const okP=api(WORKER+'/fazil/session').catch(e=>({err:e})); meP.catch(()=>{});
   clientId=localStorage.getItem('lv_cid')||'';
   const who=clientId+'|'+myEmail, snap=clientId&&myEmail&&!window.LV_IMPERSONATING?await idbGet(snapKey()):null;
-  if(snap?.v===1&&snap.client){ ({client:clientRecord,leads,trips,GOT}=snap); if(!leadCols.size) leadCols=new Set(snap.cols); showApp(); }
+  if(snap?.v===1&&snap.client){ FDME=snap.me||{}; ({client:clientRecord,leads,trips,GOT}=snap); if(!leadCols.size) leadCols=new Set(snap.cols); showApp(); }
   let me;
   try{ me=await meP; }
   catch(e){
@@ -326,7 +327,7 @@ async function boot(){
     if(clientRecord) banner('You are offline. This is the copy saved on this device.'); else $('splash').innerHTML='<div>You are offline. Connect to the internet and reload.</div>';
     window.addEventListener('online',()=>location.reload(),{once:true}); return;
   }
-  const ok=await okP; if(ok.err?.code==='fd_not_enabled') return leaveForGood();
+  const ok=await okP; if(ok.err?.code==='fd_not_enabled') return leaveForGood(); if(!ok.err) FDME=ok;
   clientId=String(me.client_id); if(me.email) myEmail=lc(me.email);
   if(who!==clientId+'|'+myEmail){ leads=[]; trips=[]; GOT={}; }                  // the copy was someone else's
   clientRecord=me.client||{};
@@ -393,7 +394,7 @@ const MODULES={
   umrah:      {label:'Umrah Packages',      icon:'moon', ta:'umrah'},
   visas:      {label:'Visa',                icon:'pass', ta:'visas'},
   live:       {label:'Live Flights',        icon:'plane', src:()=>`live-travel-agency.html?${qsAuth()}`, perm:'agency', travel:true},
-  properties: {label:'Hotels & Houseboats', icon:'bed', ta:'properties'},
+  properties: {label:'Older hotels page',   icon:'bed', ta:'properties'},     // videos and season prices for customers; opened from Hotels & Houseboats
   trips:      {label:'Trips',               icon:'ticket', ta:'bookings'},
   umrahops:   {label:'Umrah & Visa Ops',    icon:'moon', src:()=>`umrah-ops.html?${qsAuth()}&tab=dashboard`, perm:'agency', travel:true, on:c=>yes(c.umrah_ops_enabled)},
   accounts:   {label:'Trip Accounts',       icon:'wallet', src:()=>`travel-accounts.html?${qsAuth()}`, perm:'agency', travel:true},
@@ -418,12 +419,14 @@ const PAGES={
   // fazil-packages.js, fazil-library.js. package = one package open for changing, not in the menu.
   packages:{label:'Packages',icon:'box',draw:()=>renderPackages(),travel:true,perm:'agency'}, package:{label:'Package',icon:'box',draw:()=>renderPackage(),travel:true,perm:'agency',under:'packages'},
   fares:{label:'Fares',icon:'tag',draw:()=>renderFares(),travel:true,perm:'agency'},                    // fazil-fares.js; seats are counted there, so the two older fare pages are not used
+  // fazil-contracts.js. contract = one contract open. money: only for a login that may see costs.
+  stays:{label:'Hotels & Houseboats',icon:'bed',draw:()=>renderStays(),travel:true,perm:'agency'}, contracts:{label:'Contracts & Rates',icon:'book',draw:()=>renderCons(),travel:true,perm:'agency',money:true}, contract:{label:'Contract',icon:'book',draw:()=>renderContract(),travel:true,perm:'agency',money:true,under:'contracts'},
   documents:{label:'Documents',icon:'doc',draw:()=>renderDocuments(),travel:true,perm:'agency'}, policies:{label:'Policies',icon:'list',draw:()=>renderPolicies(),travel:true,perm:'agency'},
 };
 const NAV=[
   ['', ['dashboard','inbox','pipeline','followups']],
   ['Sell', ['quotes','packages','pkgpro','umrah','fares','visas','live']],
-  ['Suppliers', ['properties']],
+  ['Suppliers', ['stays','contracts']],
   ['Operations', ['trips','umrahops','accounts','travellers','finance','accounting']],
   ['Library', ['documents','policies']],
   ['More', ['campaigns','autofu','cars','services','attestation','proposals','calendar']],
@@ -433,7 +436,7 @@ const SETTINGS=NAV.at(-1)[1];
 const infoOf=p=>Object.hasOwn(MODULES,p)?MODULES[p]:Object.hasOwn(PAGES,p)?PAGES[p]:null;
 function pageOn(p){
   const m=infoOf(p); if(!m) return false;
-  if(m.admin&&!seesAll()) return false;
+  if(m.admin&&!seesAll()||m.money&&!FDME.sees_money) return false;
   if((m.ta||m.lt||m.travel)&&!isTravel()) return false;
   if(m.on&&!m.on(clientRecord||{})) return false;
   const perm=m.ta||m.lt?'agency':m.perm; return !perm||hasModule(perm);
@@ -447,7 +450,7 @@ function navCount(p){
 const NOTE={pipeline:'new',followups:'due',trips:'new requests'};
 function buildNav(){
   const f=document.activeElement?.closest?.('#sideNav')&&document.activeElement.dataset.page;
-  const at=PAGES[page]?.under||(page==='pkgtools'?'packages':page);
+  const at=PAGES[page]?.under||({pkgtools:'packages',properties:'stays'}[page]||page);
   $('sideNav').innerHTML=NAV.map(([g,items])=>{ const on=items.filter(pageOn); if(!on.length) return '';
     return (g?`<h2>${esc(g)}</h2>`:'')+on.map(p=>{ const i=infoOf(p), n=navCount(p); return `<button data-page="${p}" title="${esc(i.label)}" class="${p===at?'active':''}" ${p===at?'aria-current="page"':''}>${ic(i.icon)}<span class="lb">${esc(i.label)}</span><span class="cnt" ${n?`aria-label="${n} ${NOTE[p]}"`:''}>${n}</span></button>`; }).join(''); }).join('');
   if(f) $('sideNav').querySelector(`[data-page="${f}"]`)?.focus();
@@ -455,10 +458,12 @@ function buildNav(){
 }
 function go(p,o={}){
   if(!pageOn(p)) p='dashboard';
-  if(page==='package'&&p!=='package'&&!pkLeave()) return;
+  if(page==='package'&&p!=='package'&&!pkLeave()||page==='contract'&&p!=='contract'&&!ctLeave()) return;
   if(p==='packages'&&o.action==='new') return openPackage(0);
+  if(p==='stays'&&o.action==='new'){ go('stays'); return stayForm(0); }
+  if(p==='contracts'&&o.action==='new') return openContract(0);
   if(p==='fares'&&o.action==='new'){ go('fares'); return fareForm(); }
-  const was=page, mod=MODULES[p]; page=p; closePops(); if(p==='packages'&&was!==p&&PKGS) loadPackages(); if(p==='fares'&&was!==p&&FARES) loadFares();
+  const was=page, mod=MODULES[p]; page=p; closePops(); if(p==='packages'&&was!==p&&PKGS) loadPackages(); if(p==='fares'&&was!==p&&FARES) loadFares(); if(p==='stays'&&was!==p&&STAYS) loadStays(); if(p==='contracts'&&was!==p&&CONS) loadCons();
   if(was!==p&&SETTINGS.includes(was)) refreshAccount();                         // name, team or modules may have changed
   else if(was!==p&&MODULES[was]&&!mod&&Date.now()-_refreshAt>15000) refresh(true);  // a chat, trip or payment may have
   $('content').classList.toggle('framed',!!mod); $('content').classList.toggle('fit',p==='pipeline'); $('content').scrollTop=0;
@@ -576,7 +581,7 @@ const ACTIONS={
   add:d=>{ closeOverlays(); go(d.p,{action:'new'}); }, talked:d=>setStatus(d.id,'first_call').then(ok=>ok&&openLead(d.id)), filters:()=>$('page-pipeline').querySelector('.filters').classList.toggle('open',_fOpen=!_fOpen),
   sent:d=>setStatus(d.id,'quote_sent').then(ok=>ok&&openLead(d.id)),
 };
-Object.assign(ACTIONS,LB_ACTIONS,PK_ACTIONS,FA_ACTIONS);
+Object.assign(ACTIONS,LB_ACTIONS,PK_ACTIONS,FA_ACTIONS,SY_ACTIONS,CT_ACTIONS);
 let _wired=false;
 function wire(){
   if(_wired) return; _wired=true;
@@ -594,7 +599,7 @@ function wire(){
   });
   const mini=on=>{ document.body.classList.toggle('nav-mini',on); localStorage.setItem('fdesk_nav_mini',on?'1':''); };
   mini(!!localStorage.getItem('fdesk_nav_mini')); $('navFold').onclick=()=>mini(!document.body.classList.contains('nav-mini'));
-  $('btnRefresh').onclick=()=>{ refresh(); ({packages:loadPackages,documents:loadDocs,policies:loadPolicies,fares:loadFares,dashboard:FARES&&loadFares})[page]?.(); };
+  $('btnRefresh').onclick=()=>{ refresh(); ({packages:loadPackages,documents:loadDocs,policies:loadPolicies,fares:loadFares,stays:loadStays,contracts:loadCons,dashboard:()=>{ if(FARES) loadFares(); if(CONS) loadCons(); }})[page]?.(); };
   $('page-package').addEventListener('input',pkInput);
   const s=$('topSearch'); s.oninput=()=>findAll(s.value); s.onfocus=()=>{ if(s.value) findAll(s.value); };
   document.querySelector('.find').onkeydown=e=>{
@@ -603,12 +608,12 @@ function wire(){
     else if(e.key==='Enter'&&e.target===s&&lc(s.value)){ Object.assign(PF,{q:s.value.trim(),owner:'',when:'',dest:'',step:''}); s.value=''; saveFilters(); go('pipeline'); }
   };
   document.addEventListener('keydown',e=>{ if(e.key==='Escape'){ if(document.querySelector('.pop:not(.hidden)')) closePops(); else closeTop(); } if(e.key==='Tab') keepFocus(e); });
-  window.addEventListener('beforeunload',e=>{ if(PK?.dirty||[...document.querySelectorAll('.modal-bg')].some(m=>m._dirty?.())) e.preventDefault(); });
+  window.addEventListener('beforeunload',e=>{ if(PK?.dirty||CT?.dirty||[...document.querySelectorAll('.modal-bg')].some(m=>m._dirty?.())) e.preventDefault(); });
 }
 function closePops(){ document.querySelectorAll('.pop').forEach(p=>p.classList.add('hidden')); ['btnNew','meBtn'].forEach(b=>$(b).setAttribute('aria-expanded','false')); }
 function buildNew(){
   const add=(p,label,icon)=>pageOn(p)?`<button data-act="add" data-p="${p}">${ic(icon)}${label}</button>`:'';
-  $('newMenu').innerHTML=`<button data-act="newLead">${ic('people')}Enquiry</button>${add('quotes','Quotation','doc')}${add('trips','Trip','ticket')}${add('packages','Package','box')}${add('umrah','Umrah package','moon')}${add('fares','Fare','tag')}`;
+  $('newMenu').innerHTML=`<button data-act="newLead">${ic('people')}Enquiry</button>${add('quotes','Quotation','doc')}${add('trips','Trip','ticket')}${add('packages','Package','box')}${add('umrah','Umrah package','moon')}${add('fares','Fare','tag')}${add('stays','Hotel','bed')}${canContract()?add('contracts','Contract','book'):''}`;
 }
 const matches=(l,q)=>{ const d=digits(q); return lc(leadName(l)).includes(q)||(d.length>2&&digits(l.Phone).includes(d))||lc(tripLine(tripOf(l))).includes(q); };
 function findAll(v){
@@ -718,7 +723,7 @@ function renderDashboard(){
     ${homeErr?`<div class="notice">Sales, supplier and confirmation figures could not be loaded. <button class="btn sm" data-act="retry">Try again</button></div>`:''}
     <div class="row"><div class="card"><div class="card-h"><h2>Needs action today</h2></div>${tasks||(GOT.leads?emptyBox('All done','Nothing is waiting for you right now.'):lines(3))}</div>
       <div class="card"><div class="card-h"><h2>Customers to answer</h2>${needs.length?`<span class="muted small">${needs.length}</span>`:''}</div>${needs.slice(0,6).map(l=>personRow(l,withTeam(l)?pill('violet','With your team'):pill('amber','Reply'))).join('')||(GOT.leads?emptyBox('No one is waiting','New WhatsApp messages show here.'):lines(3))}</div></div>
-    ${fareCard()}
+    ${contractCard()}${fareCard()}
     ${T?`<div class="card"><div class="card-h"><h2>Next departures</h2><button class="btn sm" data-page="trips">All trips</button></div>${tripsErr?`<div class="empty">Trips could not be loaded: ${esc(tripsErr)}</div>`:soon.slice(0,6).map(tripRow).join('')||(GOT.trips?emptyBox('No confirmed departures in the next 14 days','Trips show here once they are confirmed or an advance is paid.'):lines(2))}</div>`:''}`);
 }
 const personRow=(l,x='')=>`<div class="li"><button class="t" style="text-align:left" data-act="lead" data-id="${l.Id}"><b>${esc(leadName(l))}</b><span>${esc(tripLine(tripOf(l))||leadPhone(l))}</span></button>${x}<button class="icon-btn" data-act="chat" data-id="${l.Id}" title="Chat" aria-label="Chat with ${esc(leadName(l))}">${ic('chat')}</button></div>`;

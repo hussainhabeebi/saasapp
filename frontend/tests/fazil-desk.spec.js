@@ -36,6 +36,7 @@ async function boot(page, { me = OWNER, extra = {}, hash = '', home = HOME, allo
     if (p.startsWith('/fazil/') && !allowed) return route.fulfill({ status: 403, json: { error: 'no', code: 'fd_not_enabled' } });
     if (p === '/fazil/session') return route.fulfill({ json: { ok: true, role: 'manager', sees_money: true } });
     if (p === '/fazil/home') return route.fulfill({ json: home });
+    if (p === '/fazil/contracts' || p === '/fazil/stays') return route.fulfill({ json: { ok: true, list: [], suppliers: [], weekend: [5, 6] } });
     if (p.startsWith('/nocodb/api/v2/meta/')) return route.fulfill({ json: { columns: ['Id', 'Name', 'Phone', 'Owner', 'SharedWith', 'Date', 'Stage', 'QualAnswers', 'Destination', 'LastMsgAt', 'LastCustomerMsgAt', 'TravelStatus', 'TravelStatusAt', 'TravelStatusBy', 'TravelStatusLog', 'TravelFollowUpAt', 'TravelLostReason', 'CreatedVia', 'UpdatedAt'].map(title => ({ title })) } });
     if (p.includes('/tables/ftrips/')) return route.fulfill({ json: { list: TRIPS } });
     if (m === 'PATCH') { if (state.saveFails) return route.fulfill({ status: 503, json: { error: 'the database is busy' } }); Object.assign(db.find(l => l.Id === body.Id) || {}, body); return route.fulfill({ json: { ok: true } }); }

@@ -10581,7 +10581,17 @@ table). Every `/fazil/*` route and `POST /dashboard-skin` refuse any other accou
   statement. A change is copied to the record (seats, status, PDF link); the every-minute cron
   (`fdFaresTick`) closes a fare at its exact time, gives back seats of a hold that ran out, and repeats a
   copy that failed. Seats typed in an older fare count as its total. Photos and video on an older fare are kept.
-- **Not built yet:** contracts and rates, quotation builder, Umrah room prices, PDF reading (phases 4 to 7
+- **Hotels & Houseboats, Contracts & Rates** (`fazil-contracts.js`; server
+  `cloudflare-worker/fazil-contracts.js`, `migrations/0166`). The hotel stays in `ta_properties`, which the bot
+  reads; supplier details, meal plans and photos are in `fd_stays`. A cost is only in `fd_contracts` and
+  `fd_rates`: a sales login gets no contract, cost or contract PDF from the server, accounts can read, and
+  managers can change. A contract PDF never gets a link.
+- **Rate for a night** (`fdStayNights` in `fazil.js`): a blackout date gives no rate and the reason; then a
+  contract active that night, the shortest season, and a weekend row before an all-days row. No match means staff
+  enter the cost. Weekend days are set on the page (Friday and Saturday at first).
+- **Contract alerts:** the every-minute cron (`fdContractsTick`) emails the owner and managers once at 60 days and
+  once at 30 days before the end (needs `RESEND_API_KEY`), but not when the next contract is already entered.
+- **Not built yet:** quotation builder, Umrah room prices, PDF reading (phases 5 to 7
   of the plan). Today's modules open in their place.
 
 ## 🌿 Hospitality Skin (`hospitality-skin.html`)

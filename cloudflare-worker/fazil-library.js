@@ -63,20 +63,22 @@ export async function flShare(env, url){ const x=await shared(env, url); return 
 // null = not one of ours.
 export async function flSharedBlob(env, url){ const x=SHARE.test(String(url||''))?await shared(env, url):null; return x?new Blob([await x.o.arrayBuffer()], {type:x.f.mime}):null; }
 
-export async function flHandle(request, env, deps, url, {cid, email}){
+export async function flHandle(request, env, deps, url, {cid, email, role, sees_money}){
   const path=url.pathname.slice('/fazil/'.length), get=request.method==='GET', post=request.method==='POST', q=k=>url.searchParams.get(k)||'', json=x=>deps.json({ok:true, ...x});
   const base=String(env.WORKER_BASE_URL||url.origin).replace(/\/$/,''), at=new Date().toISOString(), db=(s, ...a)=>env.DB.prepare(s).bind(...a);
   const all=async(s, ...a)=>(await db(s, ...a).all()).results||[];
-  const current=async doc=>{ const f=await db(`SELECT * FROM fd_files WHERE client_id=? AND doc_id=? AND is_current=1 AND removed_at=''`, cid, String(doc||'')).first(); if(!f) throw bad(404, 'This document was not found. It may have been removed.'); return f; };
+  // A supplier contract shows costs: a sales login is not told that it exists, and only a manager may change it.
+  const seen=sees_money?'':` AND kind<>'contract'`, boss=kind=>{ if(kind==='contract'&&role!=='manager') throw bad(403, 'Only a manager can change contracts.'); };
+  const current=async doc=>{ const f=await db(`SELECT * FROM fd_files WHERE client_id=? AND doc_id=? AND is_current=1 AND removed_at=''${seen}`, cid, String(doc||'')).first(); if(!f) throw bad(404, 'This document was not found. It may have been removed.'); if(post) boss(f.kind); return f; };
   await flEnsure(env);
 
   if(path==='files'&&get){
-    const list=await all(`SELECT f.*, (SELECT COUNT(*) FROM fd_files v WHERE v.client_id=f.client_id AND v.doc_id=f.doc_id) AS versions FROM fd_files f WHERE f.client_id=? AND f.is_current=1 AND f.removed_at='' AND f.kind NOT IN ('photo','cover') ORDER BY f.uploaded_at DESC, f.id DESC LIMIT 1000`, cid);
+    const list=await all(`SELECT f.*, (SELECT COUNT(*) FROM fd_files v WHERE v.client_id=f.client_id AND v.doc_id=f.doc_id) AS versions FROM fd_files f WHERE f.client_id=? AND f.is_current=1 AND f.removed_at='' AND f.kind NOT IN ('photo','cover')${seen} ORDER BY f.uploaded_at DESC, f.id DESC LIMIT 1000`, cid);
     return json({list:list.map(f=>({...show(base, f), versions:f.versions}))});
   }
-  if(path==='files/versions'&&get) return json({list:(await all(`SELECT * FROM fd_files WHERE client_id=? AND doc_id=? AND removed_at='' ORDER BY version DESC`, cid, q('doc_id'))).map(f=>({...show(base, f), link:'', current:f.is_current===1}))});
+  if(path==='files/versions'&&get) return json({list:(await all(`SELECT * FROM fd_files WHERE client_id=? AND doc_id=? AND removed_at=''${seen} ORDER BY version DESC`, cid, q('doc_id'))).map(f=>({...show(base, f), link:'', current:f.is_current===1}))});
   if(path==='files/get'&&get){
-    const f=await db(`SELECT * FROM fd_files WHERE client_id=? AND id=? AND removed_at=''`, cid, Number(q('id'))||0).first(), o=f&&await read(env, f.r2_key);
+    const f=await db(`SELECT * FROM fd_files WHERE client_id=? AND id=? AND removed_at=''${seen}`, cid, Number(q('id'))||0).first(), o=f&&await read(env, f.r2_key);
     if(!o) throw bad(404, 'This file was not found.');
     return send(o, f, 'private, max-age=86400');               // a version never changes
   }
@@ -86,7 +88,7 @@ export async function flHandle(request, env, deps, url, {cid, email}){
     if(!file||typeof file==='string'||!file.size) throw bad(400, 'Choose a file first.');
     if(file.size>FD_MAX_FILE) throw bad(413, 'This file is larger than 20 MB. Choose a smaller one.');
     const bytes=new Uint8Array(await file.arrayBuffer()), type=fdFileType(bytes), old=form.get('doc_id')?await current(form.get('doc_id')):null, kind=old?.kind||String(form.get('kind')||'');
-    if(!Object.hasOwn(FD_KINDS, kind)) throw bad(400, 'Choose what kind of document this is.');
+    if(!Object.hasOwn(FD_KINDS, kind)) throw bad(400, 'Choose what kind of document this is.'); boss(kind);
     const image=!!FD_KINDS[kind].image;
     if(!type||(image?type[1]==='pdf':type[1]!=='pdf')) throw bad(415, image?'Choose a JPG or PNG photo.':'Only PDF files can be added here.');
     if(image&&bytes.length>FD_MAX_IMAGE) throw bad(413, 'This photo is larger than 5 MB.');
