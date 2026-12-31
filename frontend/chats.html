@@ -414,6 +414,8 @@ if(params.get('skin')==='commerce')document.documentElement.classList.add('skin-
 // skin=travel: travel agencies in the dashboard's travel workspace — the same 4-column inbox built
 // around the trip (chats-travel.js: trip on each chat, trip strip, travel folders and quick replies).
 if(params.get('skin')==='travel')document.documentElement.classList.add('skin-t');
+// Inside the Flight CRM (flight-crm.js): the travel layer in WhatsApp's own look, two lines of labels per chat.
+if(params.get('skin')==='travel'&&params.get('fcwa')==='1')document.documentElement.classList.add('fc-wa');
 // skin=hospitality: the Hospitality Skin's Inbox (chats-hospitality.js: the guest's stay on each chat,
 // stay strip and folders, free stays to send, ready replies).
 if(params.get('skin')==='hospitality')document.documentElement.classList.add('skin-h');
@@ -588,7 +590,7 @@ let srcFilter='';
 let inboxFilter='',assigneeFilter='';
 const SRC_LABELS={chatwoot:'🤖 Auto',manual:'✍️ Manual',import:'📥 Imported',lead_ad:'📋 Lead form',web:'🌐 Website',partner:'🤝 Partner',calendar:'📅 Calendar',unknown:'❔ Older lead'};
 let V2=false,boot2=null,counts2=null,views2={},handlerFilter='',sortMode='newest',rowsUpdatedAt='',threadMeta={},dividerAt={},searchRows=null,ws=null,wsTries=0,syncTimer=null,syncIds=new Set();
-const ROW=76;
+const ROW=document.documentElement.classList.contains('fc-wa')?108:76;
 let customView=null,labelFilter=[],picked=new Set(),viewers={},notifyOn=false,typingSentAt=0,viewingTimer=null;
 try{notifyOn=localStorage.getItem('lv_chats_notify')==='1'}catch{}
 const lc=s=>String(s||'').trim().toLowerCase();
@@ -3130,7 +3132,8 @@ if('serviceWorker'in navigator){navigator.serviceWorker.register('sw.js').catch(
 <script src="chats-commerce.js?v=3"></script>
 <script src="kmc-docs.js?v=5"></script>
 <script src="kmc-quote.js?v=3"></script>
-<script src="chats-travel.js?v=13"></script>
+<script src="hscroll.js?v=1"></script>
+<script src="chats-travel.js?v=14"></script>
 <script src="chats-hospitality.js?v=2"></script>
 </body>
 </html>
