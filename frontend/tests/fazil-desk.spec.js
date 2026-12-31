@@ -130,7 +130,7 @@ test('phone: press and hold drags a card, a swipe still scrolls, nothing is wide
   await page.locator('.board').evaluate(b => { b.scrollLeft = 0; }); await page.waitForTimeout(500);
   await touch('touchStart', x, y); await page.waitForTimeout(450); await expect(page.locator('.fd-ghost')).toBeVisible();
   for (let i = 1; i < 10; i++) { await touch('touchMove', x + i * 22, y + 20); await page.waitForTimeout(16); }
-  await expect.poll(() => page.locator('.board').evaluate(b => b.scrollLeft)).toBeGreaterThan(60);                                    // the board follows near the edge
+  await expect.poll(() => page.locator('.board').evaluate(b => b.scrollLeft)).toBeGreaterThan(200);                                   // the board follows near the edge
   await touch('touchMove', 200, y + 20); await expect(page.locator('.col.drop')).toHaveCount(1); const to = await page.locator('.col.drop').getAttribute('data-col');
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + 'm-drag.png' });
   await touch('touchEnd'); expect(to).not.toBe('new');
