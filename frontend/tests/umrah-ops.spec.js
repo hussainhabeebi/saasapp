@@ -268,7 +268,7 @@ async function newDeparture(page) {
   await page.click('text=🚌 Departures');
   await page.click('button:has-text("+ New departure")');
   const f = page.locator('#depF');
-  await f.locator('[name=depart_date]').fill('2026-11-30');
+  await f.locator('[name=depart_date]').fill(inDays(-10));   // a fixed date stops counting as a current trip after 30 days
   await f.locator('[name=rate_adult]').fill('650');
   await f.locator('[name=visa_rate]').fill('450');
   await page.click('#modal button:has-text("Save")');
@@ -895,7 +895,7 @@ test('Letterheads: two companies with logos; staff choose one when printing a re
 test('Accounting link: switch on from Payments, entries and balances appear, sync updates them', async ({ page }) => {
   await backend(page, { umrah_ops_enabled: 'Yes' });
   await page.goto(UO, { waitUntil: 'domcontentloaded' });
-  await newDeparture(page);   // departed 30 Nov → revenue recognised
+  await newDeparture(page);   // departed 10 days ago → revenue recognised
   await quickBooking(page, [{ full_name: 'BOOKS TEST' }]);
   await page.click('#modal button:has-text("+ Take payment")');
   await page.locator('#payF [name=amount]').fill('1100');
@@ -929,7 +929,7 @@ test('Single currency: the CRM deal currency drives Umrah Ops screens and settin
 test('Trip P&L from the books: Insights table, drill-down, trip card', async ({ page }) => {
   await backend(page, { umrah_ops_enabled: 'Yes' });
   await page.goto(UO, { waitUntil: 'domcontentloaded' });
-  await newDeparture(page);   // departed 30 Nov: 650 package + 450 visa
+  await newDeparture(page);   // departed 10 days ago: 650 package + 450 visa
   await quickBooking(page, [{ full_name: 'PL TEST' }]);
   await page.click('#modal .mh button:has-text("✕")');
   await page.click('#tabs >> text=📈 Insights');

@@ -7596,7 +7596,7 @@ function taMergeLocal(){const loc=taLoadLocal();if(loc.ta_enabled&&!clientRecord
 
 // Leadvyne Admin → Edit client → "Custom dashboard": this client works in a separate page.
 // ?classic=1 (its menu's "Full dashboard" link) stays here.
-const CUSTOM_DASHBOARDS={'flight-crm':'flight-crm.html','scallops':'scallops.html','kmc':'kmc.html','hospitality':'hospitality-skin.html','travel-agency':'travel-skin.html','ecom-crm':'ecom-crm.html','cleaning':'cleaning.html'};
+const CUSTOM_DASHBOARDS={'flight-crm':'flight-crm.html','scallops':'scallops.html','kmc':'kmc.html','hospitality':'hospitality-skin.html','travel-agency':'travel-skin.html','ecom-crm':'ecom-crm.html','cleaning':'cleaning.html','fazil-desk':'fazil-desk.html'};
 function customDashboardUrl(){
   const page=CUSTOM_DASHBOARDS[String(clientRecord?.custom_dashboard||'').trim()];
   if(!page||new URLSearchParams(location.search).get('classic')==='1') return '';

@@ -10550,6 +10550,26 @@ account: Leadvyne Admin → Edit client → **Custom dashboard → Travel Agency
 - **Travel Chat Style, WhatsApp Menu, Travel Settings** are tabs of `live-travel-agency.html`, opened
   with `?only=settings&tab=chatstyle|whatsapp|fares` and moved with `{type:'lt:goto', tab}`.
 
+## Fazil Desk (`fazil-desk.html`)
+
+fazil.ai's own dashboard. **Private:** only Leadvyne Admin → Edit client → **Custom dashboard → Fazil
+Desk** opens it. That sets `fd_settings.enabled = 1` (`migrations/0163`; the Worker also creates the
+table). Every `/fazil/*` route and `POST /dashboard-skin` refuse any other account, and it is not in the
+🎨 Dashboard skin picker. To undo, choose another dashboard in Admin: access ends and no data is lost.
+
+- **Its own files:** `fazil-desk.js` (pages), `fazil-board.js` (drag and drop), `cloudflare-worker/fazil.js`
+  (rules), `fazil-routes.js` (routes). It started as a copy of the Travel Agency skin; do not edit
+  `travel-skin.*` or `travel-agency.html` for it. Its colours do not reach modules opened inside it.
+- **Flow:** Enquiry, Plan, Quote, Send, Accept, Trip, Confirm, Travel. The step is worked out from the
+  enquiry's status and its trip (`stepOf`); nothing extra is saved.
+- **Enquiries board** saves the Inbox's own statuses. A move is read again before saving, so a teammate's
+  change is never overwritten. It never sends a message, and never changes the bot's chat flow.
+- **Setting a follow-up date** keeps the customer in the same column (the Travel Agency skin moves them).
+- **Sales, margin and supplier dues** come from `GET /fazil/home`, only for a manager or accounts role
+  (Trip Accounts → Settings → Roles). Trips and Trip Accounts opened inside follow their own rules.
+- **Not built yet:** document library, package editor, one Fares screen, contracts and rates, quotation
+  builder, Umrah room prices, PDF reading (phases 2 to 7 of the plan). Today's modules open in their place.
+
 ## 🌿 Hospitality Skin (`hospitality-skin.html`)
 
 A hill-stay dashboard modelled on the KMC skin, working on the **Hillora chat flow**. Switched on per
