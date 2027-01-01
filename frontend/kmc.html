@@ -205,6 +205,12 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .ckl{display:flex;gap:8px;align-items:center;font-size:13px}
 .ckl input{width:16px;height:16px}
 .g2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.paxl{border:1px solid var(--line2);border-radius:12px;padding:10px 12px;display:grid;gap:8px}.paxl-h,.paxl-r{display:grid;grid-template-columns:minmax(0,1fr) 92px minmax(0,1.1fr);gap:10px;align-items:center}
+.paxl-h{font-size:12px;font-weight:700;color:var(--muted)}.paxl-r small{display:block;font-size:11.5px;color:var(--muted)}.paxl input{width:100%;min-width:0;min-height:44px;border:1px solid var(--line2);border-radius:10px;padding:9px 11px;background:#fff;font-size:16px}.paxl .hint{font-size:13px;color:var(--ink)}.paxl .hint:empty{display:none}
+.cpick{display:grid;gap:8px}.cpick-l{font-size:12px;font-weight:700;color:var(--muted);display:grid;gap:5px}.cpick input{width:100%;min-height:44px;border:1px solid var(--accent);border-radius:10px;padding:9px 11px;background:#fff;font-size:16px;color:var(--ink)}
+.cpick-r{border:1px solid var(--line2);border-radius:10px;padding:6px;max-height:280px;overflow:auto}.cpick-r[hidden]{display:none}.cpick-r .small{padding:5px 8px}.cpick-r button{display:block;width:100%;min-height:48px;text-align:left;border:0;border-radius:8px;background:none;padding:6px 8px;color:inherit}.cpick-r button:hover,.cpick-r button:focus-visible{background:var(--accent-soft)}
+.cpick b{display:block;overflow-wrap:anywhere}.cpick small{color:var(--muted);font-size:12.5px}.cpick-on{display:flex;gap:10px;align-items:center;border:1px solid var(--line2);border-radius:12px;padding:8px 12px;background:var(--accent-soft)}.cpick-on>div{flex:1;min-width:0}.cpick-on .btn{min-height:44px}
+.bookwho{display:grid;grid-template-columns:1fr 1fr;gap:10px}.bookwho .btn{flex-direction:column;align-items:flex-start;gap:3px;min-height:76px;padding:12px 14px;white-space:normal;text-align:left;justify-content:center}.bookwho b{font-size:15px}.bookwho small{color:var(--muted);font-weight:400;font-size:12.5px}@media(max-width:520px){.bookwho{grid-template-columns:1fr}}
 .g3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
 .g4{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
 .err-box{color:var(--red);font-size:12.5px;background:var(--red-bg);padding:9px 11px;border-radius:10px}
@@ -374,9 +380,10 @@ td.num,th.num{text-align:right;white-space:nowrap}
 <script src="umrah-ops-xlsx.js?v=1"></script>
 <script src="kmc-library.js?v=2"></script>
 <script src="kmc-auto.js?v=2"></script>
-<script src="kmc-groups.js?v=2"></script>
+<script src="kmc-book.js?v=1"></script>
+<script src="kmc-groups.js?v=3"></script>
 <script src="kmc-many.js?v=1"></script>
-<script src="kmc.js?v=10"></script>
+<script src="kmc.js?v=11"></script>
 <script src="dashboard-skins.js?v=7"></script>
 <script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
 </body>

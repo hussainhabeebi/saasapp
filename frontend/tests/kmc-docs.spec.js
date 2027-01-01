@@ -13,7 +13,7 @@ const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return new 
 const PHONE = { width: 390, height: 844 };
 const noSideways = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
-async function server(page) {
+async function server(page, { leads = [] } = {}) {
   const env = { DB: sqliteD1() }, sent = [], filed = [], patches = [], chat = [];
   const c = { Id: 9, client_name: 'KMC', business_name: 'KMC', industry: 'travel', ta_enabled: 'Yes', deal_currency: 'INR', currency: 'INR', authentik_email: OWNER, custom_dashboard: 'kmc', team_permissions: '{}',
     ta_table_ids: JSON.stringify({ bookings: 'tb', cases: 'cs' }) };
@@ -32,6 +32,7 @@ async function server(page) {
   await page.route('**/*', async route => {
     const req = route.request(), u = new URL(req.url()), p = u.pathname, m = req.method();
     if (u.protocol === 'file:') return route.continue();
+    if (u.hostname === 'kmc.test') return route.fulfill({ path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.' + p) }).catch(() => route.abort());   // one origin for a page and the Inbox inside it
     if (!u.href.startsWith(WORKER)) return route.abort();
     if (p.startsWith('/kmc/') || p.startsWith('/travel-acc/')) {
       const r = await (p.startsWith('/kmc/') ? handleKmc : handleTravelAccounts)(new Request(u.href, { method: m, headers: { Authorization: 'Bearer x' }, body: m === 'GET' ? undefined : req.postDataBuffer() }), env, deps);
@@ -44,7 +45,7 @@ async function server(page) {
     if (p.endsWith('/chats/v2/thread')) return route.fulfill({ json: { messages: [{ id: 1, role: 'user', content: 'Hi', ts: at }, ...chat], has_more: false, conversation: row } });
     if (p.endsWith('/tables/tb/records')) { if (m === 'POST') { filed.push(req.postDataJSON()); return route.fulfill({ json: { Id: 99 } }); } return route.fulfill({ json: { list: trips } }); }
     if (p.includes('/meta/tables/')) return route.fulfill({ json: { columns: ['Id', 'Name', 'Phone', 'TravelStatus', 'TravelStatusAt', 'TravelStatusBy', 'TravelStatusLog', 'TravelFollowUpAt', 'TravelLostReason'].map(title => ({ title })) } });
-    if (/\/records/.test(p)) { if (m === 'PATCH') patches.push(req.postDataJSON()); return route.fulfill({ json: { list: [], pageInfo: { isLastPage: true } } }); }
+    if (/\/records/.test(p)) { if (m === 'PATCH') patches.push(req.postDataJSON()); return route.fulfill({ json: { list: leads, pageInfo: { isLastPage: true } } }); }
     return route.fulfill({ json: {} });
   });
   return { env, sent, filed, patches, errors };
@@ -209,4 +210,19 @@ test('Inbox quotation for 8: rate per person × travellers, in the sheet, the me
   expect(sent[0].pdf).toMatch(/Rate per person[\s\S]*Rs\. 25,000[\s\S]*Total price for 8 travellers[\s\S]*Rs\. 2,00,000/); expect(filed[0].sell_price).toBe(200000); expect(filed[0].pax).toBe(8);
   await page.evaluate(() => { window.lvKmcQuoteStart = () => ({ dest: 'Kashmir Tulip bloom', pax: 8, price: 200000, cur: 'INR' }); lvKmcQuote(); });
   await expect(kd.locator('.q-rate')).toHaveValue('25000'); await expect(total).toHaveText('8 travellers × ₹25,000 = ₹2,00,000'); expect(errors).toEqual([]);
+});
+
+for (const where of ['inside the KMC page', 'full-screen Inbox', 'phone app']) test(`Book a trip from a chat (${where}): the customer is filled in, the booking stays with the enquiry`, async ({ page }) => {
+  await page.setViewportSize(where === 'phone app' ? PHONE : { width: 1280, height: 850 }); const { errors } = await server(page, { leads: [{ Id: 2, Name: 'Asha Menon', Phone: '919800000002', Email: 'asha@example.com', Date: new Date().toISOString() }] });
+  await page.route('https://kmc.test/m.html', r => r.fulfill({ contentType: 'text/html', body: '<iframe style="position:fixed;inset:0;width:100%;height:100%;border:0" src="chats.html?client=9&token=t&embed=1&skin=m"></iframe>' }));   // the app's own frame, without the app
+  await page.goto('https://kmc.test/' + { 'inside the KMC page': 'kmc.html#inbox', 'full-screen Inbox': 'chats.html?client=9&token=t', 'phone app': 'm.html' }[where]);
+  await page.evaluate(async ([w, dep]) => { const post = (p, b) => fetch(w + '/kmc' + p, { method: 'POST', body: JSON.stringify(b) }).then(r => r.json()); const t = await post('/trips', { name: 'Kashmir' }); await post('/departures', { trip_id: t.id, code: 'KASH-01', depart_date: dep, capacity: 10 }); if (window.loadKmc) await loadKmc(); }, [WORKER, day(40)]);
+  const chat = where === 'full-screen Inbox' ? page : page.frameLocator('iframe').first(); await chat.locator('#list .contact', { hasText: 'Asha' }).click();
+  await chat.locator('#attachBtn').click(); await chat.locator('#kmcBookBtn').click();
+  const m = page.locator('.modal'), F = k => m.locator(`[data-k="${k}"]`); await expect(m).toContainText('Book Asha Menon'); expect(new URL(page.url()).pathname).toBe('/kmc.html'); expect(page.url()).not.toContain('book=');
+  await m.getByRole('button', { name: 'Group or family' }).click(); await expect(F('name')).toHaveValue('Asha Menon'); await expect(F('phone')).toHaveValue('919800000002'); await expect(F('email')).toHaveValue('asha@example.com');
+  await F('departure_id').selectOption({ index: 1 }); await F('adults').fill('2'); await F('rate').fill('27500'); await F('children').fill('1'); await F('child_rate').fill('15000'); expect(await noSideways(page)).toBe(true);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/book-${where.split(' ')[0]}.png` }); await m.locator('[data-save]').click();
+  await expect(page.locator('.drawer')).toContainText('2 adults, 1 child'); expect(await page.evaluate(() => [K.passengers[0].lead_id, K.groups[0].money.package_total])).toEqual([2, 70000]);
+  await page.locator('.drawer [data-close]').first().click(); await expect(page.locator('#frames iframe.on')).toBeVisible(); if (where === 'phone app') await expect(page.locator('.app-back')).toHaveAttribute('href', 'm.html#chats'); expect(errors).toEqual([]);
 });

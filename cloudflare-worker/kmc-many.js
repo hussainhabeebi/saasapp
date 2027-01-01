@@ -72,7 +72,7 @@ export async function kmcManyRoute({env,cid,path,method,body,need,can,by,setting
     if(set.departure_id!==undefined){
       const move=pax.filter(p=>p.departure_id!==set.departure_id), stuck=move.filter(p=>p.group_id);
       if(stuck.length) throw err(400,`${stuck.map(p=>p.name).join(', ')} ${stuck.length===1?'is':'are'} in a group booking. Move the whole group from its Edit button.`);
-      await kmcSeats(env,cid,set.departure_id,move.length,body);
+      await kmcSeats(env,cid,set.departure_id,move.filter(p=>p.pax_type!=='infant').length,body);
     }
     const keys=Object.keys(set);
     if(todo.length) await env.DB.batch(todo.map(p=>env.DB.prepare(`UPDATE kmc_passengers SET ${keys.map(k=>k+'=?').join(', ')}, updated_at=?, updated_by=? WHERE client_id=? AND id=? AND status='active'`).bind(...keys.map(k=>set[k]),t,by,cid,p.id)));

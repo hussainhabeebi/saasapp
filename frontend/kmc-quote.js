@@ -98,5 +98,13 @@
     window.lvTripsReload?.();
     toast(`Quotation ${r.quote_no || ''} ${KmcDocs.sentNote(r)}${s ? ` · moved to ${s.label}` : ''}${r.warn?.length ? `. Not updated: ${r.warn.join(', ')}` : ''}`);
   }
+  // 🎒 Book this customer: KMC's own page has the form. Inside that page it opens over the chat; from a full-screen
+  // Inbox or the phone app the page opens with the form ready.
+  window.lvKmcBook = () => {
+    const l = current; if (!l) return;
+    let host = ''; try { host = embedded ? window.parent.location.pathname : ''; } catch (e) {}
+    if (/\/kmc(\.html)?$/.test(host)) return toParent('book', { leadId: l.Id, lead: { Id: l.Id, Name: l.Name || '', Phone: l.Phone || '', Email: l.Email || '', Date: l.Date || '' } });
+    (host ? window.parent : window).location.href = `kmc.html?${/\/m(\.html)?$/.test(host) ? 'app=1&' : ''}book=${encodeURIComponent(l.Id)}`;
+  };
   window.lvKmcQuote = () => { if (current) open(current, window.lvKmcQuoteStart?.(current) || {}); };
 })();

@@ -1193,7 +1193,7 @@ html.fc-wa #tvStrip .qa{margin-top:0}html.fc-wa #tvStrip .lv-hs{margin-top:7px}
       ${FC?fcBox(l):''}
       <div class="tv-sec tv-conv-h"><h4>Conversation</h4><a data-c="transfer" title="Move this chat to another WhatsApp number">↪ Transfer</a></div>${trOpen===String(l.Id)?transferForm(l):''}${l.TransferredTo?`<div class="tv-none" style="padding-top:0">↪ Transferred to ${e(l.TransferredTo)}${l.TransferredAt?' · '+e(short(day(l.TransferredAt))):''}</div>`:''}<div class="tv-conv"></div>
       ${FC?'':statusBox(l)}
-      <div class="tv-sec"><h4>Trip</h4><span><a data-c="quote">＋ Quote</a> · <a data-c="new">＋ New trip</a></span></div>${quoteOpen===String(l.Id)?quoteForm(l,b):''}${tripBox}
+      <div class="tv-sec"><h4>Trip</h4><span><a data-c="quote">＋ Quote</a> · <a data-c="new">＋ New trip</a>${isKmc()?' · <a data-c="book">🎒 Book</a>':''}</span></div>${quoteOpen===String(l.Id)?quoteForm(l,b):''}${tripBox}
       <div class="tv-sec"><h4>Trips &amp; payments (${list.length})</h4></div>
       ${list.length?list.slice(0,5).map(x=>{ const [lbl,cls]=ST[st(x)]||[st(x),'warn'], pr=price(x), pd=paid(x);
         return `<button type="button" class="tv-trip" data-t="${e(x.Id)}"><div class="r"><b>${e(dest(x))}</b><span class="lbl tv ${cls}">${e(lbl)}</span></div>
@@ -1219,6 +1219,7 @@ html.fc-wa #tvStrip .qa{margin-top:0}html.fc-wa #tvStrip .lv-hs{margin-top:7px}
       const t=ev.target.closest('[data-t]'); if(t){ goParent('openTrip',{tripId:t.dataset.t,leadId:l.Id}); return; }
       const c=ev.target.closest('[data-c]'); if(!c) return;
       if(c.dataset.c.startsWith('fc-')){ fcClick(l,c); return; }
+      if(c.dataset.c==='book'){ window.lvKmcBook(); return; }
       if(c.dataset.c==='quote'&&isKmc()){ window.lvKmcQuote(); return; }
       if(c.dataset.c==='quote'){ quoteOpen=quoteOpen===String(l.Id)?'':String(l.Id); paintInfoExtras(); p.querySelector('.tv-q input')?.focus(); return; }
       if(c.dataset.c==='q-cancel'){ quoteOpen=''; paintInfoExtras(); return; }

@@ -21,7 +21,7 @@
      GET  /kmc/data                        trips, batches, passengers (with money), payments, expenses, totals
      POST /kmc/trips {id?, name, notes}                                      admin
      POST /kmc/departures {id?, trip_id, code, depart_date, return_date, coordinator, status, capacity, notes}  admin
-     POST /kmc/passengers {id?, departure_id, name, phone, email, plan, package_cost, notes, lead_id}  admin/accounts
+     POST /kmc/passengers {id?, departure_id, name, phone, email, plan, package_cost, pax_type?, notes, lead_id}  admin/accounts
      POST /kmc/passengers/cancel {id, reason, charge?}                       admin
      Group bookings, and what happens to a cancelled passenger's money: kmc-groups.js
      POST /kmc/passengers/delete {id, reason?}  only without live payments    admin
@@ -44,7 +44,7 @@ import {kmcCrmRoute, kmcCrmSchema, kmcPassengerTraveller, kmcTravellerRename, km
 import {kmcRecipient, kmcSendPdf, kmcQuoteRoute, kmcItinerarySend, kmcPolicyCheck, KMC_POLICY_MAX} from './kmc-docs.js';
 import {kmcTemplatesRoute} from './kmc-templates.js';
 import {kmcAccPost, kmcAccUndo} from './kmc-link.js';
-import {KMC_GROUP_DDL, kmcTake, kmcMoney, kmcGroupRoute, kmcGroupReceipt, kmcSeats, kmcPaymentUndo, kmcCancelPassenger} from './kmc-groups.js';
+import {KMC_GROUP_DDL, kmcTake, kmcMoney, kmcGroupRoute, kmcGroupReceipt, kmcSeats, kmcType, kmcTypeStmt, kmcPaymentUndo, kmcCancelPassenger} from './kmc-groups.js';
 import {KMC_MANY_DDL, kmcManyRoute, kmcSplitMove} from './kmc-many.js';
 
 const nowIso=()=>new Date().toISOString();
@@ -135,13 +135,13 @@ export function kmcPaxSummary(p, payments, instalments=KMC_DEFAULT_INSTALMENTS){
 export function kmcSummaries({departures=[], passengers=[], payments=[], expenses=[], groups=[], moves=[]}, instalments){
   const live=passengers.filter(p=>p.status!=='cancelled');
   const money=kmcMoney({passengers,payments,groups,moves},instalments), pax=new Map(Object.entries(money.passengers).map(([k,v])=>[Number(k),v]));
-  const row=()=>({passengers:0, revenue:0, received:0, balance:0, overpaid:0, pending:0, expenses:0, net:0, paid:0, part:0, unpaid:0, charges:0, refundable:0});
+  const row=()=>({passengers:0, seats:0, children:0, infants:0, revenue:0, received:0, balance:0, overpaid:0, pending:0, expenses:0, net:0, paid:0, part:0, unpaid:0, charges:0, refundable:0});
   const per={}; departures.forEach(d=>{ per[d.id]=row(); });
   const all=row();
   for(const p of live){
     const s=pax.get(p.id), d=per[p.departure_id]||(per[p.departure_id]=row());
     for(const t of [d,all]){
-      t.passengers++; t.revenue=m2(t.revenue+Number(p.package_cost)); t.received=m2(t.received+s.total_paid);
+      t.passengers++; if(p.pax_type==='infant') t.infants++; else t.seats++; if(p.pax_type==='child') t.children++; t.revenue=m2(t.revenue+Number(p.package_cost)); t.received=m2(t.received+s.total_paid);
       t.balance=m2(t.balance+s.balance); t.overpaid=m2(t.overpaid+s.overpaid); t.pending=m2(t.pending+s.pending);
       t[s.payment_status==='Paid'?'paid':s.payment_status==='Part Paid'?'part':'unpaid']++;
     }
@@ -217,10 +217,10 @@ async function loadAll(env,cid){
   const [trips,departures,passengers,payments,expenses,groups,moves]=await Promise.all([
     q(`SELECT * FROM kmc_trips WHERE client_id=? ORDER BY id`),
     q(`SELECT * FROM kmc_departures WHERE client_id=? ORDER BY depart_date, id`),
-    q(`SELECT p.*, m.group_id, COALESCE(m.named,1) AS named, m.at AS member_at FROM kmc_passengers p LEFT JOIN kmc_group_members m ON m.passenger_id=p.id WHERE p.client_id=? ORDER BY p.id`),
+    q(`SELECT p.*, m.group_id, COALESCE(m.named,1) AS named, m.at AS member_at, COALESCE(t.type,'adult') AS pax_type FROM kmc_passengers p LEFT JOIN kmc_group_members m ON m.passenger_id=p.id LEFT JOIN kmc_pax_types t ON t.passenger_id=p.id WHERE p.client_id=? ORDER BY p.id`),
     q(`SELECT y.*, g.group_id, s.split_no, s.pax AS split_pax, s.paid_by FROM kmc_payments y LEFT JOIN kmc_group_payments g ON g.payment_id=y.id LEFT JOIN kmc_payment_splits s ON s.payment_id=y.id WHERE y.client_id=? ORDER BY y.id`),
     q(`SELECT * FROM kmc_expenses WHERE client_id=? ORDER BY spent_on, id`),
-    q(`SELECT * FROM kmc_groups WHERE client_id=? ORDER BY id`),
+    q(`SELECT g.*, r.child AS child_rate, r.infant AS infant_rate FROM kmc_groups g LEFT JOIN kmc_group_rates r ON r.group_id=g.id WHERE g.client_id=? ORDER BY g.id`),
     q(`SELECT * FROM kmc_moves WHERE client_id=? ORDER BY id`),
   ]);
   // A deleted passenger is out of every list and total, with its (reversed) payments.
@@ -236,8 +236,8 @@ function forCoordinator(all,email,sum){
   const passengers=all.passengers.filter(p=>ids.has(p.departure_id)).map(p=>{ const s=sum.passengers[p.id]; return {...p, package_cost:undefined,
     money:s?{payment_status:s.payment_status, balance_due:s.balance>0}:null}; });
   return {trips:all.trips.filter(t=>trips.has(t.id)), departures:mineDeps, passengers, payments:[], expenses:[], moves:[],
-    groups:all.groups.filter(g=>ids.has(g.departure_id)).map(({rate,...g})=>({...g, money:{pax:sum.groups[g.id].pax, unnamed:sum.groups[g.id].unnamed, payment_status:sum.groups[g.id].payment_status}})),
-    totals:{overall:null, departures:Object.fromEntries(mineDeps.map(d=>[d.id,{passengers:sum.departures[d.id]?.passengers||0, paid:sum.departures[d.id]?.paid||0, part:sum.departures[d.id]?.part||0, unpaid:sum.departures[d.id]?.unpaid||0}]))}};
+    groups:all.groups.filter(g=>ids.has(g.departure_id)).map(({rate,child_rate,infant_rate,...g})=>({...g, money:{pax:sum.groups[g.id].pax, adults:sum.groups[g.id].adults, children:sum.groups[g.id].children, infants:sum.groups[g.id].infants, unnamed:sum.groups[g.id].unnamed, payment_status:sum.groups[g.id].payment_status}})),
+    totals:{overall:null, departures:Object.fromEntries(mineDeps.map(d=>[d.id,{passengers:sum.departures[d.id]?.passengers||0, seats:sum.departures[d.id]?.seats||0, children:sum.departures[d.id]?.children||0, infants:sum.departures[d.id]?.infants||0, paid:sum.departures[d.id]?.paid||0, part:sum.departures[d.id]?.part||0, unpaid:sum.departures[d.id]?.unpaid||0}]))}};
 }
 
 // Everything a receipt shows: this payment, the ones before it, and what is left.
@@ -395,20 +395,25 @@ export async function handleKmc(request, env, {requireSession, getClient, json, 
         if(!old) throw err(404,'Passenger not found');
         if(old.status==='deleted') throw err(404,'Passenger not found');
         if(old.status==='cancelled') throw err(400,'This booking is cancelled.');
+        const was=kmcType((await env.DB.prepare(`SELECT type FROM kmc_pax_types WHERE client_id=? AND passenger_id=?`).bind(cid,old.id).first())?.type), type=body.pax_type==null?was:kmcType(body.pax_type);
         const member=await env.DB.prepare(`SELECT group_id FROM kmc_group_members WHERE passenger_id=?`).bind(old.id).first();
-        if(row.departure_id!==old.departure_id){ if(member) throw err(400,'This passenger is in a group. Move the whole group from its Edit button.'); await kmcSeats(env,cid,row.departure_id,1,body); }
+        if(row.departure_id!==old.departure_id){ if(member) throw err(400,'This passenger is in a group. Move the whole group from its Edit button.'); await kmcSeats(env,cid,row.departure_id,type==='infant'?0:1,body); }
+        else if(was==='infant'&&type!=='infant') await kmcSeats(env,cid,row.departure_id,1,body);   // an infant who gets a seat
         if(member&&row.name!==old.name) await env.DB.prepare(`UPDATE kmc_group_members SET named=1 WHERE passenger_id=?`).bind(old.id).run();
         await env.DB.prepare(`UPDATE kmc_passengers SET departure_id=?, name=?, phone=?, email=?, plan=?, package_cost=?, notes=?, lead_id=?, updated_at=?, updated_by=? WHERE client_id=? AND id=?`)
           .bind(row.departure_id,row.name,row.phone,row.email,row.plan,row.package_cost,row.notes,row.lead_id,nowIso(),by,cid,old.id).run();
-        await audit(env,cid,'passenger',old.id,'update',diff(old,row,Object.keys(row)),by);
+        if(type!==was) await kmcTypeStmt(env,cid,old.id,type).run();
+        await audit(env,cid,'passenger',old.id,'update',{...diff(old,row,Object.keys(row)),...(type!==was?{type:[was,type]}:{})},by);
         await kmcTravellerRename(env,cid,old.id,row.name);
         return json({ok:true, id:old.id, booking_no:old.booking_no});
       }
-      await kmcSeats(env,cid,row.departure_id,1,body);
+      const type=kmcType(body.pax_type);
+      await kmcSeats(env,cid,row.departure_id,type==='infant'?0:1,body);
       const booking_no=await nextNo(env,cid,'booking',settings.booking_prefix);
       const r=await env.DB.prepare(`INSERT INTO kmc_passengers (client_id, booking_no, departure_id, name, phone, email, plan, package_cost, notes, lead_id, status, created_at, created_by, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,'active',?,?,?,?)`)
         .bind(cid,booking_no,row.departure_id,row.name,row.phone,row.email,row.plan,row.package_cost,row.notes,row.lead_id,nowIso(),by,nowIso(),by).run();
-      const id=r.meta.last_row_id; await audit(env,cid,'passenger',id,'create',{booking_no,name,package_cost:row.package_cost},by);
+      const id=r.meta.last_row_id; if(type!=='adult') await kmcTypeStmt(env,cid,id,type).run();
+      await audit(env,cid,'passenger',id,'create',{booking_no,name,package_cost:row.package_cost,...(type!=='adult'?{type}:{})},by);
       return json({ok:true, id, booking_no, traveller_no:await kmcPassengerTraveller(env,cid,{...row,id})});
     }
     if(path==='/passengers/cancel'&&method==='POST'){

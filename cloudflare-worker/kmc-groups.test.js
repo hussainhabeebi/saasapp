@@ -99,3 +99,38 @@ test('leader, departure and rate of the group; deleting an extra seat; a single 
   await t.ok('/settle',{passenger_id:s.id,kind:'transfer',amount:3500,to_passenger_id:biju}); d=await t.data(); assert.equal(d.by('Biju').money.total_paid,3500); assert.equal((await t.call('/passengers/delete',{id:biju})).s,409);
   const c=(await t.ok('/data',null,COORD)); assert.equal(c.groups.length,0); assert.doesNotMatch(JSON.stringify(c),/25000|"rate"/);
 });
+
+test('adults, children and infants: each at their own rate, infants take no seat, payments stop at what each one costs', async()=>{
+  const t=await setup(6), mixed={adults:3,children:2,infants:1,pax:'',rate:27500,child_rate:15000,infant_rate:0};
+  const g=await t.group(undefined,{...mixed,names:[{name:'Biju',type:'adult'},{name:'Minnu',type:'child'},{name:'Kunju',type:'infant'}]}); let d=await t.data();
+  assert.deepEqual([d.g.pax,d.g.adults,d.g.children,d.g.infants,d.g.package_total,d.g.unnamed],[6,3,2,1,112500,2]);
+  assert.deepEqual(d.pax.map(p=>[p.name,p.pax_type,p.package_cost]),[['Anu','adult',27500],['Biju','adult',27500],['Passenger 3','adult',27500],['Minnu','child',15000],['Child 2','child',15000],['Kunju','infant',0]]);
+  assert.deepEqual([d.seats,d.totals.departures[t.dep].seats,d.totals.departures[t.dep].children,d.totals.departures[t.dep].infants],[6,5,2,1]); assert.deepEqual([d.groups[0].child_rate,d.groups[0].infant_rate],[15000,0]);
+  assert.equal(d.by('Kunju').money.payment_status,'Paid','nothing to pay');
+  const p=await t.pay({group_id:g.id},100000); d=await t.data();
+  assert.deepEqual(d.pax.map(x=>x.money.total_paid),[23333.34,23333.33,23333.33,15000,15000,0]); assert.deepEqual([d.g.received,d.g.balance],[100000,12500]);
+  const r=await t.ok('/receipt?id='+p.id); assert.equal(r.receipt.group.mix,'3 adults, 2 children, 1 infant'); assert.match(Buffer.from(kmcReceiptPdf(r)).toString('latin1'),/3 adults, 2 children, 1 infant/);
+  // One seat left: an infant fits beside it, two more people don't.
+  await t.ok('/groups/add',{id:g.id,adults:0,infants:1}); assert.equal((await t.call('/groups/add',{id:g.id,adults:1,children:1})).b.code,'full'); await t.ok('/groups/add',{id:g.id,children:1});
+  d=await t.data(); assert.deepEqual(d.pax.slice(-2).map(x=>[x.name,x.package_cost]),[['Infant 2',0],['Child 3',15000]]);
+  await t.ok('/groups/names',{id:g.id,names:[{name:'Ponnu',type:'child'},{name:'Dev'}]}); d=await t.data(); assert.deepEqual([d.by('Ponnu').pax_type,d.by('Dev').pax_type],['child','adult']);
+  assert.match((await t.call('/groups/names',{id:g.id,names:[{name:'A',type:'adult'}]})).b.error,/more adult names/);
+});
+test('each rate changes only its own travellers; a type can be corrected; a coordinator sees counts and no rates', async()=>{
+  const t=await setup(4), g=await t.group(3); let d=await t.data(); const last=d.pax[2];
+  await t.ok('/passengers',{id:last.id,departure_id:t.dep,name:'Minnu',package_cost:25000,pax_type:'child'}); await t.ok('/groups/update',{id:g.id,child_rate:12000}); d=await t.data();
+  assert.deepEqual(d.pax.map(p=>p.package_cost),[25000,25000,12000]); await t.ok('/groups/update',{id:g.id,rate:26000,child_rate:12000}); await t.ok('/groups/update',{id:g.id,rate:26000,child_rate:'',infant_rate:''}); d=await t.data();
+  assert.deepEqual([d.pax.map(p=>p.package_cost),d.g.children,d.groups[0].child_rate],[[26000,26000,12000],1,12000]);
+  await t.ok('/passengers',{id:last.id,departure_id:t.dep,name:'Minnu K',package_cost:12000}); assert.equal((await t.data()).by('Minnu K').pax_type,'child','an older page that does not send the type keeps it');
+  const baby=await t.ok('/passengers',{departure_id:t.dep,name:'Kunju',package_cost:0,pax_type:'infant'}); await t.ok('/passengers',{departure_id:t.dep,name:'Solo',package_cost:9}); d=await t.data();
+  assert.deepEqual([d.by('Kunju').pax_type,d.totals.departures[t.dep].seats,d.by('Kunju').money.payment_status],['infant',4,'Paid']);
+  assert.equal((await t.call('/passengers',{id:baby.id,departure_id:t.dep,name:'Kunju',package_cost:5000,pax_type:'child'})).b.code,'full');
+  const c=await t.ok('/data',null,COORD); assert.deepEqual([c.groups[0].rate,c.groups[0].child_rate,c.groups[0].infant_rate],[undefined,undefined,undefined]); assert.deepEqual([c.groups[0].money.adults,c.groups[0].money.children],[2,1]);
+});
+test('a mixed group is checked: an adult leads, a child rate is given, names fit', async()=>{
+  const t=await setup(), say=async x=>(await t.call('/groups',{departure_id:t.dep,name:'Anu',rate:25000,...x})).b.error;
+  assert.match(await say({adults:0,children:2,child_rate:1}),/at least 1 adult/); assert.match(await say({adults:1,children:1}),/rate for a child/); assert.match(await say({adults:1,children:1,child_rate:-5}),/rate for a child/);
+  assert.match(await say({adults:1}),/at least 2/); assert.match(await say({adults:2,children:1,child_rate:1,names:[{name:'A',type:'child'},{name:'B',type:'child'}]}),/more child names/);
+  assert.equal((await t.data()).passengers.length,0);
+  const g=await t.ok('/groups',{departure_id:t.dep,name:'Anu',rate:25000,adults:1,children:1,child_rate:0,infants:1}); assert.equal((await t.data()).g.package_total,25000); assert.ok(g.id);
+});

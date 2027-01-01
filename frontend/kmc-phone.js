@@ -138,7 +138,7 @@ const KmcPhone=(()=>{
   box.innerHTML=`${acts.length?`<div class="kh-a">${acts.map(a=>`<button ${go(a[1])}><i>${a[2]}</i>${a[3]}</button>`).join('')}</div>`:''}
    <div class="sec"><h3>Upcoming trips</h3><button ${go('trips')}>See all</button></div>
    <div class="kh-l">${all.length?all.slice(0,4).map(x=>{const t=d.totals?.departures?.[x.id]||{},pct=t.revenue?Math.min(100,Math.round((t.received||0)*100/t.revenue)):0;
-    return`<div class="kh-t"><button class="kh-m" ${go('dep-'+Number(x.id))}><span class="kh-n"><b>${esc(name(x))}</b><em>${esc(dayText(x.depart_date))}</em></span><small>${esc(nice(x.depart_date))} · ${esc(x.code)} · ${t.passengers||0}${x.capacity?'/'+Number(x.capacity):''} passenger${t.passengers===1&&!x.capacity?'':'s'}</small>
+    return`<div class="kh-t"><button class="kh-m" ${go('dep-'+Number(x.id))}><span class="kh-n"><b>${esc(name(x))}</b><em>${esc(dayText(x.depart_date))}</em></span><small>${esc(nice(x.depart_date))} · ${esc(x.code)} · ${x.capacity?`${t.seats??t.passengers??0}/${Number(x.capacity)}`:t.passengers||0} passenger${t.passengers===1&&!x.capacity?'':'s'}${x.capacity&&t.infants?` +${t.infants} infant${t.infants===1?'':'s'}`:''}</small>
      ${c.money?`<span class="kh-p"><i style="width:${pct}%"></i></span><span class="kh-v"><span>Collected <b>${m(t.received)}</b></span><span>Pending <b class="${t.balance?'due':''}">${m(t.balance)}</b></span></span>`:`<small>${t.paid||0} paid · ${t.part||0} part · ${t.unpaid||0} not paid</small>`}</button>${c.money?`<button class="kh-b" ${go('money-'+Number(x.id))}>💳 Payments</button>`:''}</div>`}).join(''):'<div class="empty">No upcoming departures.</div>'}</div>`;
  }
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)trips()});

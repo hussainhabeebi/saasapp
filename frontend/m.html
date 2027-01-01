@@ -917,7 +917,7 @@ let callOutcome='',callStart=0,callLeadId='';
 // KMC's own call sheet. Its script may not have arrived (weak signal): it is asked for again when a
 // call is logged, and the plain sheet below has KMC's Interested / Not interested too if it still can't.
 let kmcLoading=null;
-function loadKmc(){return window.KmcPhone?Promise.resolve():kmcLoading||=loadScript('kmc-phone.js?v=5').catch(()=>{}).then(()=>{kmcLoading=null;if(window.KmcPhone)renderAttention()})}
+function loadKmc(){return window.KmcPhone?Promise.resolve():kmcLoading||=loadScript('kmc-phone.js?v=6').catch(()=>{}).then(()=>{kmcLoading=null;if(window.KmcPhone)renderAttention()})}
 async function openCallSheet(id,start){
  if(isKmc()&&!window.KmcPhone)await Promise.race([loadKmc(),new Promise(r=>setTimeout(r,2500))]);
  if(window.KmcPhone)return KmcPhone.sheet(id,start);

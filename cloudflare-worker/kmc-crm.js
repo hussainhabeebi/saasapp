@@ -618,7 +618,7 @@ export function kmcReceiptPdf({receipt:r,settings:s}){
   const row=(k,v,bold)=>{ t(44,y,k,9.5,false,'0.42 0.46 0.5'); t(220,y,clip(v,68),10,bold); y-=18; };
   row('Traveller',r.passenger.name,true); row('Traveller ID',r.traveller_no||'',true); row('Phone',r.passenger.phone||'-'); row('Booking ID',r.passenger.booking_no);
   if(r.joint) row('Paid together',`${r.joint.no} | ${r.joint.pax} passengers${r.joint.paid_by?` | paid by ${r.joint.paid_by}`:''}`,true);
-  if(r.group) row('Group booking',`${r.group.group_no} | ${r.group.pax} passengers${r.group.each?` | ${money(r.group.each)} each from this payment`:''}`,true);
+  if(r.group) row('Group booking',`${r.group.group_no} | ${r.group.mix||`${r.group.pax} passengers`}${r.group.each?` | ${money(r.group.each)} each from this payment`:''}`,true);
   row('Trip',`${r.trip?.name||''}${r.passenger.plan?` - ${r.passenger.plan}`:''}`); row('Departure',`${day(r.departure?.depart_date)}  ${r.departure?.code||''}`);
   row('Payment',`${r.instalment_label} | ${r.payment.method||''}${r.payment.reference?` | ${r.payment.reference}`:''}`); row('Paid on',day(r.payment.paid_on));
   y-=8; box(44,y-6,507,22,'0.93 0.96 0.94'); t(54,y,'Previous payments',10,true); t(420,y,money(r.previous_total),10,true); y-=22;
