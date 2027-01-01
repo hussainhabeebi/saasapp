@@ -38,7 +38,7 @@ async function boot(page, { config = {} } = {}) {
     if (p.startsWith('/travel-crm/numbers')) return route.fulfill({ json: { ok: true, numbers: [{ inbox_id: '11', name: 'Calicut', phone: '919000000011' }, { inbox_id: '12', name: 'Kochi', phone: '919000000012' }] } });
     if (p.startsWith('/channels/inbox-assignments')) return route.fulfill({ json: { ok: true, assignments: [] } });
     if (p.startsWith('/chats/v2/bootstrap')) return route.fulfill({ json: { version: 'v1', me: { email: OWNER, staff: false }, agents: [], labels: [], inboxes: [{ id: 11, name: 'Calicut' }, { id: 12, name: 'Kochi' }], canned: [], settings: {}, views: [], macros: [] } });
-    if (p.startsWith('/chats/v2/counts')) return route.fulfill({ json: { all: 6, unread: 1, unread_by_channel: { whatsapp: 1, instagram: 0 } } });
+    if (p.startsWith('/chats/v2/counts')) return route.fulfill({ json: { all: 6, unread: 1, unread_by_channel: { whatsapp: 1, instagram: 0 } , by_stage: { new: { whatsapp: 212 }, 'first call': { whatsapp: 4 }, qualified: { whatsapp: 3 }, proposal: { whatsapp: 2 }, negotiation: { whatsapp: 2 }, won: { whatsapp: 1 }, lost: { whatsapp: 1 } } } });
     if (p.startsWith('/chats/v2/list')) return route.fulfill({ json: { rows: /updated_since=/.test(p) ? [] : leads.map(l => ({ lead_id: l.Id, client_id: 7, channel: 'whatsapp', name: l.Name, phone: l.Phone, conv_id: String(500 + l.Id), inbox_id: l.InboxId, status: 'open', handover: 'No', assignee_email: '', priority: 0, labels: '', labels_key: ',', pinned: 0, unread_count: l.Id === 1 ? 2 : 0, last_read_at: ago(9999), last_message_id: l.Id, last_message_at: l.LastMsgAt, last_message_preview: TEXT[l.Id], last_message_dir: 'in', last_sender: 'customer', last_customer_at: l.LastMsgAt, synced: 1, updated_at: ago(60), extra: '' })), cursor: null } });
     if (p.startsWith('/chats/v2/thread')) return route.fulfill({ json: { messages: [
       { id: 1, role: 'user', content: 'Assalamu alaikum', ts: ago(12) }, { id: 2, role: 'assistant', content: 'Wa alaikum salam! Where would you like to travel?', ts: ago(11) }, { id: 3, role: 'user', content: 'Calicut to Jeddah, January 9', ts: ago(2) }], has_more: false } });
@@ -193,7 +193,26 @@ test('PC: rows wider than their box get ‹ › buttons', async ({ page }) => {
   await expect(left).toBeHidden();
   await right.click();
   await expect(left).toBeVisible();
-  expect(await row.evaluate(el => el.scrollLeft)).toBeGreaterThan(50);
+  await expect.poll(() => row.evaluate(el => el.scrollLeft)).toBeGreaterThan(50);
   for (let i = 0; i < 6 && await right.isVisible(); i++) { await right.click(); await page.waitForTimeout(350); }
   await expect(right).toBeHidden();
+});
+
+// The coloured stages row ("All stages / New inquiry / First call…") could not be moved on a PC.
+for (const width of [1366, 1920]) test(`PC ${width}: every stage can be reached with the arrow or the wheel, and clicked`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 800 });
+  await boot(page);
+  const f = await inbox(page);
+  const row = f.locator('#stageRow'), box = f.locator('.lv-hs:has(#stageRow)'), last = row.locator('.stp').last();
+  await expect(row).toBeVisible();
+  await expect(box.locator('.lv-hs-r')).toBeVisible();
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/stages-${width}.png` });
+  for (let i = 0; i < 8 && await box.locator('.lv-hs-r').isVisible(); i++) { await box.locator('.lv-hs-r').click(); await page.waitForTimeout(350); }
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await last.click();
+  await expect(row.locator('.stp').last()).toHaveClass(/active/);
+  await row.evaluate(el => { el.scrollLeft = 0; });
+  await row.hover();
+  await page.mouse.wheel(0, 200);
+  await expect.poll(() => row.evaluate(el => el.scrollLeft)).toBeGreaterThan(50);
 });
