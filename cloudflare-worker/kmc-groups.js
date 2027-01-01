@@ -12,12 +12,16 @@
    Held for a cancelled passenger = their payments + moves in − moves out: that is what can still be refunded.
    Rows are never deleted; a wrong one is reversed with a reason.
 
-     POST /kmc/groups {departure_id, name, phone, email, pax, rate, plan, notes, lead_id, names, confirm_full?}
-                      {from_passenger_id, pax, rate, names, share_payments}   an existing passenger becomes the leader
+   Adults, children and infants: a passenger's type is a row in kmc_pax_types (none = adult), a group's price for a
+   child and an infant a row in kmc_group_rates. Each seat still has one package cost, so the money above is the same.
+
+     POST /kmc/groups {departure_id, name, phone, email, adults, children, infants, rate, child_rate, infant_rate, plan, notes, lead_id, names, confirm_full?}
+                      names: [{name, phone, type}]; an older page sends pax (all adults) instead of the three counts
+                      {from_passenger_id, adults…, rate…, names, share_payments}   an existing passenger becomes the leader
                       {passenger_ids, leader_id, notes}   passengers already booked on one departure; costs and payments stay
-     POST /kmc/groups/add    {id, count, rate, names, passenger_ids, confirm_full?}
+     POST /kmc/groups/add    {id, adults…, rate…, names, passenger_ids, confirm_full?}
      POST /kmc/groups/names  {id, names}            names for the seats still without one
-     POST /kmc/groups/update {id, leader_id, departure_id, rate, notes, confirm_full?}
+     POST /kmc/groups/update {id, leader_id, departure_id, rate, child_rate, infant_rate, notes, confirm_full?}
      POST /kmc/settle {passenger_id, kind, amount, to_passenger_id?, moved_on, method, reference, note}   admin
      POST /kmc/settle/reverse {id, reason}                                                               admin ── */
 const err=(status,message,code)=>Object.assign(new Error(message),{status,code});
@@ -42,7 +46,24 @@ export const KMC_GROUP_DDL=[
     amount REAL NOT NULL, moved_on TEXT, method TEXT, reference TEXT, note TEXT, status TEXT NOT NULL DEFAULT 'active', by TEXT, at TEXT, reversed_by TEXT, reversed_at TEXT, reverse_reason TEXT)`,
   `CREATE INDEX IF NOT EXISTS kmc_moves_from ON kmc_moves (client_id, from_passenger)`,
   `CREATE INDEX IF NOT EXISTS kmc_moves_to ON kmc_moves (client_id, to_passenger)`,
+  `CREATE TABLE IF NOT EXISTS kmc_pax_types (passenger_id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL, type TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS kmc_group_rates (group_id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL, child_rate REAL, infant_rate REAL)`,
 ];
+
+/* ── Adults, children, infants ── */
+const TYPES=['adult','child','infant'], COUNT={adult:'adults',child:'children',infant:'infants'}, RATE={adult:'rate',child:'child_rate',infant:'infant_rate'};
+export const kmcPaxType=v=>TYPES.includes(v)?v:'adult';
+// How many of each. Without the three counts (an older page) everyone is an adult.
+function counts(body,all){
+  if(!TYPES.some(k=>body[COUNT[k]]!=null)) return {adult:Math.round(Number(all)||0),child:0,infant:0};
+  return Object.fromEntries(TYPES.map(k=>{ const v=body[COUNT[k]], n=v==null||v===''?0:Number(v); if(!Number.isInteger(n)||n<0) throw err(400,`The number of ${COUNT[k]} must be a whole number.`); return [k,n]; }));
+}
+// What one passenger of this type pays. An adult's rate is above 0; a child or an infant can travel free (0), said on purpose.
+function fare(k,v){
+  if(k==='adult') return price(v);
+  const n=Number(v); if(v==null||String(v).trim()===''||!isFinite(n)||n<0) throw err(400,`Give the rate per ${k}. Enter 0 if ${k==='child'?'children travel':'infants travel'} free.`);
+  return m2(n);
+}
 
 /* ── Money ── */
 // Paise split equally over `rooms` (what each can still take). A share someone has no room for goes to the others.
@@ -89,12 +110,12 @@ export function kmcMoney({passengers=[], payments=[], groups=[], moves=[]}, inst
       kmcSplit(left,going.map(a=>Math.max(0,a.cost-a.paid))).forEach((v,i)=>{ if(!v) return; const a=going[i]; a.paid+=v; if(x.instalment) a.by[x.instalment]=(a.by[x.instalment]||0)+v; a.shares.push({payment_id:x.payment_id||null, move_id:x.move_id||null, amount:v}); });
     }
     const ids=new Set(all.map(p=>Number(p.id))), kind=k=>live.filter(x=>x.kind===k&&ids.has(Number(x.from_passenger))).reduce((n,x)=>n+p100(x.amount),0);
-    const t={pax:going.length, unnamed:all.filter(p=>p.status==='active'&&!p.named).length, cancelled:all.filter(p=>p.status==='cancelled').length,
+    const t={pax:going.length, unnamed:all.filter(p=>p.status==='active'&&!p.named).length, children:going.filter(a=>a.p.pax_type==='child').length, infants:going.filter(a=>a.p.pax_type==='infant').length, cancelled:all.filter(p=>p.status==='cancelled').length,
       package_total:going.reduce((n,a)=>n+a.cost,0), received:going.reduce((n,a)=>n+a.paid,0), balance:going.reduce((n,a)=>n+Math.max(0,a.cost-a.paid),0), overpaid:going.reduce((n,a)=>n+Math.max(0,a.paid-a.cost),0),
       pending:sum(pays.filter(x=>x.status==='pending'))+going.reduce((n,a)=>n+a.pending,0), collected:sum(pays.filter(x=>x.status==='verified'))+all.reduce((n,p)=>n+sum((own.get(Number(p.id))||[]).filter(x=>x.status==='verified')),0),
       charges:kind('charge'), refunded:kind('refund'), unallocated:loose, refundable:0};
     for(const p of all) if(p.status==='cancelled') t.refundable+=acc.get(Number(p.id)).paid-sum(outOf.get(Number(p.id)));
-    const c=['pax','unnamed','cancelled']; out.groups[g.id]=Object.fromEntries(Object.entries(t).map(([k,v])=>[k,c.includes(k)?v:v/100]));
+    const c=['pax','unnamed','cancelled','children','infants']; out.groups[g.id]=Object.fromEntries(Object.entries(t).map(([k,v])=>[k,c.includes(k)?v:v/100]));
     out.groups[g.id].payment_status=!t.pax?'Cancelled':t.received<=0?'Not Paid':t.balance>0?'Part Paid':'Paid';
   }
   for(const [id,a] of acc){
@@ -149,7 +170,7 @@ export async function kmcSeats(env,cid,departure_id,add,body){
   if(!d) throw err(400,'Choose the departure batch.');
   if(d.capacity&&add>0&&d.n+add>d.capacity&&!body.confirm_full) throw err(409,`${d.code} has ${d.capacity} seats and ${Math.max(0,d.capacity-d.n)} left. Save again to go over.`,'full');
 }
-const names=v=>(Array.isArray(v)?v:[]).map(x=>typeof x==='string'?{name:clip(x,120),phone:''}:{name:clip(x?.name,120),phone:clip(x?.phone,30)}).filter(x=>x.name);
+const names=v=>(Array.isArray(v)?v:[]).map(x=>typeof x==='string'?{name:clip(x,120),phone:''}:{name:clip(x?.name,120),phone:clip(x?.phone,30),...(TYPES.includes(x?.type)?{type:x.type}:{})}).filter(x=>x.name);
 function price(v){ const n=Number(v); if(!isFinite(n)||n<=0) throw err(400,'Rate per person must be a number above 0.'); return m2(n); }
 
 /* A payment is being reversed (keep = null) or replaced (keep = the new amount). → statements to run with it.
@@ -193,17 +214,27 @@ const KIND={charge:'Cancellation charge',refund:'Refund',transfer:'Transfer',gro
 export async function kmcGroupRoute({env,cid,path,method,body,need,by,settings,audit,load,json}){
   if(method!=='POST'||!/^\/(groups|settle)(\/|$)/.test(path)) return null;
   const Q=(sql,...a)=>env.DB.prepare(sql).bind(...a), t=nowIso();
-  const groupOf=async id=>{ const g=await Q(`SELECT * FROM kmc_groups WHERE client_id=? AND id=?`,cid,Number(id)||0).first(); if(!g) throw err(404,'Group booking not found'); return g; };
-  const paxOf=async id=>Q(`SELECT p.*, m.group_id FROM kmc_passengers p LEFT JOIN kmc_group_members m ON m.passenger_id=p.id WHERE p.client_id=? AND p.id=?`,cid,Number(id)||0).first();
-  // Seats: the names given, the rest "Passenger n" until someone fills them in.
-  const seats=async(gid,{count,first,given,rate,plan,departure_id,start,lead_id})=>{
-    if(!count) return [];
-    const nos=await kmcTake(env,cid,'booking',settings.booking_prefix,count);
-    return nos.flatMap((no,i)=>{ const w=i===0&&first?first:given[i-(first?1:0)];
+  const groupOf=async id=>{ const g=await Q(`SELECT g.*, r.child_rate, r.infant_rate FROM kmc_groups g LEFT JOIN kmc_group_rates r ON r.group_id=g.id WHERE g.client_id=? AND g.id=?`,cid,Number(id)||0).first(); if(!g) throw err(404,'Group booking not found'); return g; };
+  const paxOf=async id=>Q(`SELECT p.*, m.group_id, COALESCE(t.type,'adult') AS pax_type FROM kmc_passengers p LEFT JOIN kmc_group_members m ON m.passenger_id=p.id LEFT JOIN kmc_pax_types t ON t.passenger_id=p.id WHERE p.client_id=? AND p.id=?`,cid,Number(id)||0).first();
+  // Who sits where: {type, who, rate} for n of each type, the names given first. `first` is a new leader, an adult.
+  const places=(n,given,rates,first)=>TYPES.flatMap(k=>{
+    const L=[...(first&&k==='adult'?[first]:[]), ...given.filter(x=>kmcPaxType(x.type)===k)];
+    if(L.length>n[k]) throw err(400,`${L.length-(first&&k==='adult'?1:0)} names were given for ${n[k]-(first&&k==='adult'?1:0)} ${k==='adult'?'passengers besides the leader':COUNT[k]}. Raise the number of ${k==='adult'?'passengers':COUNT[k]}.`);
+    return Array.from({length:n[k]},(_,i)=>({type:k,who:L[i],rate:rates[k]})); });
+  // Seats without a name yet are "Passenger n" until someone fills them in.
+  const seats=async(gid,list,{plan,departure_id,start,lead_id})=>{
+    if(!list.length) return [];
+    const nos=await kmcTake(env,cid,'booking',settings.booking_prefix,list.length);
+    return nos.flatMap((no,i)=>{ const {who:w,rate,type}=list[i];
       return [Q(`INSERT INTO kmc_passengers (client_id, booking_no, departure_id, name, phone, email, plan, package_cost, notes, lead_id, status, created_at, created_by, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?,'',?,'active',?,?,?,?)`,
-          cid,no,departure_id,w?.name||`Passenger ${start+i}`,w?.phone||'',w?.email||'',plan||'',rate,i===0&&first?lead_id||null:null,t,by,t,by),
-        Q(`INSERT INTO kmc_group_members (passenger_id, client_id, group_id, named, at) SELECT last_insert_rowid(), ?, id, ?, ? FROM kmc_groups WHERE client_id=? AND group_no=?`,cid,w?1:0,t,cid,gid)]; });
+          cid,no,departure_id,w?.name||`Passenger ${start+i}`,w?.phone||'',w?.email||'',plan||'',rate,i===0&&lead_id||null,t,by,t,by),
+        Q(`INSERT INTO kmc_group_members (passenger_id, client_id, group_id, named, at) SELECT last_insert_rowid(), ?, id, ?, ? FROM kmc_groups WHERE client_id=? AND group_no=?`,cid,w?1:0,t,cid,gid),
+        ...(type==='adult'?[]:[Q(`INSERT INTO kmc_pax_types (passenger_id, client_id, type) SELECT id, client_id, ? FROM kmc_passengers WHERE client_id=? AND booking_no=?`,type,cid,no)])]; });
   };
+  // The prices of the types in use; a type nobody has yet keeps what the group already says.
+  const faresFor=(n,g={})=>Object.fromEntries(TYPES.map(k=>[k,n[k]?fare(k,body[RATE[k]]??g[RATE[k]]):null]));
+  const saveRates=(group_no,child,infant)=>Q(`INSERT INTO kmc_group_rates (group_id, client_id, child_rate, infant_rate) SELECT id, client_id, ?, ? FROM kmc_groups WHERE client_id=? AND group_no=? ON CONFLICT(group_id) DO UPDATE SET child_rate=excluded.child_rate, infant_rate=excluded.infant_rate`,child??null,infant??null,cid,group_no);
+  const all3=n=>n.adult+n.child+n.infant, mix=n=>n.child||n.infant?{adults:n.adult,children:n.child,infants:n.infant}:{};
   const tooMany=n=>{ if(n>KMC_GROUP_MAX) throw err(400,`A group can have up to ${KMC_GROUP_MAX} passengers.`); };
 
   if(path==='/groups'){
@@ -225,58 +256,69 @@ export async function kmcGroupRoute({env,cid,path,method,body,need,by,settings,a
     const base=body.from_passenger_id?await paxOf(body.from_passenger_id):null;
     if(body.from_passenger_id&&(!base||base.status!=='active')) throw err(400,'This booking is not active.');
     if(base?.group_id) throw err(409,'This passenger is already in a group.');
-    const n=Math.round(Number(body.pax)), rate=price(body.rate), given=names(body.names), name=base?.name||clip(body.name,120), departure_id=base?.departure_id||Number(body.departure_id);
+    const by3=counts(body,body.pax), n=all3(by3), lt=base?.pax_type||'adult', given=names(body.names), name=base?.name||clip(body.name,120), departure_id=base?.departure_id||Number(body.departure_id);
     if(!name) throw err(400,'Give the group leader’s name.');
     if(!(n>=2)) throw err(400,'A group needs at least 2 passengers, the leader included.');
-    tooMany(n); if(given.length>n-1) throw err(400,`${given.length} names were given for ${n-1} passengers besides the leader. Raise the number of passengers.`);
+    if(!by3[lt]) throw err(400,`Count the group leader too: ${COUNT[lt]} must be at least 1.`);
+    tooMany(n); const fares=faresFor(by3), own=fares[lt], rate=fares.adult??price(body.rate);
+    const list=places(base?{...by3,[lt]:by3[lt]-1}:by3,given,fares,base?null:{name,phone:clip(body.phone,30),email:clip(body.email,120)});
     await kmcSeats(env,cid,departure_id,base?n-1:n,body);
     const [group_no]=await kmcTake(env,cid,'group','KMC-G',1), plan=clip(body.plan,60)||base?.plan||'';
     await env.DB.batch([
       Q(`INSERT INTO kmc_groups (client_id, group_no, departure_id, rate, notes, created_at, created_by, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?,?)`,cid,group_no,departure_id,rate,text(body.notes),t,by,t,by),
       ...(base?[Q(`INSERT INTO kmc_group_members (passenger_id, client_id, group_id, named, at) SELECT ?, ?, id, 1, ? FROM kmc_groups WHERE client_id=? AND group_no=?`,base.id,cid,t,cid,group_no),
-        Q(`UPDATE kmc_passengers SET package_cost=?, updated_at=?, updated_by=? WHERE client_id=? AND id=?`,rate,t,by,cid,base.id),
+        Q(`UPDATE kmc_passengers SET package_cost=?, updated_at=?, updated_by=? WHERE client_id=? AND id=?`,own,t,by,cid,base.id),
         ...(body.share_payments?[Q(`INSERT OR IGNORE INTO kmc_group_payments (payment_id, client_id, group_id) SELECT y.id, ?, g.id FROM kmc_payments y, kmc_groups g WHERE y.client_id=? AND y.passenger_id=? AND y.status<>'reversed' AND g.client_id=? AND g.group_no=?`,cid,cid,base.id,cid,group_no)]:[])]:[]),
-      ...await seats(group_no,{count:base?n-1:n, first:base?null:{name,phone:clip(body.phone,30),email:clip(body.email,120)}, given, rate, plan, departure_id, start:base?2:1, lead_id:Number(body.lead_id)||null}),
+      ...await seats(group_no,list,{plan, departure_id, start:base?2:1, lead_id:base?null:Number(body.lead_id)||null}),
+      ...(by3.child||by3.infant?[saveRates(group_no,fares.child,fares.infant)]:[]),
       Q(`UPDATE kmc_groups SET leader_id=(SELECT MIN(passenger_id) FROM kmc_group_members m WHERE m.group_id=kmc_groups.id) WHERE client_id=? AND group_no=?`,cid,group_no)]);
     const g=await Q(`SELECT * FROM kmc_groups WHERE client_id=? AND group_no=?`,cid,group_no).first();
-    await audit('group',g.id,'create',{group_no,leader:name,passengers:n,rate,...(base?{from:base.booking_no,package_cost:[base.package_cost,rate],payments_shared:!!body.share_payments}:{})});
+    await audit('group',g.id,'create',{group_no,leader:name,passengers:n,...mix(by3),rate,...(base?{from:base.booking_no,package_cost:[base.package_cost,own],payments_shared:!!body.share_payments}:{})});
     return json({ok:true, id:g.id, group_no, leader_id:g.leader_id});
   }
   if(path==='/groups/add'){
     need('passengers');
     const g=await groupOf(body.id), given=names(body.names), join=[...new Set((Array.isArray(body.passenger_ids)?body.passenger_ids:[]).map(Number).filter(Boolean))];
-    const count=Math.max(given.length,Math.round(Number(body.count)||0)), rate=count?price(body.rate??g.rate):0;
+    const by3=counts(body,Math.max(given.length,Math.round(Number(body.count)||0)));
+    for(const k of TYPES) by3[k]=Math.max(by3[k],given.filter(x=>kmcPaxType(x.type)===k).length);
+    const count=all3(by3), fares=faresFor(by3,g), rate=fares.adult;
     if(count<1&&!join.length) throw err(400,'Say how many passengers to add.');
     const had=await Q(`SELECT COUNT(*) AS n, SUM(p.status='active') AS live, (SELECT plan FROM kmc_passengers WHERE id=?) AS plan FROM kmc_group_members m JOIN kmc_passengers p ON p.id=m.passenger_id WHERE m.client_id=? AND m.group_id=?`,g.leader_id,cid,g.id).first();
     tooMany(Number(had.live||0)+count+join.length);
     for(const id of join){ const p=await paxOf(id); if(!p||p.status!=='active'||p.departure_id!==g.departure_id) throw err(400,'Only an active passenger of the same departure can join the group.'); if(p.group_id) throw err(409,`${p.name} is already in a group.`); }
     await kmcSeats(env,cid,g.departure_id,count,body);
-    await env.DB.batch([...await seats(g.group_no,{count, given, rate, plan:had.plan, departure_id:g.departure_id, start:had.n+1}),
+    await env.DB.batch([...await seats(g.group_no,places(by3,given,fares),{plan:had.plan, departure_id:g.departure_id, start:had.n+1}),
+      // The first child or infant sets the group's price for that type.
+      ...((fares.child!=null&&g.child_rate==null)||(fares.infant!=null&&g.infant_rate==null)?[saveRates(g.group_no,g.child_rate??fares.child,g.infant_rate??fares.infant)]:[]),
       ...join.map(id=>Q(`INSERT INTO kmc_group_members (passenger_id, client_id, group_id, named, at) VALUES (?,?,?,1,?)`,id,cid,g.id,t)),
       Q(`UPDATE kmc_groups SET updated_at=?, updated_by=? WHERE id=?`,t,by,g.id)]);
-    await audit('group',g.id,'add passengers',{added:count+join.length,rate:rate||undefined,names:given.map(x=>x.name).join(', ')||undefined});
+    await audit('group',g.id,'add passengers',{added:count+join.length,...mix(by3),rate:rate||undefined,names:given.map(x=>x.name).join(', ')||undefined});
     return json({ok:true, id:g.id, added:count+join.length});
   }
   if(path==='/groups/names'){
     need('passengers');
     const g=await groupOf(body.id), given=names(body.names); if(!given.length) throw err(400,'Write at least one name.');
-    const open=((await Q(`SELECT p.id FROM kmc_group_members m JOIN kmc_passengers p ON p.id=m.passenger_id WHERE m.client_id=? AND m.group_id=? AND m.named=0 AND p.status='active' ORDER BY p.id`,cid,g.id).all()).results)||[];
+    const open=((await Q(`SELECT p.id, COALESCE(t.type,'adult') AS type FROM kmc_group_members m JOIN kmc_passengers p ON p.id=m.passenger_id LEFT JOIN kmc_pax_types t ON t.passenger_id=p.id WHERE m.client_id=? AND m.group_id=? AND m.named=0 AND p.status='active' ORDER BY p.id`,cid,g.id).all()).results)||[];
     if(given.length>open.length) throw err(400,open.length?`Only ${open.length} seat${open.length===1?' is':'s are'} still without a name. Use Add passengers for the others.`:'Every seat already has a name. Use Add passengers to add more.');
-    await env.DB.batch(given.flatMap((w,i)=>[Q(`UPDATE kmc_passengers SET name=?, phone=?, updated_at=?, updated_by=? WHERE client_id=? AND id=?`,w.name,w.phone,t,by,cid,open[i].id),Q(`UPDATE kmc_group_members SET named=1 WHERE passenger_id=?`,open[i].id)]));
+    // A child's name goes to a child's seat.
+    const free=open.slice(), to=given.map(w=>{ const i=free.findIndex(o=>!w.type||o.type===w.type); if(i<0) throw err(400,`There are more ${COUNT[w.type]} named than seats without a name. Use Add passengers for the others.`); return free.splice(i,1)[0].id; });
+    await env.DB.batch(given.flatMap((w,i)=>[Q(`UPDATE kmc_passengers SET name=?, phone=?, updated_at=?, updated_by=? WHERE client_id=? AND id=?`,w.name,w.phone,t,by,cid,to[i]),Q(`UPDATE kmc_group_members SET named=1 WHERE passenger_id=?`,to[i])]));
     await audit('group',g.id,'names added',{names:given.map(x=>x.name).join(', ')});
     return json({ok:true, named:given.length});
   }
   if(path==='/groups/update'){
     need('passengers');
-    const g=await groupOf(body.id), next={leader_id:Number(body.leader_id)||g.leader_id, departure_id:Number(body.departure_id)||g.departure_id, rate:body.rate==null||body.rate===''?g.rate:price(body.rate), notes:body.notes==null?g.notes:text(body.notes)};
+    const g=await groupOf(body.id), next={leader_id:Number(body.leader_id)||g.leader_id, departure_id:Number(body.departure_id)||g.departure_id, rate:body.rate==null||body.rate===''?g.rate:price(body.rate),
+      ...Object.fromEntries(['child','infant'].map(k=>[RATE[k],body[RATE[k]]==null||body[RATE[k]]===''?g[RATE[k]]:fare(k,body[RATE[k]])])), notes:body.notes==null?g.notes:text(body.notes)};
     if(next.leader_id!==g.leader_id){ const p=await paxOf(next.leader_id); if(!p||p.group_id!==g.id||p.status!=='active') throw err(400,'The leader must be an active passenger of this group.'); }
     const live=`client_id=? AND status='active' AND id IN (SELECT passenger_id FROM kmc_group_members WHERE client_id=? AND group_id=?)`;
     if(next.departure_id!==g.departure_id) await kmcSeats(env,cid,next.departure_id,(await Q(`SELECT COUNT(*) AS n FROM kmc_passengers WHERE ${live}`,cid,cid,g.id).first()).n,body);
     await env.DB.batch([
       Q(`UPDATE kmc_groups SET leader_id=?, departure_id=?, rate=?, notes=?, updated_at=?, updated_by=? WHERE client_id=? AND id=?`,next.leader_id,next.departure_id,next.rate,next.notes,t,by,cid,g.id),
       ...(next.departure_id!==g.departure_id?[Q(`UPDATE kmc_passengers SET departure_id=?, updated_at=?, updated_by=? WHERE ${live}`,next.departure_id,t,by,cid,cid,g.id)]:[]),
+      ...(next.child_rate!==g.child_rate||next.infant_rate!==g.infant_rate?[saveRates(g.group_no,next.child_rate,next.infant_rate)]:[]),
       // A passenger with a price of their own keeps it.
-      ...(next.rate!==g.rate?[Q(`UPDATE kmc_passengers SET package_cost=?, updated_at=?, updated_by=? WHERE package_cost=? AND ${live}`,next.rate,t,by,g.rate,cid,cid,g.id)]:[])]);
+      ...TYPES.filter(k=>g[RATE[k]]!=null&&next[RATE[k]]!==g[RATE[k]]).map(k=>Q(`UPDATE kmc_passengers SET package_cost=?, updated_at=?, updated_by=? WHERE package_cost=? AND COALESCE((SELECT type FROM kmc_pax_types WHERE passenger_id=kmc_passengers.id),'adult')=? AND ${live}`,next[RATE[k]],t,by,g[RATE[k]],k,cid,cid,g.id))]);
     await audit('group',g.id,'update',Object.fromEntries(Object.keys(next).filter(k=>String(next[k]??'')!==String(g[k]??'')).map(k=>[k,[g[k]??'',next[k]??'']])));
     return json({ok:true, id:g.id});
   }

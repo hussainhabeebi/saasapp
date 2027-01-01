@@ -98,5 +98,19 @@
     window.lvTripsReload?.();
     toast(`Quotation ${r.quote_no || ''} ${KmcDocs.sentNote(r)}${s ? ` · moved to ${s.label}` : ''}${r.warn?.length ? `. Not updated: ${r.warn.join(', ')}` : ''}`);
   }
+  // 🎒 Booking: the customer's name and number go straight into KMC's booking form (kmc-book.js). Inside KMC's own
+  // pages (book=1) the form opens over the chat; from the phone app or the full-screen Inbox KMC opens with it.
+  function book() {
+    const l = current; if (!l) return;
+    if (params.get('book') === '1' && embedded) return toParent('book', { leadId: l.Id, name: l.Name || '', phone: l.Phone || '' });
+    (embedded ? window.parent : window).location.href = `kmc.html${params.get('skin') === 'm' || innerWidth <= 700 ? '?app=1' : ''}#book-${encodeURIComponent(l.Id)}`;
+  }
+  const shell = window.buildShell;
+  if (typeof shell === 'function') window.buildShell = function () {
+    shell.apply(this, arguments);
+    const menu = document.getElementById('menuBtn'); if (!menu || !current || !KmcDocs.on(clientRecord)) return;
+    const b = document.createElement('button'); b.type = 'button'; b.id = 'kmcBookBtn'; b.title = 'New booking for this customer'; b.textContent = '🎒 Book'; b.onclick = book;
+    b.style.cssText = 'flex:none;height:38px;padding:0 10px;border:0;border-radius:14px;background:#14352B;color:#fff;font:600 13px Inter,system-ui,sans-serif;white-space:nowrap;cursor:pointer'; menu.before(b);
+  };
   window.lvKmcQuote = () => { if (current) open(current, window.lvKmcQuoteStart?.(current) || {}); };
 })();

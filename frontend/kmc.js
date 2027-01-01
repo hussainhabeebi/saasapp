@@ -233,6 +233,7 @@ async function boot(){
   await loadLeadCols();
   try{ leads=await loadLeads(); }catch(e){ showBanner('Could not load enquiries: '+esc(e.message)); }
   render(); buildNav();
+  if(_bookLead) bookFromChat({leadId:_bookLead});
   setInterval(()=>{ if(document.visibilityState==='visible'&&!document.querySelector('.modal-bg,.overlay')) refresh(true); },90000);
 }
 // The account's skin is no longer KMC: back to the dashboard. ?skin=preview stays here.
@@ -246,8 +247,9 @@ async function refresh(quiet){
   catch(e){ if(!quiet) toast('Could not refresh: '+e.message,'err'); }
 }
 function showBanner(html){ const b=$('loadBanner'); b.innerHTML=html; b.classList.remove('hidden'); }
-let _wired=false;
+let _wired=false, _bookLead=0;
 function showApp(){
+  _bookLead=Number(location.hash.match(/^#book-(\d+)$/)?.[1])||_bookLead;   // from a chat (kmc-quote.js); opens once the enquiries are in
   applyBrand(); buildNav();
   $('splash').classList.add('hidden'); $('app').classList.remove('hidden');
   if(!_wired){ wire(); _wired=true; }
@@ -262,7 +264,7 @@ function applyBrand(){
   const name=s.org_short||'KMC', full=s.org_name||'Kerala Mountaineering Club';
   const logo=String(s.logo_url||c.brand_logo_url||c.logo_url||c.quote_logo_url||'').trim();
   const mark=/^https:\/\//.test(logo)?`<img src="${esc(logo)}" alt="" onerror="this.outerHTML='<div class=mark>🏔️</div>'">`:'<div class="mark">🏔️</div>';
-  const back=new URLSearchParams(location.search).has('app')?`<a class="icon-btn app-back" href="m.html#more" aria-label="Back to the app" title="Back to the app">←</a>`:'';
+  const back=new URLSearchParams(location.search).has('app')?`<a class="icon-btn app-back" href="m.html#${_bookLead?'chats':'more'}" aria-label="Back to the app" title="Back to the app">←</a>`:'';
   $('brand').innerHTML=`${back}${mark}<div><div class="nm">${esc(name)}</div><div class="sub">${esc(full)}</div></div>`;
   document.title=`${name} · Treks, Batches & Payments`;
   const nm=team().find(m=>m.email===myEmail)?.name||myEmail.split('@')[0];
@@ -285,7 +287,7 @@ function openSkinPicker(){
 const qsAuth=()=>`client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1&fcframe=1`;
 const yes=v=>String(v||'').trim().toLowerCase()==='yes';
 const MODULES={
-  inbox:      {label:'Travel Inbox',         icon:'💬', src:()=>`chats.html?${qsAuth()}&skin=travel`, frame:'chats', perm:'chats'},
+  inbox:      {label:'Travel Inbox',         icon:'💬', src:()=>`chats.html?${qsAuth()}&skin=travel&book=1`, frame:'chats', perm:'chats'},
   campaigns:  {label:'Campaigns',            icon:'📣', src:()=>`broadcast.html?embed=1&fcframe=1&view=campaigns`, frame:'bc', perm:'broadcast'},
   drips:      {label:'Drip Builder',         icon:'💧', src:()=>`broadcast.html?embed=1&fcframe=1&view=followups#campaigns`, frame:'bc', perm:'broadcast', ws:{ws:'followups', target:'campaigns'}},
   quotes:     {label:'Quotes & Itineraries', icon:'🗺️', ta:'itineraries'},
@@ -370,7 +372,7 @@ function showModule(p,opts={}){
 window.addEventListener('message',e=>{
   if(e.origin!==location.origin) return;
   const d=e.data||{};
-  if(d.source==='lv-chats'){ if(d.type==='ready') _frameReady.chats=true; else if(d.type==='openLead') openLead(d.leadId); else if(d.type==='home') go('dashboard'); return; }
+  if(d.source==='lv-chats'){ if(d.type==='ready') _frameReady.chats=true; else if(d.type==='openLead') openLead(d.leadId); else if(d.type==='book') bookFromChat(d); else if(d.type==='home') go('dashboard'); return; }
   if(d.type==='ta:openLead'||d.type==='pc:openLead') openLead(d.leadId);
   else if(d.type==='pc:openChat') openInbox(d.leadId);
 });
@@ -839,7 +841,7 @@ function paxTable(list,{dep=true,full=false,ctx=''}={}){
   const rows=list.map(p=>{ const m=p.money||{}; const d=depOf(p.departure_id); const off=p.status==='cancelled';
     if(!off&&M){ tot.cost+=Number(p.package_cost)||0; tot.paid+=m.total_paid||0; tot.bal+=m.balance||0; ins.forEach(i=>tot.by[i.key]=(tot.by[i.key]||0)+(m.by_instalment?.[i.key]||0)); }
     const rcpts=M?K.payments.filter(x=>x.passenger_id===p.id&&x.status==='verified').map(x=>x.receipt_no):[];
-    return `<tr class="${M?'click':''} ${off?'off':''}" data-pax="${p.id}"><td>${T?tickBox(p):''}<b>${esc(p.name)}</b>${off?' <span class="pill gray">Cancelled</span>':p.named===0?' <span class="pill amber">Name to add</span>':''}<div class="small muted">${esc(p.booking_no)}${p.plan?' · '+esc(p.plan):''}${p.group_id?` · 👥 ${esc(grpOf(p.group_id)?.group_no||'')}`:''}</div></td>
+    return `<tr class="${M?'click':''} ${off?'off':''}" data-pax="${p.id}"><td>${T?tickBox(p):''}<b>${esc(p.name)}</b>${paxPill(p)}${off?' <span class="pill gray">Cancelled</span>':p.named===0?' <span class="pill amber">Name to add</span>':''}<div class="small muted">${esc(p.booking_no)}${p.plan?' · '+esc(p.plan):''}${p.group_id?` · 👥 ${esc(grpOf(p.group_id)?.group_no||'')}`:''}</div></td>
       ${dep?`<td class="nowrap small">${esc(fmtShort(d?.depart_date))}<div class="b">${esc(d?.code||'')}</div></td>`:''}<td class="small nowrap">${esc(p.phone||'')}</td>
       ${M?`<td class="num">${money(p.package_cost)}</td>${full?ins.map(i=>`<td class="num">${money(m.by_instalment?.[i.key],{zero:false})}</td>`).join(''):''}<td class="num">${money(m.total_paid)}${m.pending?`<div class="small" style="color:var(--amber)">+${money(m.pending)} to verify</div>`:''}</td><td class="num b">${money(m.balance)}${m.overpaid?`<div class="small" style="color:var(--violet)">${money(m.overpaid)} over</div>`:''}${m.refundable>0?`<div class="small" style="color:var(--red)">${money(m.refundable)} to settle</div>`:''}</td>`:''}
       <td>${statusPill(m.payment_status)}${!M&&m.balance_due?'':''}</td>
@@ -868,16 +870,18 @@ function editPassenger(id,pre={}){
   const p=id?paxOf(id):{plan:K.settings?.plans?.[0]||'',departure_id:F.dep||'',...Object.fromEntries(Object.entries(pre).filter(([,v])=>v))};
   const deps=K.departures.filter(d=>d.status!=='Cancelled'||String(d.id)===String(p.departure_id));
   if(!deps.length) return toast(can('setup')?'Create a trip and a departure batch first (Trips & Batches).':'No departure batch to add passengers to yet — ask the admin.','err');
-  formModal({title:id?`✏️ Edit ${esc(p.name)} · ${esc(p.booking_no)}`:'➕ New passenger', values:p, fields:[
+  let pick=null;
+  const m=formModal({title:id?`✏️ Edit ${esc(p.name)} · ${esc(p.booking_no)}`:'➕ New passenger', values:p, fields:[
     {k:'departure_id',label:'Departure batch',type:'select',req:true,options:deps.map(d=>[d.id,`${tripOf(d.trip_id)?.name||''} — ${d.code} · ${fmtDate(d.depart_date)}`]),span:true},
     {k:'name',label:'Passenger name',req:true},{k:'phone',label:'Phone number',type:'tel'},
-    {k:'email',label:'Email',type:'email'},{k:'plan',label:'Package / plan',list:K.settings?.plans||[]},
+    paxTypeField,{k:'email',label:'Email',type:'email'},{k:'plan',label:'Package / plan',list:K.settings?.plans||[]},
     {k:'package_cost',label:'Total package cost',type:'number',req:true,hint:'Agreed price for this passenger'},
     {k:'notes',label:'Notes / expense note',type:'textarea',span:true}],
     note:id?'':'A unique booking ID is given on save. Payments are recorded separately, one transaction per instalment.',
-    onSave:async v=>{ const r=await kmc('/passengers',{id:id||undefined,lead_id:p.lead_id||undefined,...v}); await loadKmc(); render(); buildNav();
+    onSave:async v=>{ const r=await kmc('/passengers',{id:id||undefined,lead_id:(pick?pick.id():p.lead_id)||undefined,...v}); await loadKmc(); render(); buildNav();
       toast(id?'Passenger saved':`Booked: ${r.booking_no}`);
       if(!id&&can('record')) setTimeout(()=>{ if(confirm(`Record the advance for ${v.name} now?`)) recordPayment(r.id); },150); }});
+  if(!id) pick=contactPicker(m,pre.lead_id?findLead(pre.lead_id):null);
 }
 // Delete = off every list, total and report (a booking added by mistake). With money on it the booking
 // is cancelled instead, or its payments are reversed first, so nothing received ever disappears.
@@ -904,7 +908,7 @@ function openPassenger(id){
       <div><span>Status</span><b>${statusPill(m.payment_status)}</b></div>${m.pending?`<div><span>Awaiting verification</span><b style="color:var(--amber)">${money(m.pending)}</b></div>`:''}${m.overpaid?`<div><span>Overpaid</span><b style="color:var(--violet)">${money(m.overpaid)}</b></div>`:''}</div>
     ${p.status==='cancelled'?settleCard(p):''}<div class="card"><div class="card-h"><h3>Instalments</h3></div><div class="kv">${K.instalments.map(i=>`<div><span>${esc(i.label)}</span><b>${money(m.by_instalment?.[i.key],{zero:true})}</b></div>`).join('')}</div></div>
     <div class="card"><div class="card-h"><h3>💳 Payment history</h3>${can('record')&&p.status!=='cancelled'?`<button class="btn sm sun" data-act="newPay" data-pax="${p.id}">💳 Record payment</button>`:''}</div>${pays.length?payTable(pays,{pax:false}):`<div class="muted small">${p.group_id?'No payment of their own.':'No payments yet.'}</div>`}</div>${sharesCard(p)}${p.status==='cancelled'?'':settleCard(p)}
-    <div class="card"><div class="card-h"><h3>Details</h3></div><div class="kv"><div><span>Traveller ID</span><b>${esc(p.traveller_no||'—')}</b></div><div><span>Phone</span><b>${esc(p.phone||'—')}</b></div><div><span>Email</span><b>${esc(p.email||'—')}</b></div><div><span>Plan</span><b>${esc(p.plan||'—')}</b></div>
+    <div class="card"><div class="card-h"><h3>Details</h3></div><div class="kv"><div><span>Traveller ID</span><b>${esc(p.traveller_no||'—')}</b></div><div><span>Phone</span><b>${esc(p.phone||'—')}</b></div><div><span>Email</span><b>${esc(p.email||'—')}</b></div><div><span>Plan</span><b>${esc(p.plan||'—')}</b></div><div><span>Passenger type</span><b>${esc(PAX.find(x=>x[0]===p.pax_type)?.[1]||'Adult')}</b></div>
       <div><span>Created</span><b class="small">${esc(fmtDT(p.created_at))} · ${esc(staffName(p.created_by))}</b></div>${p.updated_at!==p.created_at?`<div><span>Last change</span><b class="small">${esc(fmtDT(p.updated_at))} · ${esc(staffName(p.updated_by))}</b></div>`:''}</div>
       ${p.notes?`<div class="notice" style="margin-top:10px">${esc(p.notes)}</div>`:''}${p.cancel_reason?`<div class="notice bad" style="margin-top:10px">Cancelled: ${esc(p.cancel_reason)}</div>`:''}
       ${lead?`<div style="margin-top:10px"><button class="btn sm" data-lead="${lead.Id}">🧭 Enquiry: ${esc(stageLabel(stageOf(lead)))}</button></div>`:''}</div>`,
@@ -1119,9 +1123,9 @@ function reportData(kind){
   }
   if(kind==='passengers'){
     const list=filteredPax({withCancelled:F._cancelled});
-    return ['Passenger-wise report',['Booking ID','Passenger','Departure date','Batch','Trip','Phone','Package / plan','Package cost',...ins.map(i=>i.label),'Total paid','Balance','Payment status','Receipts','Notes','Booking status','Group','Transfers in','Cancellation charges','Refunded','Still to settle'],
+    return ['Passenger-wise report',['Booking ID','Passenger','Departure date','Batch','Trip','Phone','Package / plan','Package cost',...ins.map(i=>i.label),'Total paid','Balance','Payment status','Receipts','Notes','Booking status','Group','Transfers in','Cancellation charges','Refunded','Still to settle','Passenger type'],
       list.map(p=>{ const d=depOf(p.departure_id), m=p.money||{}; return [p.booking_no,p.name,d?.depart_date||'',d?.code||'',tripOf(d?.trip_id)?.name||'',p.phone||'',p.plan||'',Number(p.package_cost)||0,
-        ...ins.map(i=>m.by_instalment?.[i.key]||0),m.total_paid||0,m.balance||0,m.payment_status||'',K.payments.filter(x=>x.passenger_id===p.id&&x.status==='verified').map(x=>x.receipt_no).join(', '),p.notes||'',p.status==='cancelled'?'Cancelled':'Active',grpOf(p.group_id)?.group_no||'',m.moved_in||0,m.charges||0,m.refunded||0,m.refundable||0]; })];
+        ...ins.map(i=>m.by_instalment?.[i.key]||0),m.total_paid||0,m.balance||0,m.payment_status||'',K.payments.filter(x=>x.passenger_id===p.id&&x.status==='verified').map(x=>x.receipt_no).join(', '),p.notes||'',p.status==='cancelled'?'Cancelled':'Active',grpOf(p.group_id)?.group_no||'',m.moved_in||0,m.charges||0,m.refunded||0,m.refundable||0,PAX.find(x=>x[0]===p.pax_type)?.[1]||'Adult']; })];
   }
   if(kind==='payments'){
     const pax=new Set(filteredPax({withCancelled:true,anyStatus:true}).map(p=>p.id));

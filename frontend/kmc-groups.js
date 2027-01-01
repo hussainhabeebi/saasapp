@@ -19,7 +19,7 @@ function liveHint(m,key,fn){ const el=m.querySelector(`[data-k="${key}"]`), h=do
 function groupTable(list){
   const M=can('money');
   return `<div class="tbl-wrap"><table><thead><tr><th>Group leader</th><th>Departure</th><th class="num">Passengers</th>${M?'<th class="num">Group total</th><th class="num">Received</th><th class="num">Balance</th>':''}<th>Status</th>${M?'<th></th>':''}</tr></thead><tbody>${list.map(g=>{ const m=g.money||{}, l=grpLeader(g), d=depOf(g.departure_id);
-    return `<tr class="${M?'click':''}" data-grp="${g.id}"><td><b>👥 ${esc(l.name||'')}</b><div class="small muted">${esc(g.group_no)}${l.phone?' · '+esc(l.phone):''}</div></td><td class="small nowrap">${esc(depLabel(d))}</td><td class="num">${m.pax||0}${m.unnamed?`<div class="small" style="color:var(--amber)">${m.unnamed} to name</div>`:''}</td>
+    return `<tr class="${M?'click':''}" data-grp="${g.id}"><td><b>👥 ${esc(l.name||'')}</b><div class="small muted">${esc(g.group_no)}${l.phone?' · '+esc(l.phone):''}</div></td><td class="small nowrap">${esc(depLabel(d))}</td><td class="num">${m.pax||0}${paxMix(m)?`<div class="small muted">${paxMix(m)}</div>`:''}${m.unnamed?`<div class="small" style="color:var(--amber)">${m.unnamed} to name</div>`:''}</td>
       ${M?`<td class="num">${money(m.package_total)}</td><td class="num">${money(m.received)}${m.pending?`<div class="small" style="color:var(--amber)">+${money(m.pending)} to verify</div>`:''}</td><td class="num b">${money(m.balance)}</td>`:''}<td>${statusPill(m.payment_status)}</td>
       ${M?`<td class="nowrap acts">${can('record')&&m.pax?`<button class="btn sm sun" data-act="newPay" data-group="${g.id}">💳 Payment</button>`:''}</td>`:''}</tr>`; }).join('')}</tbody></table></div>`;
 }
@@ -40,7 +40,7 @@ function openGroup(id){
   const pays=K.payments.filter(x=>x.group_id===g.id||(!x.group_id&&ids.has(x.passenger_id))).sort((a,b)=>b.id-a.id), moves=(K.moves||[]).filter(x=>x.kind!=='share'&&(ids.has(x.from_passenger)||ids.has(x.to_passenger))).sort((a,b)=>b.id-a.id);
   const cell=(a,b,c='')=>`<div><span>${a}</span><b ${c}>${b}</b></div>`;
   const o=drawer(`👥 ${esc(l.name||'Group')}`,`${esc(g.group_no)} · ${esc(tripOf(d?.trip_id)?.name||'')} · ${esc(depLabel(d))}${l.phone?' · '+esc(l.phone):''}`,`
-    <div class="kv">${cell('Passengers',`${m.pax}${m.cancelled?` <span class="small muted">+${m.cancelled} cancelled</span>`:''}`)}${cell('Group total',money(m.package_total))}${cell('Received',money(m.received))}${cell('Balance',money(m.balance))}${cell('Status',statusPill(m.payment_status))}
+    <div class="kv">${cell('Passengers',`${m.pax}${paxMix(m)?` <span class="small muted">${paxMix(m)}</span>`:''}${m.cancelled?` <span class="small muted">+${m.cancelled} cancelled</span>`:''}`)}${cell('Group total',money(m.package_total))}${cell('Received',money(m.received))}${cell('Balance',money(m.balance))}${cell('Status',statusPill(m.payment_status))}
       ${m.pending?cell('Awaiting verification',money(m.pending),'style="color:var(--amber)"'):''}${m.overpaid?cell('Overpaid',money(m.overpaid),'style="color:var(--violet)"'):''}${m.charges?cell('Cancellation charges',money(m.charges)):''}${m.refunded?cell('Refunded',money(m.refunded)):''}${m.refundable?cell('Still to settle',money(m.refundable),'style="color:var(--red)"'):''}</div>
     <div class="flt">${can('record')&&m.pax?`<button class="btn sun" data-act="newPay" data-group="${g.id}">💳 Record payment</button>`:''}${can('passengers')?`<button class="btn primary" data-act="grpAdd" data-id="${g.id}">➕ Add passengers</button>${m.unnamed?`<button class="btn" data-act="grpNames" data-id="${g.id}">🪪 Add ${m.unnamed} name${m.unnamed===1?'':'s'}</button>`:''}`:''}</div>
     ${g.notes?`<div class="notice">${esc(g.notes)}</div>`:''}
@@ -50,45 +50,51 @@ function openGroup(id){
     `${can('passengers')?`<button class="btn sm" data-act="grpEdit" data-id="${g.id}">✏️ Edit</button>`:''}${can('audit')?`<button class="btn sm" data-act="audit" data-ent="group" data-id="${g.id}">🕘</button>`:''}`);
   wirePage(o);
 }
-// New group, or an existing passenger who turns out to be booking for others (pre.from).
+// New group, or an existing passenger who turns out to be booking for others (pre.from). pre.any: from a chat,
+// where it may be one traveller, who is then booked as an ordinary passenger.
 function newGroup(pre={}){
   const from=pre.from?paxOf(pre.from):null; if(!K.departures.length) return toast('Create a trip and a departure batch first (Trips & Batches).','err');
-  const paid=from?.money?.total_paid||0, v={pax:'',rate:'',departure_id:F.dep||'',plan:K.settings?.plans?.[0]||'',share:true,...Object.fromEntries(Object.entries(pre).filter(([,x])=>x))};
-  const m=formModal({title:from?`👥 Make ${esc(from.name)} a group leader`:'👥 New group booking', values:v, saveLabel:from?'Make it a group':'Create group', wide:true, fields:[
-    ...(from?[]:[{k:'departure_id',label:'Departure batch',type:'select',req:true,span:true,options:depOptions()},{k:'name',label:'Group leader (main contact)',req:true},{k:'phone',label:'Leader’s phone',type:'tel'}]),
-    {k:'pax',label:'Number of passengers',type:'number',req:true,hint:'The leader is counted too'},{k:'rate',label:'Rate per person',type:'number',req:true},
-    ...(from?[]:[{k:'plan',label:'Package / plan',list:K.settings?.plans||[]},{k:'email',label:'Leader’s email',type:'email'}]),
-    {k:'names',label:'Names of the others (can be added later)',type:'textarea',span:true,hint:NAMES_HINT},
+  const paid=from?.money?.total_paid||0, {lead,any,...given}=pre, v={adults:any?1:'',rate:'',departure_id:F.dep||'',plan:K.settings?.plans?.[0]||'',share:true,...Object.fromEntries(Object.entries(given).filter(([,x])=>x))}; let pick=null;
+  const m=formModal({title:from?`👥 Make ${esc(from.name)} a group leader`:any?'🎒 New booking':'👥 New group booking', values:v, saveLabel:from?'Make it a group':any?'Save booking':'Create group', wide:true, fields:[
+    ...(from?[]:[{k:'departure_id',label:'Departure batch',type:'select',req:true,span:true,options:depOptions()},{k:'name',label:any?'Name (main contact)':'Group leader (main contact)',req:true},{k:'phone',label:any?'Phone':'Leader’s phone',type:'tel'}]),
+    ...paxFields(),
+    ...(from?[]:[{k:'plan',label:'Package / plan',list:K.settings?.plans||[]},{k:'email',label:any?'Email':'Leader’s email',type:'email'}]),
+    ...nameFields(from?'Names of the other adults (can be added later)':'Names of the other adults, without the leader (can be added later)'),
     ...(paid||from?.money?.pending?[{k:'share',label:`Share what ${from.name} already paid (${money(paid+(from.money.pending||0))}) between everyone in the group`,type:'check',span:true}]:[]),
     {k:'notes',label:'Notes',type:'textarea',span:true}],
-    onSave:async x=>{ const r=await kmc('/groups',{...x,from_passenger_id:from?.id,lead_id:pre.lead_id,names:nameLines(x.names),share_payments:!!x.share}); await grpDone(r.id,`Group ${r.group_no} created`); }});
-  liveHint(m,'rate',k=>{ const n=Math.round(Number(k('pax')))||0, r=Number(k('rate'))||0; return n&&r?`${n} × ${money(r)} = <b>${money(n*r)}</b> for the group${from&&Number(from.package_cost)!==r?` · ${esc(from.name)}’s own cost changes from ${money(from.package_cost)} to ${money(r)}`:''}`:''; });
+    onSave:async x=>{ const w=paxValues(x), one=any&&w.adults+w.children+w.infants===1, lead_id=pick?pick.id():pre.lead_id;
+      if(one){ const t=PAX.find(p=>w[p[2]]); const r=await kmc('/passengers',{departure_id:w.departure_id,name:w.name,phone:w.phone,email:w.email,plan:w.plan,notes:w.notes,package_cost:w[t[3]]??'',pax_type:t[0],lead_id,confirm_full:w.confirm_full}); await loadKmc(); render(); buildNav(); openPassenger(r.id); toast(`Booked: ${r.booking_no}`); return; }
+      const r=await kmc('/groups',{...w,from_passenger_id:from?.id,lead_id,share_payments:!!x.share}); await grpDone(r.id,`Group ${r.group_no} created`); }});
+  if(!from) pick=contactPicker(m,lead);
+  paxRows(m); const own=from&&PAX.find(p=>p[0]===(from.pax_type||'adult'))[3];
+  paxHint(m,k=>{ const s=paxSum(k); return `The ${any?'main contact':'leader'} is counted too.${s.n&&s.ready?` ${s.html}${s.n>1?' for the group':''}${from&&k(own)!==''&&Number(from.package_cost)!==Number(k(own))?` · ${esc(from.name)}’s own cost changes from ${money(from.package_cost)} to ${money(k(own))}`:''}`:''}`; });
 }
 // From an enquiry: the last quotation already says how many and at what rate.
-async function groupFromLead(l){
+async function groupFromLead(l,x={}){
   let q={}; try{ q=(await kmc('/quote/list?lead_id='+l.Id)).mine?.[0]?.q||{}; }catch(e){}
-  newGroup({name:leadName(l),phone:leadPhone(l),lead_id:l.Id,email:l.Email||'',pax:q.pax>1?q.pax:'',rate:q.rate||''});
+  const phone=leadPhone(l)==='Instagram'?'':leadPhone(l); newGroup({...x,lead:l,name:x.any?String(l.Name||'').trim():leadName(l),phone,lead_id:l.Id,email:l.Email||'',adults:q.pax>1?q.pax:'',rate:q.rate||''});
 }
 function addToGroup(id){
   const g=grpOf(id); if(!g) return; const free=K.passengers.filter(p=>p.status==='active'&&!p.group_id&&p.departure_id===g.departure_id);
-  const m=formModal({title:`➕ Add passengers · ${esc(grpLeader(g).name||'')}`, values:{count:1,rate:g.rate}, saveLabel:'Add to group', fields:[
-    {k:'count',label:'How many more',type:'number'},{k:'rate',label:'Rate per person',type:'number'},{k:'names',label:'Their names (can be added later)',type:'textarea',span:true,hint:NAMES_HINT},
+  const m=formModal({title:`➕ Add passengers · ${esc(grpLeader(g).name||'')}`, values:{adults:1,rate:g.rate,child_rate:g.child_rate??'',infant_rate:g.infant_rate??''}, saveLabel:'Add to group', fields:[
+    ...paxFields({min:0}),...nameFields('Names of the adults (can be added later)'),
     ...(free.length?[{k:'join',label:'Or bring in a passenger already booked on this departure',type:'select',span:true,blank:'— None —',options:free.map(p=>[p.id,`${p.name} — ${p.booking_no}`])}]:[])],
     note:'Earlier payments stay as they are. They are shared again between everyone in the group.',
-    onSave:async v=>{ const r=await kmc('/groups/add',{id:g.id,count:v.join?0:v.count,rate:v.rate,names:v.join?[]:nameLines(v.names),passenger_ids:v.join?[Number(v.join)]:[],confirm_full:v.confirm_full}); await grpDone(g.id,`${r.added} passenger${r.added===1?'':'s'} added`); }});
-  liveHint(m,'rate',k=>{ const n=k('join')?1:Math.max(nameLines(k('names')).length,Math.round(Number(k('count')))||0), was=g.money?.pax||0, more=k('join')?Number(paxOf(k('join'))?.package_cost)||0:n*(Number(k('rate'))||0); return n?`${was} → <b>${was+n} passengers</b> · group total ${money(g.money?.package_total)} → <b>${money((g.money?.package_total||0)+more)}</b>`:''; });
+    onSave:async x=>{ const v=paxValues(x), r=await kmc('/groups/add',x.join?{id:g.id,passenger_ids:[Number(x.join)],confirm_full:x.confirm_full}:{...v,join:undefined,id:g.id}); await grpDone(g.id,`${r.added} passenger${r.added===1?'':'s'} added`); }});
+  paxRows(m,{leader:0});
+  paxHint(m,k=>{ const s=paxSum(k), n=k('join')?1:s.n, was=g.money?.pax||0, more=k('join')?Number(paxOf(k('join'))?.package_cost)||0:s.total; return n?`${was} → <b>${was+n} passengers</b> · group total ${money(g.money?.package_total)} → <b>${money((g.money?.package_total||0)+more)}</b>`:''; });
 }
 function nameSeats(id){
-  const g=grpOf(id); if(!g) return; const n=g.money?.unnamed||0;
-  formModal({title:`🪪 Names · ${n} still to add`, fields:[{k:'names',label:'Passenger names',type:'textarea',req:true,span:true,hint:NAMES_HINT}], saveLabel:'Save names',
-    onSave:async v=>{ const r=await kmc('/groups/names',{id:g.id,names:nameLines(v.names)}); await grpDone(g.id,`${r.named} name${r.named===1?'':'s'} saved`); }});
+  const g=grpOf(id); if(!g) return; const n=g.money?.unnamed||0, open=t=>grpPax(g).filter(p=>p.status==='active'&&p.named===0&&(p.pax_type||'adult')===t).length, T=PAX.filter(p=>open(p[0]));
+  formModal({title:`🪪 Names · ${n} still to add`, fields:T.map(([t,,many,,k])=>({k,label:T.length===1&&t==='adult'?'Passenger names':`Names of the ${many} (${open(t)} to add)`,type:'textarea',req:T.length===1,span:true,hint:NAMES_HINT})), saveLabel:'Save names',
+    onSave:async v=>{ const r=await kmc('/groups/names',{id:g.id,names:T.flatMap(([type,,,,k])=>nameLines(v[k]).map(x=>({...x,type})))}); await grpDone(g.id,`${r.named} name${r.named===1?'':'s'} saved`); }});
 }
 function editGroup(id){
   const g=grpOf(id); if(!g) return;
   formModal({title:`✏️ Edit group ${esc(g.group_no)}`, values:g, fields:[
     {k:'leader_id',label:'Group leader',type:'select',blank:false,span:true,options:grpPax(g).filter(p=>p.status==='active'||p.id===g.leader_id).map(p=>[p.id,`${p.name}${p.status==='active'?'':' (cancelled)'}`])},
     {k:'departure_id',label:'Departure batch (moves the whole group)',type:'select',blank:false,span:true,options:depOptions(g.departure_id)},
-    {k:'rate',label:'Rate per person',type:'number',req:true,hint:'Changes everyone who is still on the old rate'},{k:'notes',label:'Notes',type:'textarea',span:true}],
+    {k:'rate',label:'Rate per adult',type:'number',req:true,hint:'Changes every adult who is still on the old rate'},...PAX.slice(1).filter(p=>g.money?.[p[2]]||g[p[3]]!=null).map(p=>({k:p[3],label:`Rate per ${p[0]}`,type:'number'})),{k:'notes',label:'Notes',type:'textarea',span:true}],
     onSave:async v=>{ await kmc('/groups/update',{id:g.id,...v}); await grpDone(g.id,'Group saved'); }});
 }
 
@@ -128,8 +134,8 @@ const GROUP_ACTIONS={newGrp:d=>newGroup({departure_id:d.dep}),openGrp:d=>openGro
 /* ── Reports ── */
 function groupReport(kind){
   if(kind==='groups'){
-    const ids=new Set(filteredPax({withCancelled:true,anyStatus:true}).map(p=>p.group_id)), rows=(K.groups||[]).filter(g=>ids.has(g.id)).map(g=>{ const m=g.money||{}, l=grpLeader(g), d=depOf(g.departure_id); return [g.group_no,l.name||'',l.phone||'',d?.code||'',d?.depart_date||'',m.pax||0,m.package_total||0,m.received||0,m.balance||0,m.charges||0,m.refunded||0,m.refundable||0,m.payment_status||'']; });
-    return ['Group-wise report',['Group no.','Leader','Phone','Batch','Departure date','Passengers','Group total','Received','Balance','Cancellation charges','Refunded','Still to settle','Payment status'],rows];
+    const ids=new Set(filteredPax({withCancelled:true,anyStatus:true}).map(p=>p.group_id)), rows=(K.groups||[]).filter(g=>ids.has(g.id)).map(g=>{ const m=g.money||{}, l=grpLeader(g), d=depOf(g.departure_id); return [g.group_no,l.name||'',l.phone||'',d?.code||'',d?.depart_date||'',m.pax||0,m.package_total||0,m.received||0,m.balance||0,m.charges||0,m.refunded||0,m.refundable||0,m.payment_status||'',(m.pax||0)-(m.children||0)-(m.infants||0),m.children||0,m.infants||0]; });
+    return ['Group-wise report',['Group no.','Leader','Phone','Batch','Departure date','Passengers','Group total','Received','Balance','Cancellation charges','Refunded','Still to settle','Payment status','Adults','Children','Infants'],rows];
   }
   const ids=new Set(filteredPax({withCancelled:true,anyStatus:true}).map(p=>p.id));
   return ['Refunds and adjustments',['Date','No.','Type','From','To','Amount','Method','Reference','Note','Status','Entered by'],(K.moves||[]).filter(x=>x.kind!=='share'&&(ids.has(x.from_passenger)||ids.has(x.to_passenger))).map(x=>[x.moved_on,x.move_no||'',MOVE[x.kind],paxOf(x.from_passenger)?.name||'',x.kind==='group'?grpOf(x.group_id)?.group_no||'':paxOf(x.to_passenger)?.name||'',Number(x.amount),x.method||'',x.reference||'',x.note||'',x.status==='reversed'?`Reversed: ${x.reverse_reason||''}`:'Active',staffName(x.by)])];
