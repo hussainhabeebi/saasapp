@@ -93,6 +93,7 @@ import {handlePackagesPro,tppRunDaily,tppRecordEvent,tppPackageAvailability,tppM
 import {tppOn,tppConfig} from './packages-pro.js';
 import {upOn} from './umrah-pro.js';
 import {TCRM_APP_SENDER,travelCrmIsTravelAccount,travelCrmOn,travelCrmTripsOn,travelCrmNumbers,travelCrmTripStatusProcessClient,travelCrmParseEchoes,travelCrmSaveEcho,travelCrmSettingsView,travelCrmSettingsPatch,travelCrmDetect,travelCrmMergeDetection,travelCrmDetectHistory,travelCrmParseTrips} from './travel-crm.js';
+import {fcOn,fcConfig,fcExcluded,fcFareFromText,fcFaresAdd,fcCategory,FC_LEAD_FIELDS} from './flight-crm-auto.js';
 import {taAiItinerary} from './travel-ai-itinerary.js';
 import {taGivenPlan} from './travel-given-plan.js';
 import {hospAiList,HOSP_AI_BROCHURE_MAX,hospAiAgencyPriceHint,hospAiBrochurePhotoList,hospAiBrochurePdfName,hospAiPrice,hospAiPriceLine,hospAiPriceHint,HOSP_AI_PRICE_FOOTNOTE,hospAiParseId,hospAiAgencyProperty,hospAiAgencyRooms,hospAiItinerary,hospAiNights,hospAiDate,hospAiCheckOut,hospAiPhotos,hospAiStayPkg,hospAiStayFacts,hospAiPdfName,HOSP_AI_FOOTNOTE} from './hospitality-ai-itinerary.js';
@@ -5369,6 +5370,23 @@ export async function d1InsertLeadMessage(env, leadId, clientId, msg){
     // Inbox Pro: automation rules, auto-assign, away reply, push (no-op unless the account has it on).
     if(msg?.role==='user'&&!waitForTurn) try{ await ipAfterMessage(env, IP_DEPS, clientId, leadId, {...leadMessageNormalize(msg)}); }catch(e){}
   }
+  if(res?.meta?.changes && msg?.role==='assistant') try{ await fcNoteFare(env, leadId, clientId, msg); }catch(e){ console.error('[flight-crm] fare', e?.message||e); }
+}
+// ✈️ Flight Lead CRM: a fare in a message we sent is noted on the lead (FcFares); the CRM shows the
+// lowest one as the Quoted Amount. Messages without an amount cost nothing — the text is read first.
+async function fcNoteFare(env, leadId, clientId, msg){
+  const text=String(msg?.content||'');
+  // A template (broadcast offer, reminder) isn't a quote for this customer.
+  const att=typeof msg.attachment==='string'?msg.attachment:JSON.stringify(msg.attachment||'');
+  if(msg.kind==='note'||msg.kind==='event'||/"kind":\s*"template"/.test(att)||!/\d{2}/.test(text)||!['INR','AED','SAR','QAR','USD'].some(x=>fcFareFromText(text, x))) return;
+  const c=await getClientById(env, clientId).catch(()=>null);
+  if(!fcOn(c)) return;
+  const amount=fcFareFromText(text, fcConfig(c).currency||'INR'); if(!amount) return;
+  const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(leadId)}`);
+  const lead=r.ok?await r.json().catch(()=>null):null;
+  if(!lead?.Id) return;
+  const fares=fcFaresAdd(lead.FcFares, amount, msg.ts||new Date().toISOString());
+  if(fares) await travelCrmSaveLeadPatch(env, clientId, leadId, {FcFares:fares});
 }
 // Many rows in one D1 round trip (env.DB.batch) instead of one INSERT per message. If a batch
 // fails it falls back to row-by-row, so one bad row can't drop the rest.
@@ -5396,6 +5414,8 @@ export async function d1InsertLeadMessages(env, leadId, clientId, msgs, {seed=fa
     try{ await chatsV2AfterInsert(env, leadId, clientId, {...leadMessageNormalize(latest.msg), ts:latest.ts||new Date().toISOString()}, latest.id, {seed, broadcast:engineBroadcastUpdate}); }catch(e){}
     if(!seed&&latest.msg?.role==='user') try{ await ipAfterMessage(env, IP_DEPS, clientId, leadId, {...leadMessageNormalize(latest.msg)}); }catch(e){}
   }
+  // A photo of the fare sent from the phone with the price in its caption.
+  if(!seed&&latest) for(const m of kept) if(m?.role==='assistant'&&m.content) try{ await fcNoteFare(env, leadId, clientId, m); }catch(e){ console.error('[flight-crm] fare', e?.message||e); }
 }
 
 // GET /chat/messages?lead_id=X[&after=ISO] — returns messages from D1.
@@ -27106,7 +27126,7 @@ export async function runTravelFollowupReminders(env, now=new Date()){
 }
 const TCRM_TRIP_COLUMNS=['TravelRoute','TravelRouteBy','TravelTrips','TripStatus','NextTravelDate'];
 async function travelCrmSaveLeadPatch(env, clientId, leadId, patch){
-  await ensureLeadsColumns(env, TCRM_TRIP_COLUMNS).catch(()=>{});
+  await ensureLeadsColumns(env, [...TCRM_TRIP_COLUMNS, ...FC_LEAD_FIELDS.filter(k=>k in patch)]).catch(()=>{});
   const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(leadId), ...patch}});
   if(!r.ok) throw new Error('NocoDB '+r.status);
   try{ await engineBroadcastUpdate(env, clientId, {type:'lead_updated', lead_ids:[Number(leadId)], fields:Object.keys(patch), by:'auto', at:new Date().toISOString()}); }catch(e){}
@@ -27117,7 +27137,9 @@ export async function engineTravelCrmDetectLater(env, clientId, body, text, {wai
   let det=travelCrmDetectText(text);
   // A bare "10/12" only counts once we know the enquiry already has a route — check the lead for it.
   const bareDate=!det && /\b\d{1,2}[-\/.]\d{1,2}\b/.test(String(text||''));
-  if(!det && !bareDate) return null;
+  // Flight Lead CRM: what they ask for is noted too, even before any route or date ("need a visa").
+  const cat=fcOn(c)?fcCategory(text, {hasRoute:!!det?.route}):'';
+  if(!det && !bareDate && !cat) return null;
   let lead=null;
   for(let i=0;i<2 && !lead?.Id;i++){
     if(wait) await new Promise(r=>setTimeout(r, wait));
@@ -27125,8 +27147,8 @@ export async function engineTravelCrmDetectLater(env, clientId, body, text, {wai
   }
   if(!lead?.Id) return null;
   if(!det && String(lead.TravelRoute||'').trim()) det=travelCrmDetectText(text, new Date(), {known:true});
-  if(!det) return null;
-  const patch=travelCrmMergeDetection(lead, det);
+  let patch=det?travelCrmMergeDetection(lead, det):null;
+  if(cat && !String(lead.EnquiryType||'').trim()) patch={...(patch||{}), EnquiryType:cat};
   if(patch) await travelCrmSaveLeadPatch(env, clientId, lead.Id, patch);
   // The trip it found → an anticipated trip on Trips (air ticket, visa, hotel, Umrah, car… — the
   // package bots file their own). Never fails the detection.
@@ -27152,7 +27174,18 @@ async function handleTravelCrmDetect(request, env){
       if(results?.length) history=results;
     }catch(e){}
   }
-  const patch=travelCrmDetectHistory(lead, Array.isArray(history)?history:[], TRAVEL_CRM_PARSERS);
+  let patch=travelCrmDetectHistory(lead, Array.isArray(history)?history:[], TRAVEL_CRM_PARSERS);
+  if(fcOn(c)){
+    const add={}, said=(Array.isArray(history)?history:[]).filter(m=>m?.role==='user').map(m=>String(m.content||''));
+    if(!String(lead.EnquiryType||'').trim()){
+      const cat=[...said].reverse().map(t=>fcCategory(t, {hasRoute:!!travelCrmDetectText(t)?.route})).find(Boolean); if(cat) add.EnquiryType=cat; }
+    // The fares already sent, for enquiries from before the CRM noted them.
+    let sent=[]; try{ sent=(await env.DB.prepare(`SELECT content, ts FROM lead_messages WHERE lead_id=? AND role='assistant' AND COALESCE(attachment,'') NOT LIKE '%"kind":"template"%' ORDER BY ts DESC LIMIT 300`).bind(Number(lead.Id)).all())?.results||[]; }catch(e){}
+    let fares=lead.FcFares||'';
+    for(const m of sent){ const n=fcFareFromText(m.content, fcConfig(c).currency||'INR'); if(n) fares=fcFaresAdd(fares, n, m.ts)||fares; }
+    if(fares!==(lead.FcFares||'')) add.FcFares=fares;
+    if(Object.keys(add).length) patch={...(patch||{}), ...add};
+  }
   if(patch) await travelCrmSaveLeadPatch(env, payload.cid, lead.Id, patch);
   return json({ok:true, found:!!patch, patch:patch||{}});
 }
@@ -43786,7 +43819,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // Other industries retain the existing per-client indefinite-silence setting.
     const handoverSilent=await engineHandoverSilenceTurn(env, c, clientId, body, state, parsed, text, startMs, ctx);
     if(handoverSilent) return handoverSilent;
-    if(state.personalContact){ await logEngineSkip(env, clientId, phone, convId, 'personal-contact'); return json({ok:true, skipped:'personal-contact'}); }
+    if(state.personalContact || fcExcluded(c, phone)){ await logEngineSkip(env, clientId, phone, convId, 'personal-contact'); return json({ok:true, skipped:'personal-contact'}); }
     // A soft opt-out ("don't keep messaging me", Reply Quality) only stops OUR messages: when the
     // customer writes again on their own, the chat reopens. A STOP opt-out stays silent as before.
     if(state.leadOptOut==='Yes' && text.trim().toLowerCase()!=='start' && await engineRqClearSoftOptOut(env, clientId, phone, state)) state.leadOptOut='No';

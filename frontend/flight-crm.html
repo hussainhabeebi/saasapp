@@ -225,6 +225,10 @@ td.num,th.num{text-align:right}
 .dr-f{background:#fff;border-top:1px solid var(--line);padding:12px 20px;display:flex;gap:8px;align-items:center}
 .dr-f .msg{font-size:12px;color:var(--muted);margin-right:auto}
 
+/* filled from the chat */
+.auto{font-size:10.5px;font-weight:600;color:var(--accent-ink);background:var(--accent-soft);border-radius:6px;padding:1px 6px;margin-left:4px}
+.lnk{border:0;background:none;padding:0;color:var(--accent-ink);font:inherit;font-weight:600;text-decoration:underline;cursor:pointer}
+.enq-bar{scrollbar-width:none}.stepper{scrollbar-width:thin}
 /* status stepper */
 .stepper{display:flex;gap:4px;overflow-x:auto;padding-bottom:4px}
 .step{flex:1;min-width:84px;border:none;background:var(--gray-soft);border-radius:8px;padding:8px 6px;font-size:11px;font-weight:600;color:#64748B;text-align:center;line-height:1.25}
@@ -444,14 +448,16 @@ nav.bottom{display:none}
           <div class="seg" data-period-for="leads"></div>
           <select class="pill" id="fStatus"></select>
           <select class="pill" id="fStaff"></select>
+          <select class="pill" id="fCategory" aria-label="Category"></select>
           <select class="pill" id="fNumber"></select>
+          <select class="pill" id="fWho" aria-label="Customers or personal and staff numbers"></select>
           <div class="grow"></div>
           <span class="muted small" id="leadsCount"></span>
           <button class="btn sm" id="btnExportLeads">⬇️ Export</button>
         </div>
         <div class="tbl-wrap leads card" style="padding:0">
           <table>
-            <thead><tr><th>Lead ID</th><th>Customer</th><th>Source</th><th>Sector / Route</th><th>Travel</th><th class="num">Pax</th><th class="num">Quoted</th><th>Status</th><th>Follow-up</th><th>Staff</th><th>Last msg</th></tr></thead>
+            <thead><tr><th>Lead ID</th><th>Customer</th><th>Source</th><th>Sector / Route</th><th>Category</th><th>Travel</th><th class="num">Pax</th><th class="num">Quoted</th><th>Status</th><th>Follow-up</th><th>Staff</th><th>Last msg</th></tr></thead>
             <tbody id="leadsBody"></tbody>
           </table>
         </div>
@@ -521,6 +527,11 @@ nav.bottom{display:none}
           <p class="muted small" style="margin-top:10px">To change which staff handles a number, open <a href="#" data-gset="channels" onclick="event.preventDefault()"><b>General Settings → Channels → Assign</b></a>. That keeps each staff member's chats private and auto-assigns new leads.</p>
         </div>
         <div class="card">
+          <div class="card-h"><h3>🚫 Personal &amp; staff numbers</h3><span class="sub">Not customers — kept out of the enquiry list</span></div>
+          <div class="field"><label>One number per line, with a name if you like</label><textarea id="sExcluded" rows="5" placeholder="+91 98000 11111, Driver Salim&#10;+966 50 000 0000, Riyadh office"></textarea></div>
+          <p class="muted small" style="margin-top:8px">The bot does not reply to these numbers. Your team's own WhatsApp numbers and your business numbers are left out by themselves. To mark someone who already wrote, open the lead (or the chat) and press <b>Personal / staff number</b>.</p>
+        </div>
+        <div class="card">
           <div class="card-h"><h3>❌ Lost reasons</h3></div>
           <div class="field"><label>One reason per line</label><textarea id="sLost" rows="6"></textarea></div>
         </div>
@@ -586,6 +597,7 @@ nav.bottom{display:none}
 
 <datalist id="airports"></datalist>
 <script src="dashboard-skins.js?v=7"></script>
-<script src="flight-crm.js?v=11"></script>
+<script src="hscroll.js?v=1"></script>
+<script src="flight-crm.js?v=12"></script>
 </body>
 </html>

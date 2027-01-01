@@ -312,7 +312,8 @@ describe('sync, routes, cron, accounting (D1)', ()=>{
     const day=db.prepare('SELECT MAX(day) d FROM meta_ads_daily').get().d;
     const today=marAddDays(day, 1).slice(0,7)===day.slice(0,7)?marAddDays(day, 1):day;
     const first=await marPostExpenses(env, deps, client, st(), {today});
-    const created=first.months.find(m=>m.created);
+    // In a month's first days last month is posted too: follow the month whose spend changes below.
+    const created=first.months.find(m=>m.created&&m.month===day.slice(0,7));
     assert.ok(created);
     db.prepare(`UPDATE meta_ads_daily SET spend=spend+100 WHERE day=? AND ad_id='A1'`).run(day);
     const second=await marPostExpenses(env, deps, client, st(), {today});

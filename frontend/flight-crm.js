@@ -14,6 +14,8 @@
                   bookingRef, closedAt, remindedOn, fuId, statusLog:[{at,by,from,to,note}],
                   fares:[{at,by,amount,note}], sent:[{at,by,kind,text}]}]
                   — one customer can have several travel enquiries; the last one is the active one.
+                  auto:{field:value} — the last value read from the chat for each field (see AUTO-FILL).
+     FcFares      JSON [{at, amount}] — fares found in the messages sent (worker flight-crm-auto.js).
      FcAudit      JSON [{at, by, act, detail, enq}] newest first — who changed what (assignments too).
    A lead with no FcEnquiries yet shows one enquiry read from what the dashboard/bot already know
    (TravelRoute, TravelTrips, TravelStatus, QuoteSentTotal…), so the CRM is full on the first day.
@@ -22,7 +24,7 @@
    Board, reports and the Worker's automatic stale follow-ups keep agreeing with this page.
 
    Settings (owner / admin): CLIENTS.flight_crm_config = {prefix, title, currency, lost:[…], fuDays,
-   fuTime, numbers:{<inboxId>:{label}}}. ── */
+   fuTime, numbers:{<inboxId>:{label}}, excluded:[{phone,name}]}. ── */
 
 const WORKER='https://leadvyne-api-proxy.leadvyne.workers.dev';
 const NC=WORKER+'/nocodb';
@@ -68,6 +70,8 @@ const AIRPORTS=[
   ['DXB','Dubai'],['SHJ','Sharjah'],['AUH','Abu Dhabi'],['RKT','Ras Al Khaimah'],['DWC','Dubai World Central'],['FJR','Fujairah'],
   ['DOH','Doha'],['BAH','Bahrain'],['KWI','Kuwait'],['MCT','Muscat'],['SLL','Salalah'],
 ];
+const CATEGORIES=[['Air Ticket','✈️'],['Holiday Package','🏝️'],['Visa','🛂'],['Hotel Booking','🏨'],['Umrah / Hajj','🕋'],['Group Booking','👥'],['Other','🗂️']];
+const CAT_ICON=Object.fromEntries(CATEGORIES);
 const NUM_COLOURS=['#0369A1','#7C3AED','#059669','#DB2777','#D97706','#0891B2'];
 
 /* ═════════ State ═════════ */
@@ -79,7 +83,7 @@ let numbers=[];             // [{inbox_id,name,phone}]
 let assignments={};         // inbox_id → staff email
 let page='dashboard';
 const period={dashboard:'today', leads:'all', reports:'month'};
-const filt={sector:'', status:'', staff:'', number:'', q:''};
+const filt={sector:'', status:'', staff:'', number:'', category:'', who:'', q:''};
 let leadsShown=60;
 let reportTab='staff';
 let dr=null;                // open drawer: {leadId, idx, draft, dirty, pane, thread}
@@ -140,7 +144,7 @@ async function ensureLeadCol(name,uidt='SingleLineText'){
 let _colsReady=null;
 function ensureCrmCols(){
   if(!_colsReady) _colsReady=(async()=>{
-    for(const [n,t] of [['FcEnquiries','LongText'],['FcAudit','LongText'],['TravelStatus'],['TravelFollowUpAt'],['TravelStatusAt'],['TravelStatusBy'],['TravelStatusLog','LongText'],['TravelLostReason'],['TravelRoute'],['NextTravelDate'],['InboxId']])
+    for(const [n,t] of [['FcEnquiries','LongText'],['FcAudit','LongText'],['TravelStatus'],['TravelFollowUpAt'],['TravelStatusAt'],['TravelStatusBy'],['TravelStatusLog','LongText'],['TravelLostReason'],['TravelRoute'],['TravelRouteBy'],['NextTravelDate'],['InboxId'],['EnquiryType'],['FcFares','LongText']])
       await ensureLeadCol(n,t||'SingleLineText');
   })();
   return _colsReady;
@@ -150,7 +154,7 @@ function ensureCrmCols(){
 // lead on every load; they now come with the one record when a lead is opened (fetchFresh).
 const LEAD_FIELDS=['Id','Name','Phone','Owner','SharedWith','InboxId','Date','CreatedAt','UpdatedAt','LastMsgAt','LastCustomerMsgAt','Stage','Destination',
   'PaxCount','QuoteSentTotal','QuoteSentAt','DealValue','TravelStatus','TravelFollowUpAt','TravelStatusAt','TravelStatusBy','TravelLostReason',
-  'TravelRoute','TravelTrips','NextTravelDate','ConversationID','ConversationId','CreatedVia','FcEnquiries'];
+  'TravelRoute','TravelTrips','NextTravelDate','ConversationID','ConversationId','CreatedVia','FcEnquiries','FcFares','EnquiryType','ServiceCategory','TravelRouteBy','LastAgentMsgAt','Tags','OptOut'];
 function leadQs(extra){
   const fields=leadCols.size?LEAD_FIELDS.filter(f=>leadCols.has(f)):null;
   const qs=new URLSearchParams({where:`(ClientId,eq,${clientId})`, ...extra});
@@ -258,14 +262,112 @@ function deriveEnquiry(l){
     adults:pax, children:0, infants:0, fare:Number(l.QuoteSentTotal||l.DealValue)||0, requirement:String(l.SpecialRequests||'').trim(),
     status, followUp:String(l.TravelFollowUpAt||'').slice(0,10), followTime:'', followNote:'', lostReason:String(l.TravelLostReason||''),
     statusLog:log, fares:l.QuoteSentTotal?[{at:l.QuoteSentAt||created,by:'',amount:Number(l.QuoteSentTotal)}]:[], sent:[]};
+  if(e.from==='?') e.from=''; if(e.to==='?') e.to='';
   e.sector=detectSector(e.to,l.Destination,route)||'';
+  e.category=catOf(l.EnquiryType)||catOf(l.ServiceCategory)||(e.from&&e.to?'Air Ticket':'');
+  // Everything here was read from the chat, so later messages may still update it.
+  e.auto={}; for(const k of ['category','from','to','depart','ret','sector']) if(e[k]) e.auto[k]=e[k];
   return e;
 }
+
+/* ═════════ AUTO-FILL: what the bot reads in the chat → the enquiry's fields ═════════
+   The Worker reads route, dates, category and the fares sent out of every message and keeps them on
+   the lead (TravelRoute, TravelTrips, EnquiryType, FcFares). They go into the open enquiry here, each
+   time a lead is read; e.auto remembers what was filled, so:
+     • an empty field is filled, and a field nobody has touched follows the newest message;
+     • what staff typed always wins, and a field staff cleared stays empty until something new comes. */
+function catOf(v){
+  const s=String(v||'').trim(); if(!s) return '';
+  if(CAT_ICON[s]) return s;
+  return /umra|hajj/i.test(s)?'Umrah / Hajj':/group/i.test(s)?'Group Booking':/package|holiday|tour/i.test(s)?'Holiday Package':/visa/i.test(s)?'Visa':/hotel|stay/i.test(s)?'Hotel Booking':/ticket|flight|\bair\b/i.test(s)?'Air Ticket':'';
+}
+function detectedOf(l,list){
+  const e=list[list.length-1], prev=list.slice(0,-1), out={};
+  const trips=(parseJSON(l.TravelTrips,[])||[]).filter(t=>t&&typeof t==='object');
+  const trip=trips.filter(t=>t.auto).pop()||trips[trips.length-1]||{};
+  const parts=r=>{ const [a,b]=String(r||'').split(/\s*(?:→|->|=>)\s*/); return [a,b].map(x=>{ x=String(x||'').trim(); return x==='?'?'':x; }); };
+  const byChat=String(l.TravelRouteBy||'')==='auto';
+  let [from,to]=parts(byChat?l.TravelRoute:(trip.route||l.TravelRoute));
+  if(!from&&!to) [from,to]=parts(l.TravelRoute);
+  let depart=trip.depart||l.NextTravelDate||'', ret=trip.ret||'';
+  if(prev.length){ // a returning customer: the last trip's route and date are not this enquiry's
+    const same=(a,b)=>cityOf(a).toLowerCase()===cityOf(b).toLowerCase();
+    if(depart&&(depart<todayStr()||prev.some(x=>x.depart===depart))) depart=ret='';
+    if(!depart&&prev.some(x=>same(x.from,from)&&same(x.to,to))) from=to='';
+  }
+  if(from&&to){ out.from=from; out.to=to; }
+  else if(to||(!prev.length&&l.Destination)) out.to=to||String(l.Destination).trim();
+  if(depart){ out.depart=String(depart).slice(0,10); if(ret) out.ret=String(ret).slice(0,10); }
+  out.category=catOf(l.EnquiryType)||(prev.length?'':catOf(l.ServiceCategory))||(out.from&&out.to?'Air Ticket':'');
+  // The lowest fare sent to the customer since this enquiry began.
+  const fares=(parseJSON(l.FcFares,[])||[]).filter(f=>Number(f?.amount)>0&&(!prev.length||String(f.at)>=String(e.createdAt||'')));
+  if(fares.length) out.fare=Math.min(...fares.map(f=>Number(f.amount)));
+  out.fares=fares;
+  return out;
+}
+function autoFill(l,list){
+  const e=list[list.length-1]; if(!e||isClosed(e.status)) return;
+  const d=detectedOf(l,list), a={...(e.auto||{})}, city=v=>cityOf(v).toLowerCase();
+  const free=k=>!e[k]?String(a[k]??'')!==String(d[k]??''):String(e[k])===String(a[k]??'');
+  const put=(k,v)=>{ e[k]=v; a[k]=v; };
+  if(d.from&&d.to){
+    if(free('from')&&free('to')){ put('from',d.from); put('to',d.to); }
+    else if(!e.from&&free('from')&&city(e.to)===city(d.to)) put('from',d.from);
+    else if(!e.to&&free('to')&&city(e.from)===city(d.from)) put('to',d.to);
+  }else if(d.to&&!e.to&&free('to')) put('to',d.to);
+  if(d.depart&&free('depart')&&(!d.ret||d.ret>=d.depart)){
+    const moved=e.depart!==d.depart; put('depart',d.depart);
+    if(d.ret&&free('ret')) put('ret',d.ret); else if(moved&&e.ret&&e.ret===a.ret) put('ret','');
+  }
+  if(d.category&&free('category')) put('category',d.category);
+  const sec=detectSector(e.to); if(sec&&free('sector')) put('sector',sec);
+  if(d.fare){
+    const known=new Set(e.fares.map(f=>String(f.at)));
+    if(free('fare')){ put('fare',d.fare); e.fares=[...e.fares,...d.fares.filter(f=>!known.has(String(f.at))).map(f=>({at:f.at,by:'auto',amount:Number(f.amount)}))].sort((x,y)=>String(x.at).localeCompare(String(y.at))).slice(-40); }
+  }
+  e.auto=a;
+  autoStatus(l,e,d);
+}
+// Status by itself, forwards only: New Enquiry → Contacted (a person replied) → Details Collected
+// (route and date known) → Fare Quoted (a fare was sent). Once someone sets the status by hand it
+// stays as they left it — except that a fare sent after that still moves it on to Fare Quoted.
+const manualStatus=e=>{ const x=e.statusLog[e.statusLog.length-1]; return x&&x.by&&x.by!=='auto'&&x.by!=='whatsapp'&&x.from?x:null; };
+function autoStatus(l,e,d){
+  const i=ST[e.status].i; if(i>=QUOTED_I) return;
+  const man=e.statusBy==='auto'?null:manualStatus(e);
+  const lastFare=d.fares.length?d.fares.map(f=>String(f.at)).sort().pop():'';
+  let to='', at='';
+  if(lastFare&&e.fare&&(!man||lastFare>String(man.at))){ to='quoted'; at=lastFare; }
+  else if(!man&&e.from&&e.to&&e.depart){ to='details'; at=l.LastCustomerMsgAt; }
+  else if(!man&&l.LastAgentMsgAt&&String(l.LastAgentMsgAt)>=String(e.createdAt||'')){ to='contacted'; at=l.LastAgentMsgAt; }
+  if(!to||ST[to].i<=i) return;
+  at=(parseDate(at||l.LastMsgAt||e.createdAt)||new Date()).toISOString();
+  e.statusLog=[...e.statusLog,{at,by:'auto',from:e.status,to,note:''}]; e.status=to; e.statusBy='auto';
+}
+
+/* ═════════ Personal & staff numbers: not customers ═════════
+   Marked on the lead (Tags "Personal"/"Staff", the same mark as the dashboard and Chats), listed in
+   CRM Settings, or a team member's own WhatsApp number: left out of every list, count and reminder. */
+const tail10=p=>String(p||'').replace(/\D/g,'').slice(-10);
+let _exKey='', _exSet=new Map();
+function excludedNumbers(){
+  const key=String(clientRecord?.flight_crm_config||'')+'|'+String(clientRecord?.team_whatsapp||'')+'|'+numbers.map(n=>n.phone).join();
+  if(key!==_exKey){ _exKey=key; _exSet=new Map();
+    const add=(p,why)=>{ const t=tail10(p); if(t.length>=8&&!_exSet.has(t)) _exSet.set(t,why); };
+    (Array.isArray(cfg().excluded)?cfg().excluded:[]).forEach(x=>add(x?.phone,'list'));
+    Object.values(parseJSON(clientRecord?.team_whatsapp,{})||{}).forEach(p=>add(p,'team'));
+    numbers.forEach(n=>add(n.phone,'own')); }
+  return _exSet;
+}
+const isTagged=l=>String(l.Tags||'').split(',').some(t=>/^(personal|staff)$/i.test(t.trim()));
+function excludedBy(l){ return isTagged(l)?'tag':(excludedNumbers().get(tail10(l.Phone))||''); }
 function enqsOf(l){
   if(l._enqs) return l._enqs;
   let list=parseJSON(l.FcEnquiries,null);
   if(!Array.isArray(list)||!list.length) list=[deriveEnquiry(l)];
-  list.forEach((e,i)=>{ e.seq=e.seq||i+1; e.statusLog=e.statusLog||[]; e.fares=e.fares||[]; e.sent=e.sent||[]; if(!ST[e.status]) e.status='new'; decorate(e,l); });
+  list.forEach((e,i)=>{ e.seq=e.seq||i+1; e.statusLog=e.statusLog||[]; e.fares=e.fares||[]; e.sent=e.sent||[]; if(!ST[e.status]) e.status='new'; });
+  autoFill(l,list);
+  list.forEach(e=>decorate(e,l));
   l._enqs=list;
   return list;
 }
@@ -279,7 +381,7 @@ function decorate(e,l){
   e.lastAt=[e.statusLog.map(x=>x.at).sort().pop(),e.createdAt].filter(Boolean).sort().pop()||'';
 }
 function active(l){ const a=enqsOf(l); return a[a.length-1]; }
-function allRows(){ const out=[]; for(const l of leads){ if(!visible(l)) continue; for(const e of enqsOf(l)) out.push({l,e}); } return out; }
+function allRows(excluded){ const out=[]; for(const l of leads){ if(!visible(l)||!!excludedBy(l)!==!!excluded) continue; for(const e of enqsOf(l)) out.push({l,e}); } return out; }
 function owner(l){ return String(l.Owner||'').trim().toLowerCase(); }
 
 /* ═════════ Periods ═════════ */
@@ -491,7 +593,7 @@ function wire(){
   });
   document.querySelectorAll('[data-period-for]').forEach(renderSeg);
   $('q').oninput=()=>{ filt.q=$('q').value.trim().toLowerCase(); leadsShown=60; if(page!=='leads'&&filt.q) go('leads'); else render(); };
-  ['fStatus','fStaff','fNumber'].forEach(id=>$(id).onchange=()=>{ filt[{fStatus:'status',fStaff:'staff',fNumber:'number'}[id]]=$(id).value; leadsShown=60; render(); });
+  ['fStatus','fStaff','fNumber','fCategory','fWho'].forEach(id=>$(id).onchange=()=>{ filt[{fStatus:'status',fStaff:'staff',fNumber:'number',fCategory:'category',fWho:'who'}[id]]=$(id).value; leadsShown=60; render(); });
   ['pSector','pStaff','pShowClosed','fuStaff'].forEach(id=>$(id).onchange=render);
   $('rFrom').onchange=$('rTo').onchange=render;
   $('btnMoreLeads').onclick=()=>{ leadsShown+=100; render(); };
@@ -529,6 +631,7 @@ function render(){
   else if(page==='followups') renderFollowups(rows);
   else if(page==='reports') renderReports(rows);
   else if(page==='settings') renderSettings();
+  sendInboxMap();
 }
 let _updReady=false;
 
@@ -618,11 +721,13 @@ function filteredRows(rows,{usePeriod=true}={}){
     if(filt.status&&(byEvent?!inRange(filt.status==='quoted'?e.quotedAt:e.bookedAt,rg):e.status!==filt.status)) return false;
     if(!matchStaff(l,filt.staff)) return false;
     if(filt.number&&String(l.InboxId||'')!==filt.number) return false;
-    if(filt.q){ const hay=[nameOf(l),l.Phone,leadCode(l,e),e.from,e.to,routeText(e),e.requirement,SECTOR_BY_KEY[e.sector]?.label].join(' ').toLowerCase(); if(!hay.includes(filt.q)&&!String(l.Phone||'').replace(/\D/g,'').includes(filt.q.replace(/\D/g,'')||'§')) return false; }
+    if(filt.category&&(filt.category==='__none'?e.category:e.category!==filt.category)) return false;
+    if(filt.q){ const hay=[nameOf(l),l.Phone,leadCode(l,e),e.from,e.to,routeText(e),e.requirement,SECTOR_BY_KEY[e.sector]?.label,e.category].join(' ').toLowerCase(); if(!hay.includes(filt.q)&&!String(l.Phone||'').replace(/\D/g,'').includes(filt.q.replace(/\D/g,'')||'§')) return false; }
     return true;
   }).sort((a,b)=>String(b.l.LastMsgAt||b.e.createdAt).localeCompare(String(a.l.LastMsgAt||a.e.createdAt)));
 }
 function renderLeads(rows){
+  const ex=allRows(true); if(filt.who==='ex') rows=ex;
   // sector cards: counts follow every filter except sector
   const sv=filt.sector; filt.sector='';
   const pre=filteredRows(rows); filt.sector=sv;
@@ -634,6 +739,8 @@ function renderLeads(rows){
   $('fStatus').innerHTML=`<option value="">All statuses</option>`+STATUSES.map(s=>`<option value="${s.key}" ${filt.status===s.key?'selected':''}>${s.icon} ${esc(s.label)}</option>`).join('');
   $('fStaff').innerHTML=staffOptions(filt.staff); $('fStaff').classList.toggle('hidden',!seesAll());
   $('fNumber').innerHTML=`<option value="">All numbers</option>`+numbers.map(n=>{ const i=numberInfo(n.inbox_id); return `<option value="${esc(i.id)}" ${filt.number===i.id?'selected':''}>📲 ${esc(i.label)}${i.phone?' · '+esc(i.phone):''}</option>`; }).join('');
+  $('fCategory').innerHTML=`<option value="">All categories</option>`+CATEGORIES.map(([c,i])=>`<option value="${esc(c)}" ${filt.category===c?'selected':''}>${i} ${esc(c)}</option>`).join('')+`<option value="__none" ${filt.category==='__none'?'selected':''}>Not set</option>`;
+  $('fWho').innerHTML=`<option value="">👥 Customers</option><option value="ex" ${filt.who==='ex'?'selected':''}>🚫 Personal / staff (${ex.length})</option>`;
   const list=filteredRows(rows);
   $('leadsCount').textContent=`${list.length} enquir${list.length===1?'y':'ies'}`;
   const show=list.slice(0,leadsShown);
@@ -644,17 +751,18 @@ function renderLeads(rows){
     <td><div class="cust"><div class="av">${esc(initials(nameOf(l)))}</div><div><b>${esc(nameOf(l))}</b><span class="muted small">${esc(phoneOf(l))}</span></div></div></td>
     <td>${numberBadge(l.InboxId)}<div class="muted small">${esc(fmtDate(e.createdAt))}</div></td>
     <td>${sectorTag(e.sector)}<div class="small" style="margin-top:3px">${esc(routeText(e))}</div></td>
+    <td class="small nowrap">${e.category?`${CAT_ICON[e.category]||'🗂️'} ${esc(e.category)}`:'<span class="muted">—</span>'}</td>
     <td class="nowrap small">${e.depart?'🛫 '+esc(fmtDate(e.depart)):'<span class="muted">—</span>'}${e.ret?'<br>🛬 '+esc(fmtDate(e.ret)):''}</td>
     <td class="num">${paxNum(e)||'—'}</td>
     <td class="num nowrap"><b>${money(e.fare)||'—'}</b></td>
     <td>${statusTag(e.status)}</td>
     <td>${fu(e)}</td>
     <td class="small">${esc(staffName(owner(l)))}</td>
-    <td class="small muted nowrap">${esc(ago(l.LastMsgAt||e.createdAt))}</td></tr>`).join(''):`<tr><td colspan="11"><div class="empty"><div class="e">🔍</div>No enquiries match these filters</div></td></tr>`;
+    <td class="small muted nowrap">${esc(ago(l.LastMsgAt||e.createdAt))}</td></tr>`).join(''):`<tr><td colspan="12"><div class="empty"><div class="e">🔍</div>No enquiries match these filters</div></td></tr>`;
   $('leadsCards').innerHTML=show.length?show.map(({l,e})=>`<div class="lcard" data-open="${l.Id}" data-enq="${esc(e.id)}">
     <div class="top"><div class="av">${esc(initials(nameOf(l)))}</div><div style="flex:1;min-width:0"><b>${esc(nameOf(l))}</b><div class="muted small">${esc(leadCode(l,e))} · ${esc(phoneOf(l))}</div></div><span class="muted small">${esc(ago(l.LastMsgAt||e.createdAt))}</span></div>
     <div class="route">${SECTOR_BY_KEY[e.sector]?.flag||'🌐'} ${esc(routeText(e)||'Route not collected yet')}${e.fare?` · <b>${money(e.fare)}</b>`:''}</div>
-    <div class="meta">${statusTag(e.status)} ${numberBadge(l.InboxId)} ${e.depart?`<span class="tag gray">🛫 ${esc(fmtDate(e.depart))}</span>`:''} ${fuState(e)?fu(e):''}</div></div>`).join(''):'<div class="empty"><div class="e">🔍</div>No enquiries match these filters</div>';
+    <div class="meta">${statusTag(e.status)} ${e.category?`<span class="tag gray">${CAT_ICON[e.category]||''} ${esc(e.category)}</span>`:''} ${numberBadge(l.InboxId)} ${e.depart?`<span class="tag gray">🛫 ${esc(fmtDate(e.depart))}</span>`:''} ${fuState(e)?fu(e):''}</div></div>`).join(''):'<div class="empty"><div class="e">🔍</div>No enquiries match these filters</div>';
 }
 
 /* ── Pipeline ── */
@@ -761,9 +869,9 @@ function downloadCsv(name,rows){
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name.replace(/[^\w.-]+/g,'-')+'.csv'; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },500);
 }
 function exportLeads(){
-  const list=filteredRows(allRows());
-  downloadCsv('leads-'+todayStr(),[['Lead ID','Customer','WhatsApp','Source number','Enquiry date','Staff','Sector','From','To','Travel date','Return date','Passengers','Quoted amount','Requirement','Status','Next follow-up','Follow-up note','Lost reason','Last message'],
-    ...list.map(({l,e})=>[leadCode(l,e),nameOf(l),phoneOf(l),numberInfo(l.InboxId)?.label||'',fmtDT(e.createdAt),staffName(owner(l)),SECTOR_BY_KEY[e.sector]?.label||'',e.from,e.to,e.depart,e.ret,paxText(e),e.fare||'',e.requirement,ST[e.status].label,e.followUp,e.followNote,e.lostReason,fmtDT(l.LastMsgAt)])]);
+  const list=filteredRows(allRows(filt.who==='ex'));
+  downloadCsv('leads-'+todayStr(),[['Lead ID','Customer','WhatsApp','Source number','Enquiry date','Staff','Category','Sector','From','To','Travel date','Return date','Passengers','Quoted amount','Requirement','Status','Next follow-up','Follow-up note','Lost reason','Last message'],
+    ...list.map(({l,e})=>[leadCode(l,e),nameOf(l),phoneOf(l),numberInfo(l.InboxId)?.label||'',fmtDT(e.createdAt),staffName(owner(l)),e.category||'',SECTOR_BY_KEY[e.sector]?.label||'',e.from,e.to,e.depart,e.ret,paxText(e),e.fare||'',e.requirement,ST[e.status].label,e.followUp,e.followNote,e.lostReason,fmtDT(l.LastMsgAt)])]);
 }
 function exportFollowups(){
   const list=allRows().filter(r=>!isClosed(r.e.status)&&r.e.followUp).sort((a,b)=>a.e.followUp<b.e.followUp?-1:1);
@@ -781,16 +889,21 @@ function renderSettings(){
   const c=cfg();
   $('sPrefix').value=c.prefix||prefix(); $('sTitle').value=c.title||''; $('sCurrency').value=c.currency||'INR';
   $('sLost').value=(c.lost&&c.lost.length?c.lost:DEFAULT_LOST).join('\n');
+  $('sExcluded').value=(Array.isArray(c.excluded)?c.excluded:[]).map(x=>[x.phone,x.name].filter(Boolean).join(', ')).join('\n');
   $('sFuDays').value=String(c.fuDays||1); $('sFuTime').value=c.fuTime||'10:00';
   $('sNumbers').innerHTML=numbers.length?`<div class="tbl-wrap"><table><thead><tr><th>WhatsApp number</th><th>Label shown in the CRM</th><th>Handled by</th></tr></thead><tbody>${numbers.map(n=>{ const i=numberInfo(n.inbox_id);
     return `<tr><td>${numberBadge(i.id)}<div class="muted small">${esc(n.phone||n.name||'Inbox '+i.id)}</div></td><td><input class="pill" data-numlabel="${esc(i.id)}" value="${esc(c.numbers?.[i.id]?.label||'')}" placeholder="Number ${i.idx+1}"></td><td>${i.staff?esc(staffName(i.staff)):'<span class="tag amber">Not assigned</span>'}</td></tr>`; }).join('')}</tbody></table></div>`:'<div class="empty">No WhatsApp numbers connected yet.</div>';
+}
+// One number per line, with an optional name: "+91 98000 11111, Driver Salim".
+function readExcluded(){
+  return $('sExcluded').value.split('\n').map(s=>{ const m=/^[^\d+]*(\+?[\d\s()-]{8,})[\s,;:-]*(.*)$/.exec(s.trim()); if(!m) return null; const phone=m[1].replace(/\D/g,''); return phone.length>=8?{phone,name:m[2].trim().slice(0,40)}:null; }).filter(Boolean).slice(0,300);
 }
 async function saveSettings(){
   const btns=[$('btnSaveSettings'),$('btnSaveNumbers')]; btns.forEach(b=>b.disabled=true);
   try{
     const nums={}; document.querySelectorAll('[data-numlabel]').forEach(i=>{ const v=i.value.trim(); if(v) nums[i.dataset.numlabel]={label:v.slice(0,30)}; });
     const next={...cfg(), prefix:$('sPrefix').value.trim().toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,5), title:$('sTitle').value.trim().slice(0,40), currency:$('sCurrency').value,
-      lost:$('sLost').value.split('\n').map(s=>s.trim()).filter(Boolean).slice(0,20), fuDays:Number($('sFuDays').value)||1, fuTime:$('sFuTime').value||'10:00', numbers:nums};
+      lost:$('sLost').value.split('\n').map(s=>s.trim()).filter(Boolean).slice(0,20), fuDays:Number($('sFuDays').value)||1, fuTime:$('sFuTime').value||'10:00', numbers:nums, excluded:readExcluded()};
     try{ const m=await ncGet(`${NC}/api/v2/meta/tables/${CLIENTS_TABLE}`); if(!(m.columns||[]).some(c=>c.title==='flight_crm_config')) await ncPost(`${NC}/api/v2/meta/tables/${CLIENTS_TABLE}/columns`,{column_name:'flight_crm_config',title:'flight_crm_config',uidt:'LongText'}); }catch(e){}
     const val=JSON.stringify(next);
     await ncPatch(`${NC}/api/v2/tables/${CLIENTS_TABLE}/records`,{Id:Number(clientId),flight_crm_config:val});
@@ -803,13 +916,16 @@ async function saveSettings(){
 }
 
 /* ═════════ Lead drawer ═════════ */
+// The form's copy, and the values it started from: only what was changed in the form is saved, so a
+// field the chat fills meanwhile is not put back.
+function draftOf(e){ return {draft:JSON.parse(JSON.stringify(e)), base:JSON.parse(JSON.stringify(e))}; }
 function findLead(id){ return leads.find(l=>Number(l.Id)===Number(id)); }
 function openLead(id,enqId,opts={}){
   const l=findLead(id); if(!l) return;
   if(dr?.dirty&&Number(dr.leadId)!==Number(id)&&!confirm('Discard unsaved changes?')) return;
   const list=enqsOf(l);
   let idx=list.findIndex(e=>e.id===enqId); if(idx<0) idx=list.length-1;
-  dr={leadId:l.Id, idx, draft:JSON.parse(JSON.stringify(list[idx])), owner:owner(l), name:l.Name||'', dirty:false, pane:dr&&Number(dr.leadId)===Number(id)?dr.pane:'details', thread:null};
+  dr={leadId:l.Id, idx, ...draftOf(list[idx]), owner:owner(l), name:l.Name||'', dirty:false, pane:dr&&Number(dr.leadId)===Number(id)?dr.pane:'details', thread:null};
   $('drawer').classList.add('show'); $('drawerBg').classList.add('show'); $('drawer').setAttribute('aria-hidden','false');
   renderDrawer();
   setPane(dr.pane);
@@ -821,9 +937,9 @@ function openLead(id,enqId,opts={}){
 // member changed it since the list loaded.
 async function fetchFresh(l){
   const f=await ncGet(`${NC}/api/v2/tables/${LEADS_TABLE}/records/${l.Id}`);
-  const changed=String(f.FcEnquiries||'')!==String(l.FcEnquiries||'')||String(f.Owner||'')!==String(l.Owner||'')||(!l.FcEnquiries&&!l._full&&!!f.TravelStatusLog);
+  const changed=['TravelRoute','TravelTrips','NextTravelDate','EnquiryType','FcFares','LastAgentMsgAt','Tags'].some(k=>String(f[k]||'')!==String(l[k]||''))||String(f.FcEnquiries||'')!==String(l.FcEnquiries||'')||String(f.Owner||'')!==String(l.Owner||'')||(!l.FcEnquiries&&!l._full&&!!f.TravelStatusLog);
   Object.assign(l,f); l._full=true; delete l._audit;
-  if(changed){ delete l._enqs; delete l._audit; if(dr&&Number(dr.leadId)===Number(l.Id)&&!dr.dirty){ const list=enqsOf(l); dr.idx=Math.min(dr.idx,list.length-1); dr.draft=JSON.parse(JSON.stringify(list[dr.idx])); dr.owner=owner(l); renderDrawer(); setPane(dr.pane); } render(); }
+  if(changed){ delete l._enqs; delete l._audit; if(dr&&Number(dr.leadId)===Number(l.Id)&&!dr.dirty){ const list=enqsOf(l); dr.idx=Math.min(dr.idx,list.length-1); Object.assign(dr,draftOf(list[dr.idx])); dr.owner=owner(l); renderDrawer(); setPane(dr.pane); } render(); }
   else if(dr&&Number(dr.leadId)===Number(l.Id)&&dr.pane==='history') renderHistory();
 }
 function closeDrawer(){
@@ -839,10 +955,12 @@ function setPane(p){
   if(p==='history') renderHistory();
 }
 function markDirty(){ if(!dr) return; dr.dirty=true; $('drMsg').textContent='Unsaved changes'; }
+// ‹ › on a row wider than its box (hscroll.js).
+const scrollRow=el=>{ if(window.LVHScroll) LVHScroll(el); };
 function renderDrawer(){
   const l=findLead(dr.leadId); const list=enqsOf(l); const e=dr.draft;
   const prior=list.filter(x=>x.status==='booked').length;
-  $('drTop').innerHTML=`<div class="av">${esc(initials(nameOf(l)))}</div><div style="min-width:0"><h2>${esc(nameOf(l))}</h2><div class="meta"><span class="tag gray mono">${esc(leadCode(l,e))}</span><span class="tag gray">📞 ${esc(phoneOf(l))}</span>${numberBadge(l.InboxId)}${list.length>1?`<span class="tag violet">🔁 Returning customer · ${list.length} enquiries</span>`:''}${prior?`<span class="tag green">🎫 Booked ${prior}× before</span>`:''}</div></div>
+  $('drTop').innerHTML=`<div class="av">${esc(initials(nameOf(l)))}</div><div style="min-width:0"><h2>${esc(nameOf(l))}</h2><div class="meta"><span class="tag gray mono">${esc(leadCode(l,e))}</span><span class="tag gray">📞 ${esc(phoneOf(l))}</span>${numberBadge(l.InboxId)}${excludedBy(l)?'<span class="tag red">🚫 Personal / staff — not a customer</span>':''}${list.length>1?`<span class="tag violet">🔁 Returning customer · ${list.length} enquiries</span>`:''}${prior?`<span class="tag green">🎫 Booked ${prior}× before</span>`:''}</div></div>
     <div style="margin-left:auto;display:flex;gap:6px"><button class="dr-close" id="drX">✕</button></div>`;
   $('drX').onclick=closeDrawer;
   const acts=[
@@ -851,12 +969,14 @@ function renderDrawer(){
     moduleOn('quotes')?`<button class="btn" data-act="quote">🗺️ New quote / itinerary</button>`:'',
     moduleOn('live')?`<button class="btn" data-act="live">🔴 Search live fares</button>`:'',
     moduleOn('travellers')?`<button class="btn" data-act="travellers">🧳 Travellers</button>`:'',
+    canWrite()?`<button class="btn" data-act="exclude">${excludedBy(l)?'👥 Back to customers':'🚫 Personal / staff number'}</button>`:'',
   ].filter(Boolean).join('');
   let box=$('drActs'); if(!box){ box=document.createElement('div'); box.id='drActs'; box.className='dr-acts'; $('drTop').after(box); }
   box.innerHTML=acts; box.classList.toggle('hidden',!acts);
   box.onclick=ev=>{ const b=ev.target.closest('[data-act]'); if(!b) return; leadAction(l,b.dataset.act); };
   $('enqBar').innerHTML=list.map((x,i)=>`<button class="${i===dr.idx?'active':''}" data-i="${i}">${SECTOR_BY_KEY[x.sector]?.flag||'✈️'} #${x.seq} ${esc(routeText(x)||'Enquiry')} · ${ST[x.status].icon}</button>`).join('')+(canWrite()?'<button data-new="1">＋ New enquiry</button>':'');
-  $('enqBar').onclick=ev=>{ const b=ev.target.closest('button'); if(!b) return; if(b.dataset.new) return newEnquiryFor(l); const i=Number(b.dataset.i); if(i===dr.idx) return; if(dr.dirty&&!confirm('Discard unsaved changes?')) return; dr.idx=i; dr.draft=JSON.parse(JSON.stringify(list[i])); dr.dirty=false; renderDrawer(); setPane(dr.pane); };
+  $('enqBar').onclick=ev=>{ const b=ev.target.closest('button'); if(!b) return; if(b.dataset.new) return newEnquiryFor(l); const i=Number(b.dataset.i); if(i===dr.idx) return; if(dr.dirty&&!confirm('Discard unsaved changes?')) return; dr.idx=i; Object.assign(dr,draftOf(list[i])); dr.dirty=false; renderDrawer(); setPane(dr.pane); };
+  scrollRow($('enqBar')); $('enqBar').querySelector('.active')?.scrollIntoView({block:'nearest',inline:'nearest'});
   renderDetails();
   $('drMsg').textContent=e.derived?'Read from the chat — save to keep it in the CRM':'';
   $('btnDrSave').disabled=!canWrite();
@@ -873,6 +993,7 @@ function renderDetails(){
         <div class="field"><label>Status</label><select id="dStatus" ${ro}>${STATUSES.map(s=>`<option value="${s.key}" ${s.key===e.status?'selected':''}>${s.icon} ${esc(s.label)}</option>`).join('')}</select></div>
         <div class="field"><label>Assigned staff</label><select id="dOwner" ${ro} ${seesAll()||!dr.owner||dr.owner===myEmail?'':'disabled'}>${team().map(m=>`<option value="${esc(m.email)}" ${dr.owner===m.email?'selected':''}>${esc(m.name)}</option>`).join('')}<option value="" ${!dr.owner?'selected':''}>Unassigned</option></select></div>
       </div>
+      <div class="muted small" id="stBy" style="margin-top:6px">${statusByText(e)}</div>
       <div class="grid3" style="margin-top:12px" id="fuBox">
         <div class="field"><label>Next follow-up</label><input type="date" id="dFu" value="${esc(e.followUp||'')}" ${ro}></div>
         <div class="field"><label>Time</label><input type="time" id="dFuTime" value="${esc(e.followTime||cfg().fuTime||'10:00')}" ${ro}></div>
@@ -884,12 +1005,13 @@ function renderDetails(){
     </div>
     <div class="card" style="padding:14px">
       <div class="card-h" style="margin-bottom:10px"><h3>✈️ Travel details</h3><span class="sub">Enquiry date: ${esc(fmtDT(e.createdAt)||'—')}</span></div>
-      <div class="field" style="margin-bottom:12px"><label>Customer name</label><input id="dName" value="${esc(dr.name)}" ${ro}></div>
+      <div class="grid2" style="margin-bottom:12px"><div class="field"><label>Customer name</label><input id="dName" value="${esc(dr.name)}" ${ro}></div>
+        <div class="field"><label>Category ${autoMark(e,'category')}</label><select id="dCat" ${ro}><option value="">Not set</option>${CATEGORIES.map(([c,i])=>`<option value="${esc(c)}" ${e.category===c?'selected':''}>${i} ${esc(c)}</option>`).join('')}${e.category&&!CAT_ICON[e.category]?`<option selected>${esc(e.category)}</option>`:''}</select></div></div>
       <div class="field" style="margin-bottom:12px"><label>Sector category</label><div class="sector-pick" id="dSector">${SECTORS.map(s=>`<button class="${e.sector===s.key?'active':''}" data-sec="${s.key}" ${ro}>${s.flag} ${esc(s.label)}</button>`).join('')}</div></div>
       <div class="grid2">
-        <div class="field"><label>From</label><input id="dFrom" list="airports" value="${esc(e.from||'')}" placeholder="Kozhikode (CCJ)" ${ro}></div>
-        <div class="field"><label>To</label><input id="dTo" list="airports" value="${esc(e.to||'')}" placeholder="Jeddah (JED)" ${ro}></div>
-        <div class="field"><label>Travel date</label><input type="date" id="dDepart" value="${esc(e.depart||'')}" ${ro}></div>
+        <div class="field"><label>Travel From ${autoMark(e,'from')}</label><input id="dFrom" list="airports" value="${esc(e.from||'')}" placeholder="Kozhikode (CCJ)" ${ro}></div>
+        <div class="field"><label>Travel To ${autoMark(e,'to')}</label><input id="dTo" list="airports" value="${esc(e.to||'')}" placeholder="Jeddah (JED)" ${ro}></div>
+        <div class="field"><label>Travel date ${autoMark(e,'depart')}</label><input type="date" id="dDepart" value="${esc(e.depart||'')}" ${ro}></div>
         <div class="field"><label>Return date <span class="muted">(blank = one way)</span></label><input type="date" id="dRet" value="${esc(e.ret||'')}" ${ro}></div>
       </div>
       <div class="grid3" style="margin-top:12px">
@@ -898,17 +1020,27 @@ function renderDetails(){
         <div class="field"><label>Infants</label><input type="number" min="0" id="dIn" value="${esc(e.infants||'')}" ${ro}></div>
       </div>
       <div class="grid2" style="margin-top:12px">
-        <div class="field"><label>Quoted amount (${esc(currency())})</label><input type="number" min="0" step="1" id="dFare" value="${esc(e.fare||'')}" placeholder="18500" ${ro}></div>
+        <div class="field"><label>Quoted amount (${esc(currency())}) ${autoMark(e,'fare')}</label><input type="number" min="0" step="1" id="dFare" value="${esc(e.fare||'')}" placeholder="18500" ${ro}></div>
         <div class="field"><label>WhatsApp source</label><input readonly value="${esc(numberInfo(l.InboxId)?`${numberInfo(l.InboxId).label} ${numberInfo(l.InboxId).phone}`:'—')}"></div>
       </div>
       <div class="field" style="margin-top:12px"><label>Customer requirement</label><textarea id="dReq" placeholder="Airline preference, baggage, timing, budget…" ${ro}>${esc(e.requirement||'')}</textarea></div>
     </div>`;
   const P=$('pane-details');
+  scrollRow(P.querySelector('.stepper'));
+  if($('stAuto')) $('stAuto').onclick=async()=>{ const id=dr.draft.id; try{ await persist(l,{enqId:id,draft:{...dr.base,_autoStatus:true},base:dr.base}); toast('The status follows the chat again','ok'); if(dr&&Number(dr.leadId)===Number(l.Id)){ dr.dirty=false; openLead(l.Id,id); } render(); }catch(err){ toast(err.message,'err'); } };
   P.oninput=ev=>{ readForm(ev.target,false); markDirty(); };
   P.onchange=ev=>{ readForm(ev.target,true); markDirty(); };
   P.querySelectorAll('[data-st]').forEach(b=>b.onclick=()=>{ $('dStatus').value=b.dataset.st; readForm($('dStatus'),true); markDirty(); });
   P.querySelectorAll('[data-sec]').forEach(b=>b.onclick=()=>{ dr.draft.sector=b.dataset.sec; P.querySelectorAll('[data-sec]').forEach(x=>x.classList.toggle('active',x===b)); markDirty(); });
   P.querySelectorAll('[data-fu]').forEach(b=>b.onclick=()=>{ $('dFu').value=addDays(todayStr(),Number(b.dataset.fu)); readForm($('dFu'),true); markDirty(); });
+}
+// "auto" beside a field the chat filled; gone as soon as someone types their own value.
+function autoMark(e,k){ return e[k]&&e.auto&&String(e.auto[k]??'')===String(e[k])?`<span class="auto" title="${k==='fare'?'Lowest fare sent to the customer':'Read from the chat'} — type to change it">✨ auto</span>`:''; }
+function statusByText(e){
+  if(isClosed(e.status)) return '';
+  const man=e.status===dr.base.status?(e.statusBy==='auto'?null:manualStatus(e)):{by:myEmail};
+  if(man) return `✋ Set by ${esc(staffName(man.by))} — it stays until changed.${canWrite()?' <button type="button" class="lnk" id="stAuto">Set automatically</button>':''}`;
+  return '✨ Set automatically from the chat — choose another status to change it.';
 }
 // Re-render after a status click without losing typed values.
 function renderDetailsKeep(){ const y=$('pane-details').parentElement.scrollTop; renderDetails(); $('pane-details').parentElement.scrollTop=y; }
@@ -917,6 +1049,7 @@ function readForm(t,committed){
   e.status=v('dStatus'); dr.owner=v('dOwner')??dr.owner; dr.name=v('dName')??dr.name;
   e.followUp=v('dFu')||''; e.followTime=v('dFuTime')||''; e.followNote=v('dFuNote')||'';
   e.lostReason=v('dLost')||''; e.bookingRef=v('dPnr')||'';
+  e.category=v('dCat')||'';
   e.from=v('dFrom')||''; e.to=v('dTo')||''; e.depart=v('dDepart')||''; e.ret=v('dRet')||'';
   e.adults=Number(v('dAd'))||0; e.children=Number(v('dCh'))||0; e.infants=Number(v('dIn'))||0;
   e.fare=Number(v('dFare'))||0; e.requirement=v('dReq')||'';
@@ -939,11 +1072,11 @@ async function saveDrawer(){
   const btn=$('btnDrSave'); btn.disabled=true; $('drMsg').textContent='Saving…';
   try{
     const l=findLead(dr.leadId);
-    await persist(l,{enqId:e.id, draft:e, owner:dr.owner, name:dr.name});
+    await persist(l,{enqId:e.id, draft:e, base:dr.base, owner:dr.owner, name:dr.name});
     dr.dirty=false;
     if(!visible(l)){ toast(`Handed over to ${staffName(owner(l))}`,'ok'); closeDrawer(); render(); return; }
     const list=enqsOf(l); dr.idx=Math.max(0,list.findIndex(x=>x.id===e.id)); if(dr.idx<0) dr.idx=list.length-1;
-    dr.draft=JSON.parse(JSON.stringify(list[dr.idx])); dr.owner=owner(l); dr.name=l.Name||'';
+    Object.assign(dr,draftOf(list[dr.idx])); dr.owner=owner(l); dr.name=l.Name||'';
     renderDrawer(); setPane(dr.pane);
     toast('Saved','ok'); render();
   }catch(err){ $('drMsg').textContent=''; toast('Could not save: '+err.message,'err'); }
@@ -952,7 +1085,7 @@ async function saveDrawer(){
 
 /* ═════════ Save: enquiries + audit + mirrors ═════════ */
 const AUDIT_MAX=300, LOG_MAX=200;
-const FIELD_LABELS={sector:'Sector',from:'From',to:'To',depart:'Travel date',ret:'Return date',adults:'Adults',children:'Children',infants:'Infants',fare:'Quoted amount',requirement:'Requirement',followUp:'Next follow-up',followNote:'Follow-up note',lostReason:'Lost reason',bookingRef:'PNR'};
+const FIELD_LABELS={category:'Category',sector:'Sector',from:'Travel From',to:'Travel To',depart:'Travel date',ret:'Return date',adults:'Adults',children:'Children',infants:'Infants',fare:'Quoted amount',requirement:'Requirement',followUp:'Next follow-up',followNote:'Follow-up note',lostReason:'Lost reason',bookingRef:'PNR'};
 function showVal(k,v){ if(k==='fare') return money(v)||'—'; if(k==='sector') return SECTOR_BY_KEY[v]?.label||'—'; if(['depart','ret','followUp'].includes(k)) return v?fmtDate(v,{year:true}):'—'; return v===''||v==null||v===0?'—':String(v).slice(0,60); }
 /* persist(lead, change) — re-reads the lead, applies the change to the enquiry it names (or adds a
    new one), writes FcEnquiries + FcAudit + the dashboard's mirror columns in one PATCH.
@@ -969,25 +1102,33 @@ async function persist(l,ch){
   let idx;
   if(ch.newEnquiry){
     const seq=Math.max(0,...list.map(x=>x.seq||0))+1;
-    const n={id:uid(),seq,createdAt:at,createdBy:by,sector:'',from:'',to:'',depart:'',ret:'',adults:0,children:0,infants:0,fare:0,requirement:'',status:'new',followUp:'',followTime:'',followNote:'',lostReason:'',bookingRef:'',statusLog:[{at,by,from:'',to:'new',note:ch.auditNote||'New enquiry'}],fares:[],sent:[],...ch.newEnquiry};
+    const n={id:uid(),seq,createdAt:at,createdBy:by,category:'',sector:'',from:'',to:'',depart:'',ret:'',adults:0,children:0,infants:0,fare:0,requirement:'',status:'new',followUp:'',followTime:'',followNote:'',lostReason:'',bookingRef:'',statusLog:[{at,by,from:'',to:'new',note:ch.auditNote||'New enquiry'}],fares:[],sent:[],...ch.newEnquiry};
     list.push(n); idx=list.length-1;
     add('enquiry',`New enquiry #${seq}${ch.auditNote?' — '+ch.auditNote:''}`,n.id);
   }else{
     idx=list.findIndex(x=>x.id===ch.enqId||(String(ch.enqId).startsWith('d')&&list.length===1));
     if(idx<0) throw new Error('This enquiry was changed by someone else — reopen the lead');
-    const cur=list[idx], d=ch.draft, code=leadCode(l,cur);
+    const cur=list[idx], d=ch.draft, code=leadCode(l,cur), det=idx===list.length-1?detectedOf(tmp,list):{};
     for(const k of Object.keys(FIELD_LABELS)){
       const a=cur[k]??'', b=d[k]??'';
+      // Not touched in the form: whatever the lead holds now stays.
+      if(ch.base&&String(ch.base[k]??'')===String(b)) continue;
       if(String(a)!==String(b)){
+        if(!b&&det[k]) cur.auto={...cur.auto,[k]:det[k]};      // cleared by hand: not filled again with the same
         if(k==='fare'&&Number(b)>0){ cur.fares=[...(cur.fares||[]),{at,by,amount:Number(b),note:d._fareNote||''}]; add('fare',`${code}: Quoted amount ${showVal(k,a)} → ${showVal(k,b)}`,cur.id); }
         else if(!['followTime'].includes(k)) add('edit',`${code}: ${FIELD_LABELS[k]} ${showVal(k,a)} → ${showVal(k,b)}`,cur.id);
         cur[k]=b;
       }
     }
-    cur.followTime=d.followTime||'';
+    if(!ch.base||String(ch.base.followTime||'')!==String(d.followTime||'')) cur.followTime=d.followTime||'';
     if(d.sent&&d.sent.length>(cur.sent||[]).length) cur.sent=d.sent;
     if(d.remindedOn) cur.remindedOn=d.remindedOn;
-    if(d.status!==cur.status){
+    if(d._autoStatus){ // back to automatic: worked out again from what the chat holds
+      const was=cur.status, log=cur.statusLog||[]; cur.status='new'; cur.statusBy='auto'; if(det.fares) autoStatus(tmp,cur,det);
+      cur.statusLog=was===cur.status?log:[...log,{at,by:'auto',from:was,to:cur.status,note:'Set automatically'}];
+    }
+    if(d.status!==cur.status&&!(ch.base&&ch.base.status===d.status)){
+      cur.statusBy=by==='auto'?'auto':'';
       cur.statusLog=[...(cur.statusLog||[]),{at,by,from:cur.status,to:d.status,note:d.status==='lost'?d.lostReason:d.status==='followup'?d.followNote:''}].slice(-LOG_MAX);
       add('status',`${code}: ${ST[cur.status].label} → ${ST[d.status].label}${d.status==='lost'&&d.lostReason?' ('+d.lostReason+')':''}`,cur.id);
       cur.status=d.status;
@@ -1024,7 +1165,12 @@ function mirrorPatch(l,list,at,by){
   }
   out.TravelFollowUpAt=!isClosed(e.status)&&e.followUp?e.followUp:'';
   if(e.status==='lost') out.TravelLostReason=e.lostReason||'';
-  const rt=routeText(e); if(rt) out.TravelRoute=rt;
+  // Route: written once both ends are known. 'auto' lets the next message update it; a route typed by
+  // staff is theirs. A new enquiry with no route yet hands the field back to the chat.
+  const rt=e.from&&e.to?routeText(e):'';
+  if(rt&&rt!==String(l.TravelRoute||'')) out.TravelRoute=rt;
+  if(rt||list.length>1){ const auto=!rt||(e.auto&&e.auto.from===e.from&&e.auto.to===e.to); if(auto!==(String(l.TravelRouteBy||'')==='auto')) out.TravelRouteBy=auto?'auto':'staff'; }
+  if(e.category!==undefined&&String(e.category||'')!==String(l.EnquiryType||'')) out.EnquiryType=e.category||'';
   if(e.depart) out.NextTravelDate=e.depart;
   if(e.fare) out.DealValue=Number(e.fare);
   const pax=paxNum(e); if(pax) out.PaxCount=`${pax} (${e.adults||0}A${e.children?' '+e.children+'C':''}${e.infants?' '+e.infants+'I':''})`;
@@ -1051,13 +1197,13 @@ async function quickStatus(leadId,enqId,status){
   const d=JSON.parse(JSON.stringify(e)); d.status=status;
   if(status==='lost'||(status==='followup'&&!d.followUp)){ openLead(leadId,enqId); dr.draft.status=status; if(status==='followup') dr.draft.followUp=addDays(todayStr(),Number(cfg().fuDays)||1); dr.dirty=true; renderDetails(); toast(status==='lost'?'Choose the lost reason, then Save':'Check the follow-up date, then Save'); return; }
   if(status==='quoted'&&!d.followUp) d.followUp=addDays(todayStr(),Number(cfg().fuDays)||1);
-  try{ await persist(l,{enqId,draft:d}); toast(`${nameOf(l)} → ${ST[status].label}`,'ok'); }catch(err){ toast('Could not move: '+err.message,'err'); }
+  try{ await persist(l,{enqId,draft:d,base:e}); toast(`${nameOf(l)} → ${ST[status].label}`,'ok'); }catch(err){ toast('Could not move: '+err.message,'err'); }
   render();
 }
 async function snooze(leadId,enqId,days){
   const l=findLead(leadId); const e=l&&enqsOf(l).find(x=>x.id===enqId); if(!e) return;
   const d=JSON.parse(JSON.stringify(e)); d.followUp=addDays(todayStr(),days); if(d.status!=='followup'&&ST[d.status].i<=ST.followup.i) d.status='followup';
-  try{ await persist(l,{enqId,draft:d}); toast(`Follow-up moved to ${fmtDate(d.followUp)}`,'ok'); }catch(err){ toast(err.message,'err'); }
+  try{ await persist(l,{enqId,draft:d,base:e}); toast(`Follow-up moved to ${fmtDate(d.followUp)}`,'ok'); }catch(err){ toast(err.message,'err'); }
   render();
 }
 async function newEnquiryFor(l,extra={},note){
@@ -1154,16 +1300,18 @@ async function sendMsg(){
     let conv=l.ConversationID||l.ConversationId||'';
     if(!conv){ const r=await api(WORKER+'/chat/resolve-conv',{method:'POST',body:JSON.stringify({lead_id:Number(l.Id)})}).catch(()=>null); conv=r?.conv_id||''; }
     await api(WORKER+'/chat/send',{method:'POST',body:JSON.stringify({conv_id:conv,lead_id:Number(l.Id),text,...(l.InboxId?{inbox_id:l.InboxId}:{})})});
-    pending._pending=false; box.value=''; box.dataset.kind=''; box.oninput();
+    const minFare=Number(box.dataset.minFare)||0;
+    pending._pending=false; box.value=''; box.dataset.kind=''; box.dataset.minFare=''; box.oninput();
     // A fare / options message is part of the lead record: logged, and the enquiry moves to Fare Quoted.
     if(kind==='fare'||kind==='options'){
       const e=enqsOf(l)[dr.idx]; const d=JSON.parse(JSON.stringify(dr.dirty?dr.draft:e));
       d.sent=[...(e.sent||[]),{at:new Date().toISOString(),by:myEmail,kind,text:text.slice(0,600)}];
-      const min=Number(box.dataset.minFare)||0; if(kind==='options'&&min&&!d.fare) d.fare=min;
+      const min=minFare; if(kind==='options'&&min&&!d.fare) d.fare=min;
+      const base=dr.dirty?dr.base:e;
       if(ST[d.status].i<QUOTED_I) d.status='quoted';
       if(!d.followUp) d.followUp=addDays(todayStr(),Number(cfg().fuDays)||1);
-      await persist(l,{enqId:e.id,draft:d}).catch(()=>{});
-      if(!dr.dirty){ dr.draft=JSON.parse(JSON.stringify(enqsOf(l).find(x=>x.id===e.id)||d)); renderDrawer(); }
+      await persist(l,{enqId:e.id,draft:d,base}).catch(()=>{});
+      if(!dr.dirty){ Object.assign(dr,draftOf(enqsOf(l).find(x=>x.id===e.id)||d)); renderDrawer(); }
       render();
     }
     toast('Sent on WhatsApp','ok'); drawThread();
@@ -1194,7 +1342,7 @@ function renderHistory(){
     <div class="row">
       <div class="card" style="padding:14px"><div class="card-h"><h3>📌 Status history — ${esc(leadCode(l,e))}</h3></div>
         ${e.statusLog.length?`<div class="tl">${e.statusLog.slice().reverse().map(x=>`<div class="tl-i"><div class="d">${x.from&&ST[x.from]?esc(ST[x.from].label)+' → ':''}<b>${esc(ST[x.to]?.label||x.to)}</b>${x.note?` <span class="muted">— ${esc(x.note)}</span>`:''}</div><div class="w">${esc(fmtDT(x.at))} · ${esc(x.by==='auto'?'Automatic':staffName(x.by))}</div></div>`).join('')}</div>`:'<div class="muted small">No status changes yet</div>'}
-        ${(e.fares||[]).length?`<h4 style="margin:12px 0 8px;font-size:13px">💰 Fares quoted</h4><div class="tl">${e.fares.slice().reverse().map(f=>`<div class="tl-i fare"><div class="d"><b>${money(f.amount)}</b></div><div class="w">${esc(fmtDT(f.at))}${f.by?' · '+esc(staffName(f.by)):''}</div></div>`).join('')}</div>`:''}
+        ${(e.fares||[]).length?`<h4 style="margin:12px 0 8px;font-size:13px">💰 Fares quoted</h4><div class="tl">${e.fares.slice().reverse().map(f=>`<div class="tl-i fare"><div class="d"><b>${money(f.amount)}</b></div><div class="w">${esc(fmtDT(f.at))}${f.by?' · '+esc(f.by==='auto'?'Read from the chat':staffName(f.by)):''}</div></div>`).join('')}</div>`:''}
       </div>
       <div class="card" style="padding:14px"><div class="card-h"><h3>🔁 Assignment history</h3></div>
         ${assigns.length?`<div class="tl">${assigns.map(a=>`<div class="tl-i assign"><div class="d">${esc(a.detail.replace(/^Assigned staff /,''))}</div><div class="w">${esc(fmtDT(a.at))} · by ${esc(staffName(a.by))}</div></div>`).join('')}</div>`:`<div class="muted small">Handled by ${esc(staffName(owner(l)))} since the first message.</div>`}
@@ -1203,7 +1351,7 @@ function renderHistory(){
     <div class="card" style="padding:14px"><div class="card-h"><h3>🧾 Audit log</h3><span class="sub">Who changed what</span></div>
       ${audit.length?`<div class="tl">${audit.slice(0,120).map(a=>`<div class="tl-i ${a.act==='assign'?'assign':a.act==='fare'?'fare':''}"><div class="d">${esc(a.detail)}</div><div class="w">${esc(fmtDT(a.at))} · ${esc(a.by==='auto'?'Automatic':staffName(a.by))}</div></div>`).join('')}</div>`:'<div class="muted small">No changes recorded yet</div>'}
     </div>`;
-  $('pane-history').querySelectorAll('tr[data-i]').forEach(tr=>tr.onclick=()=>{ const i=Number(tr.dataset.i); if(dr.dirty&&!confirm('Discard unsaved changes?')) return; dr.idx=i; dr.draft=JSON.parse(JSON.stringify(list[i])); dr.dirty=false; renderDrawer(); setPane('details'); });
+  $('pane-history').querySelectorAll('tr[data-i]').forEach(tr=>tr.onclick=()=>{ const i=Number(tr.dataset.i); if(dr.dirty&&!confirm('Discard unsaved changes?')) return; dr.idx=i; Object.assign(dr,draftOf(list[i])); dr.dirty=false; renderDrawer(); setPane('details'); });
 }
 
 /* ═════════ New lead ═════════ */
@@ -1215,7 +1363,8 @@ function openNewLead(){
     <div id="nDup"></div>
     <div class="grid2"><div class="field"><label>WhatsApp source</label><select id="nNum"><option value="">Walk-in / phone call</option>${numbers.map(n=>{ const i=numberInfo(n.inbox_id); return `<option value="${esc(i.id)}">📲 ${esc(i.label)} ${esc(i.phone)}</option>`; }).join('')}</select></div>
       <div class="field"><label>Assigned staff</label><select id="nOwner">${team().map(m=>`<option value="${esc(m.email)}" ${m.email===myEmail?'selected':''}>${esc(m.name)}</option>`).join('')}</select></div></div>
-    <div class="grid2"><div class="field"><label>From</label><input id="nFrom" list="airports" placeholder="Kozhikode (CCJ)"></div><div class="field"><label>To</label><input id="nTo" list="airports" placeholder="Jeddah (JED)"></div>
+    <div class="field"><label>Category</label><select id="nCat">${CATEGORIES.map(([c,i])=>`<option value="${esc(c)}">${i} ${esc(c)}</option>`).join('')}</select></div>
+    <div class="grid2"><div class="field"><label>Travel From</label><input id="nFrom" list="airports" placeholder="Kozhikode (CCJ)"></div><div class="field"><label>Travel To</label><input id="nTo" list="airports" placeholder="Jeddah (JED)"></div>
       <div class="field"><label>Travel date</label><input type="date" id="nDep"></div><div class="field"><label>Return date</label><input type="date" id="nRet"></div></div>
     <div class="grid2"><div class="field"><label>Adults</label><input type="number" min="0" id="nAd" value="1"></div><div class="field"><label>Quoted amount</label><input type="number" min="0" id="nFare"></div></div>
     <div class="field"><label>Requirement</label><textarea id="nReq"></textarea></div>
@@ -1231,7 +1380,7 @@ function openNewLead(){
 function newLeadExtra(){
   const to=$('nTo').value.trim();
   const fare=Number($('nFare').value)||0;
-  return {from:$('nFrom').value.trim(),to,depart:$('nDep').value,ret:$('nRet').value,adults:Number($('nAd').value)||0,fare,requirement:$('nReq').value.trim(),sector:detectSector(to),status:fare?'quoted':'new',...(fare?{fares:[{at:new Date().toISOString(),by:myEmail,amount:fare}],followUp:addDays(todayStr(),Number(cfg().fuDays)||1)}:{})};
+  return {category:$('nCat').value,from:$('nFrom').value.trim(),to,depart:$('nDep').value,ret:$('nRet').value,adults:Number($('nAd').value)||0,fare,requirement:$('nReq').value.trim(),sector:detectSector(to),status:fare?'quoted':'new',...(fare?{fares:[{at:new Date().toISOString(),by:myEmail,amount:fare}],followUp:addDays(todayStr(),Number(cfg().fuDays)||1)}:{})};
 }
 async function createLead(){
   const phone=$('nPhone').value.replace(/[^0-9+]/g,''); const name=$('nName').value.trim();
@@ -1267,7 +1416,7 @@ async function runAutomations(){
   for(const l of leads){
     if(n>=15) break;
     const mine=owner(l)===myEmail||(!owner(l)&&seesAll());
-    if(!mine||!visible(l)) continue;
+    if(!mine||!visible(l)||excludedBy(l)) continue;
     const list=enqsOf(l), e=list[list.length-1];
     const closedAt=parseDate(e.closedAt||e.statusLog.filter(x=>isClosed(x.to)).map(x=>x.at).pop()||'');
     const lastIn=parseDate(l.LastCustomerMsgAt);
@@ -1282,15 +1431,35 @@ async function runAutomations(){
       try{
         const due=new Date(`${t}T${cfg().fuTime||'10:00'}:00`); const dueAt=(due<new Date()?new Date(Date.now()+60e3):due).toISOString();
         await api(`${WORKER}/travel-insights/followups`,{method:'POST',body:JSON.stringify({lead_id:Number(l.Id),due_at:dueAt,note:`Overdue since ${fmtDate(e.followUp)} — ${routeText(e)||'enquiry'}${e.fare?' · '+money(e.fare):''}`,assignee:owner(l)})}).catch(()=>{});
-        await persist(l,{enqId:e.id,draft:d,by:'auto'});
+        await persist(l,{enqId:e.id,draft:d,base:e,by:'auto'});
       }catch(err){}
     }
   }
   if(n) render();
+  await readOldChats();
+}
+// Enquiries from before the chat was read for route, date, category and fares: the Worker goes through
+// the conversation once (🔎 /travel-crm/detect) — the newest open ones first, a few per visit, and
+// again only when the customer has written since.
+async function readOldChats(max=20){
+  const key='fc_read_'+clientId; let seen={}; try{ seen=JSON.parse(localStorage.getItem(key)||'{}')||{}; }catch(e){}
+  const since=addDays(todayStr(),-45);
+  const todo=leads.filter(l=>{ if(!l.LastCustomerMsgAt||localDay(parseDate(l.LastCustomerMsgAt)||0)<since||!visible(l)||excludedBy(l)) return false;
+    const e=active(l); return !isClosed(e.status)&&!(e.from&&e.to&&e.depart&&e.category&&e.fare)&&seen[l.Id]!==String(l.LastCustomerMsgAt); })
+    .sort((a,b)=>String(b.LastCustomerMsgAt).localeCompare(String(a.LastCustomerMsgAt))).slice(0,max);
+  let found=0;
+  for(const l of todo){
+    try{ const d=await api(WORKER+'/travel-crm/detect',{method:'POST',body:JSON.stringify({lead_id:Number(l.Id)})});
+      seen[l.Id]=String(l.LastCustomerMsgAt);
+      if(d.found&&d.patch){ Object.assign(l,d.patch); if(dr?.dirty&&Number(dr.leadId)===Number(l.Id)){} else delete l._enqs; found++; }
+    }catch(e){ if(e.status===400||e.status===404) seen[l.Id]=String(l.LastCustomerMsgAt); else break; }
+  }
+  const keep=Object.entries(seen).slice(-600); try{ localStorage.setItem(key,JSON.stringify(Object.fromEntries(keep))); }catch(e){}
+  if(found){ render(); saveSnapSoon(); }
 }
 
 /* ═════════ Live refresh & reminders ═════════ */
-function sigOf(list){ let h=list.length; for(const l of list){ const s=`${l.Id}|${l.LastMsgAt||''}|${l.Owner||''}|${l.TravelStatus||''}|${String(l.FcEnquiries||'').length}|${l.Name||''}`; for(let i=0;i<s.length;i++) h=(h*31+s.charCodeAt(i))|0; } return h; }
+function sigOf(list){ let h=list.length; for(const l of list){ const s=`${l.Id}|${l.LastMsgAt||''}|${l.Owner||''}|${l.TravelStatus||''}|${String(l.FcEnquiries||'').length}|${l.Name||''}|${l.TravelRoute||''}|${l.TravelTrips||''}|${l.EnquiryType||''}|${l.FcFares||''}|${l.Tags||''}|${l.LastAgentMsgAt||''}`; for(let i=0;i<s.length;i++) h=(h*31+s.charCodeAt(i))|0; } return h; }
 let _polling=false;
 async function poll(){
   if(_polling||document.hidden||!clientId) return; _polling=true;
@@ -1316,7 +1485,7 @@ async function poll(){
     }
     if(changed){
       _lastSig=sigOf(leads); saveSnapSoon();
-      if(dr){ const l=findLead(dr.leadId); if(l&&!dr.dirty){ const list=enqsOf(l); dr.idx=Math.min(dr.idx,list.length-1); dr.draft=JSON.parse(JSON.stringify(list[dr.idx])); dr.owner=owner(l); renderDrawer(); setPane(dr.pane); } }
+      if(dr){ const l=findLead(dr.leadId); if(l&&!dr.dirty){ const list=enqsOf(l); dr.idx=Math.min(dr.idx,list.length-1); Object.assign(dr,draftOf(list[dr.idx])); dr.owner=owner(l); renderDrawer(); setPane(dr.pane); } }
       render();
     }
     setSaved(Date.now());
@@ -1352,7 +1521,7 @@ function checkDesktopReminders(){
      src: — its own page                                                                     */
 const qsAuth=()=>`client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1&fcframe=1`;
 const MODULES={
-  inbox:      {label:'WhatsApp Inbox',       icon:'💬', src:()=>`chats.html?${qsAuth()}&skin=travel`, frame:'chats', perm:'chats'},
+  inbox:      {label:'WhatsApp Inbox',       icon:'💬', src:()=>`chats.html?${qsAuth()}&skin=travel&fcwa=1`, frame:'chats', perm:'chats'},
   trips:      {label:'Trips & Bookings',     icon:'🎫', ta:'bookings'},
   quotes:     {label:'Quotes & Itineraries', icon:'🗺️', ta:'itineraries'},
   live:       {label:'Live Flights',         icon:'🔴', src:()=>`live-travel-agency.html?${qsAuth()}`},
@@ -1491,7 +1660,10 @@ function onFrameMessage(e){
   const key=frameOf(e.source); if(!key) return;
   const d=e.data||{};
   if(d.source==='lv-chats'){
-    if(d.type==='ready'){ _frameReady.chats=true; flushFrame('chats'); }
+    if(d.type==='ready'){ _frameReady.chats=true; flushFrame('chats'); _mapSig=''; sendInboxMap(); }
+    else if(d.type==='fcSave') inboxSave(d);
+    else if(d.type==='fcExclude'){ const l=findLead(d.leadId); if(l) setExcluded(l,!excludedBy(l)); }
+    else if(d.type==='fcPoll') poll();
     else if(d.type==='openLead') openLeadAnywhere(d.leadId);
     else if(d.type==='home') go('dashboard');
     return;
@@ -1505,6 +1677,42 @@ function onFrameMessage(e){
     if(to) go(to); else location.href='dashboard.html?classic=1&page='+encodeURIComponent(d.page||'home');
   }
 }
+/* ── The Inbox shows and edits the same enquiry (chats-travel.js, fcwa=1): each chat's category, route,
+   date, status, documents and fare go into the frame; its Enquiry box saves through persist(). ── */
+let _mapSig='';
+function inboxRow(l){
+  const e=active(l), ex=excludedBy(l), o={id:e.id, cat:e.category||'', from:e.from||'', to:e.to||'', dep:e.depart||'', ret:e.ret||'', st:e.status, sec:e.sector||'', fare:Number(e.fare)||0, n:e.seq};
+  if(ex) o.ex=ex;
+  const a=['category','from','to','depart','fare'].filter(k=>autoMark(e,k)); if(a.length) o.a=a;
+  if(!isClosed(e.status)&&(e.statusBy==='auto'||!manualStatus(e))) o.sa=1;
+  return o;
+}
+function sendInboxMap(){
+  if(!_frames.chats||!_frameReady.chats) return;
+  const map={}; for(const l of leads) if(visible(l)) map[l.Id]=inboxRow(l);
+  const sig=JSON.stringify(map); if(sig===_mapSig) return; _mapSig=sig;
+  postFrame('chats',{source:'lv-dashboard',fcLeads:map,fcMeta:{currency:currency(),write:canWrite(),lost:cfg().lost?.length?cfg().lost:DEFAULT_LOST,
+    statuses:STATUSES.map(s=>({k:s.key,l:s.label,i:s.icon,g:s.grp})),categories:CATEGORIES,sectors:SECTORS.map(s=>({k:s.key,l:s.label,f:s.flag})),airports:AIRPORTS.map(([c,n])=>`${n} (${c})`)}});
+}
+async function inboxSave(d){
+  const back=x=>postFrame('chats',{source:'lv-dashboard',fcSaved:{leadId:d.leadId,...x}});
+  try{
+    if(!canWrite()) throw new Error('You can only view leads');
+    let l=findLead(d.leadId);
+    if(!l){ const row=await ncGet(`${NC}/api/v2/tables/${LEADS_TABLE}/records/${Number(d.leadId)}`); if(row?.Id&&String(row.ClientId||clientId)===String(clientId)){ leads.unshift(row); l=row; } }
+    if(!l||!visible(l)) throw new Error('This lead is not in your list');
+    const e=enqsOf(l).find(x=>x.id===d.enqId)||active(l), n={...JSON.parse(JSON.stringify(e))}, base={...e}, v=d.values||{};
+    for(const k of ['category','from','to','depart','ret','status','lostReason']) if(typeof v[k]==='string') n[k]=v[k].trim().slice(0,120);
+    if(v.fare!==undefined) n.fare=Math.max(0,Number(v.fare)||0);
+    if(!ST[n.status]) n.status=e.status;
+    if(n.to!==e.to){ const s=detectSector(n.to); if(s&&(!e.sector||e.sector===detectSector(e.to))) n.sector=s; }
+    if(n.fare&&n.fare!==e.fare&&n.status===e.status&&ST[n.status].i<QUOTED_I) n.status='quoted';
+    if(n.status==='lost'&&!n.lostReason) throw new Error('Choose why this customer was lost');
+    if(['quoted','followup'].includes(n.status)&&n.status!==e.status&&!n.followUp) n.followUp=addDays(todayStr(),Number(cfg().fuDays)||1);
+    await persist(l,{enqId:e.id,draft:n,base});
+    render(); back({ok:true});
+  }catch(err){ back({error:err.message||'Could not save'}); }
+}
 async function openLeadAnywhere(id){
   id=Number(id); if(!id) return;
   if(!findLead(id)){
@@ -1514,9 +1722,28 @@ async function openLeadAnywhere(id){
   openLead(id);
 }
 function openInbox(leadId){ if(!moduleOn('inbox')){ const l=findLead(leadId); if(l&&waLink(l)) window.open(waLink(l),'_blank'); return; } if(dr&&!dr.dirty) closeDrawer(); go('inbox',{leadId}); }
+// Personal / staff number: the same mark Chats and the dashboard use, so the bot stays silent too.
+async function setExcluded(l,on){
+  const why=excludedBy(l);
+  if(!on&&why&&why!=='tag'){ toast(why==='list'?'This number is in CRM Settings → Personal & staff numbers. Remove it there.':'This is one of your own team / business numbers.','err'); return; }
+  if(on&&!confirm(`Mark ${nameOf(l)} as a personal / staff number?\n\nThey leave the enquiry list and the bot stops replying to them. You can undo this.`)) return;
+  const tags=String(l.Tags||'').split(',').map(t=>t.trim()).filter(t=>t&&!/^(personal|staff)$/i.test(t));
+  const patch={Tags:(on?[...tags,'Personal']:tags).join(', '), OptOut:on?'Yes':'No'};
+  try{
+    await ensureLeadCol('Tags'); await ensureLeadCol('OptOut');
+    const audit=[{at:new Date().toISOString(),by:myEmail,act:'edit',detail:on?'Marked as a personal / staff number':'Put back in the customer list',enq:''},...auditOf(l)].slice(0,AUDIT_MAX);
+    await ensureCrmCols(); patch.FcAudit=JSON.stringify(audit);
+    await ncPatch(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,{Id:Number(l.Id),...patch});
+    Object.assign(l,patch); delete l._audit; saveSnapSoon();
+    toast(on?'Marked as personal / staff — removed from the enquiry list':'Back in the customer list','ok');
+    if(on) closeDrawer(); else if(dr) openLead(l.Id);
+    render();
+  }catch(e){ toast('Could not save: '+e.message,'err'); }
+}
 function leadAction(l,act){
   if(dr?.dirty&&!confirm('You have unsaved changes on this lead. Leave without saving?')) return;
   const e=dr?.draft||active(l), name=nameOf(l), phone=String(l.Phone||'');
+  if(act==='exclude') return setExcluded(l,!excludedBy(l));
   dr&&(dr.dirty=false);
   if(act==='inbox') return openInbox(l.Id);
   closeDrawer();

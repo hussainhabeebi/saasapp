@@ -175,6 +175,117 @@
 @media(max-width:700px){#tvStrip .steps{display:none}#tvStrip .hide-s{display:none}}`;
   document.head.appendChild(css);
 
+  /* ── inside the Flight CRM (fcwa=1, html.fc-wa): WhatsApp's look, and the CRM's own enquiry on every
+     chat. flight-crm.js posts {fcLeads:{leadId:{cat,from,to,dep,ret,st,sec,fare,ex…}}, fcMeta}; the
+     Enquiry box on the right posts 'fcSave' back, and the CRM saves it like its own form does. ── */
+  const FC=document.documentElement.classList.contains('fc-wa');
+  let fcMap={}, fcMeta=null, fcBusy='', fcErr='';
+  const fcSel={st:'',cat:'',sec:''};
+  const fcOf=l=>fcMap[String(l?.Id)]||null;
+  const fcEx=l=>!!fcOf(l)?.ex||String(l?.Tags||'').split(',').some(t=>/^(personal|staff)$/i.test(t.trim()));
+  // Enquiry → Booking → Booking closed, over the CRM's finer statuses.
+  const FC_GRP={new:'enq',contacted:'enq',details:'enq',quoted:'enq',followup:'enq',interested:'enq',payment:'bk',booked:'done',lost:'lost'};
+  const FC_IC={'fc-enq':'request','fc-bk':'advance','fc-done':'confirmed','fc-lost':'none','fc-ex':'unassigned'};
+  const FC_GL={enq:'Enquiry',bk:'Booking',done:'Booking closed',lost:'Not interested'};
+  const fcGrp=l=>{ const o=fcOf(l); return o?FC_GRP[o.st]||'enq':''; };
+  const fcStatus=k=>fcMeta?.statuses?.find(s=>s.k===k)||{k,l:k,i:'',g:'gray'};
+  const fcCity=v=>String(v||'').replace(/\s*\([A-Z]{3}\)$/,'').trim();
+  const fcRoute=o=>{ const a=fcCity(o?.from), b=fcCity(o?.to); return a&&b?`${a} → ${b}`:b?`to ${b}`:a?`from ${a}`:''; };
+  // Documents in a word or two: the visa / document cases of this customer.
+  function fcDocs(l){ const cs=leadCases(l); if(!cs.length) return null; const open=cs.filter(c=>!caseDone(c)); return open.length?['Docs pending','warn']:['Docs OK','ok']; }
+  function fcLabels(l){
+    const o=fcOf(l), chip=(c,t,tip)=>t?`<span class="fc-l ${c}"${tip?` title="${e(tip)}"`:''}>${t}</span>`:'';
+    if(fcEx(l)) return `<div class="fc-ls">${chip('red','🚫 Personal / staff')}</div>`;
+    const wn=(()=>{ try{ return wnChip(l); }catch(_){ return ''; } })();
+    const a=[], b=[];
+    if(o){
+      const ic=(fcMeta?.categories||[]).find(c=>c[0]===o.cat)?.[1]||'🗂️';
+      a.push(chip('cat',o.cat?`${ic} ${e(o.cat)}`:'','Category'), chip('rt',e(fcRoute(o)),'Route'), chip('dt',o.dep?`📅 ${e(short(o.dep))}`:'','Travel date'));
+      const s=fcStatus(o.st), g=FC_GRP[o.st];
+      const name=g==='bk'?'Booking · '+s.l:g==='done'?'Booking closed':g==='lost'?'Not interested':s.l;
+      b.push(chip('st '+s.g,e(name),`${FC_GL[g]||''} — ${s.l}`));
+    }
+    const d=fcDocs(l); if(d) b.push(chip('doc '+d[1],e(d[0]),'Visa & documents'));
+    b.push(wn);
+    return [a,b].map(x=>x.filter(Boolean).join('')).filter(Boolean).map(x=>`<div class="fc-ls">${x}</div>`).join('');
+  }
+  const fcMatch=l=>{ const o=fcOf(l)||{};
+    return (!fcSel.st||(fcSel.st.startsWith('g:')?fcGrp(l)===fcSel.st.slice(2):o.st===fcSel.st))
+      &&(!fcSel.cat||(fcSel.cat==='__none'?!o.cat:o.cat===fcSel.cat))&&(!fcSel.sec||(fcSel.sec==='__none'?!o.sec:o.sec===fcSel.sec)); };
+  function paintFcFilters(){
+    if(!FC) return;
+    let box=document.getElementById('fcFlt');
+    if(!box){
+      const after=document.getElementById('tvRow'); if(!after) return;
+      box=document.createElement('div'); box.id='fcFlt'; (after.closest('.lv-hs')||after).insertAdjacentElement('afterend',box);
+      box.addEventListener('change',ev=>{ const k=ev.target.dataset.k; if(!k) return; fcSel[k]=ev.target.value; setFilterFn(); try{ $('list').scrollTop=0; }catch(_){} try{ renderContacts(); }catch(_){} paintFcFilters(); });
+      box.addEventListener('click',ev=>{ if(!ev.target.closest('[data-clear]')) return; fcSel.st=fcSel.cat=fcSel.sec=''; setFilterFn(); try{ renderContacts(); }catch(_){} paintFcFilters(); });
+    }
+    const op=(v,t,k)=>`<option value="${e(v)}"${fcSel[k]===v?' selected':''}>${e(t)}</option>`, M=fcMeta||{};
+    const html=`<select data-k="st" aria-label="Status" class="${fcSel.st?'on':''}">${op('','All statuses','st')}<optgroup label="Status">${Object.entries(FC_GL).map(([k,t])=>op('g:'+k,t,'st')).join('')}</optgroup><optgroup label="Exact stage">${(M.statuses||[]).map(s=>op(s.k,`${s.i} ${s.l}`,'st')).join('')}</optgroup></select>`
+      +`<select data-k="cat" aria-label="Category" class="${fcSel.cat?'on':''}">${op('','All categories','cat')}${(M.categories||[]).map(c=>op(c[0],`${c[1]} ${c[0]}`,'cat')).join('')}${op('__none','Not set','cat')}</select>`
+      +`<select data-k="sec" aria-label="Country / sector" class="${fcSel.sec?'on':''}">${op('','All countries','sec')}${(M.sectors||[]).map(c=>op(c.k,`${c.f} ${c.l}`,'sec')).join('')}${op('__none','Not set','sec')}</select>`
+      +(fcSel.st||fcSel.cat||fcSel.sec?'<button type="button" data-clear title="Clear these filters" aria-label="Clear these filters">✕</button>':'');
+    if(box._h!==html&&!(document.activeElement?.tagName==='SELECT'&&box.contains(document.activeElement)&&box._n===(M.statuses||[]).length&&box._s===JSON.stringify(fcSel))){ box.innerHTML=html; box._h=html; box._n=(M.statuses||[]).length; box._s=JSON.stringify(fcSel); }
+  }
+  // Right column → Enquiry: Travel From and Travel To on their own, date, category, fare and status.
+  function fcBox(l){
+    const o=fcOf(l), M=fcMeta;
+    if(!M) return '<div class="tv-sec"><h4>Enquiry</h4></div><div class="tv-none">Loading the enquiry…</div>';
+    const v=o||{st:'new'}, ro=M.write?'':' disabled', au=k=>v.a?.includes(k)?' <em title="Read from the chat — type to change it">✨ auto</em>':'';
+    const f=(k,label,val,attr='',cls='')=>`<label class="${cls}"><span>${label}</span><input data-f="${k}" data-was="${e(val||'')}" value="${e(val||'')}" ${attr}${ro}></label>`;
+    return `<div class="tv-sec"><h4>Enquiry${v.n>1?' #'+v.n:''}</h4><a data-c="fc-open">Open lead</a></div>
+      <div class="tv-q fc-q" role="group" aria-label="Enquiry details">
+        <label class="w"><span>Category${au('category')}</span><select data-f="category" data-was="${e(v.cat||'')}"${ro}><option value="">Not set</option>${M.categories.map(c=>`<option value="${e(c[0])}"${v.cat===c[0]?' selected':''}>${c[1]} ${e(c[0])}</option>`).join('')}</select></label>
+        ${f('from','Travel From'+au('from'),v.from,'list="fcAir" placeholder="City"')}${f('to','Travel To'+au('to'),v.to,'list="fcAir" placeholder="City"')}
+        ${f('depart','Travel Date'+au('depart'),v.dep,'type="date"')}${f('ret','Return Date',v.ret,'type="date"')}
+        ${f('fare',`Quoted Amount (${e(M.currency)})`+au('fare'),v.fare||'','type="number" min="0" step="1" placeholder="Not quoted yet"','w')}
+        <label class="w"><span>Status${v.sa&&o?' <em title="Moves by itself as the chat goes on">✨ auto</em>':''}</span><select data-f="status" data-was="${e(v.st)}"${ro}>${M.statuses.map(s=>`<option value="${e(s.k)}"${v.st===s.k?' selected':''}>${s.i} ${e(s.l)}</option>`).join('')}</select></label>
+        <label class="w fc-lost"${v.st==='lost'?'':' hidden'}>Lost reason<select data-f="lostReason" data-was=""${ro}><option value="">Choose a reason…</option>${M.lost.map(r=>`<option>${e(r)}</option>`).join('')}</select></label>
+        <div class="err" aria-live="polite">${e(fcErr)}</div>
+        ${M.write?`<div class="acts"><button type="button" class="ghost" data-c="fc-ex">${fcEx(l)?'👥 Back to customers':'🚫 Personal / staff'}</button><button type="button" data-c="fc-save"${fcBusy===String(l.Id)?' disabled':''}>${fcBusy===String(l.Id)?'Saving…':'Save'}</button></div>`:''}
+      </div>`;
+  }
+  function fcClick(l,c){
+    const a=c.dataset.c;
+    if(a==='fc-open') toParent('openLead',{leadId:l.Id});
+    else if(a==='fc-ex') toParent('fcExclude',{leadId:l.Id});
+    else if(a==='fc-save'){
+      const f=c.closest('.fc-q'), values={};
+      f.querySelectorAll('[data-f]').forEach(i=>{ if(!i.closest('[hidden]')&&i.value!==i.dataset.was) values[i.dataset.f]=i.value; });
+      if(!Object.keys(values).length){ try{ toast('Nothing changed'); }catch(_){} return; }
+      fcBusy=String(l.Id); fcErr=''; f.querySelector('.err').textContent=''; c.disabled=true; c.textContent='Saving…';
+      toParent('fcSave',{leadId:l.Id,enqId:fcOf(l)?.id||'',values});
+    }
+  }
+  if(FC){
+    window.addEventListener('message',ev=>{
+      const d=ev.data; if(ev.source!==window.parent||d?.source!=='lv-dashboard') return;
+      if(d.fcLeads){
+        fcMap=d.fcLeads; if(d.fcMeta) fcMeta=d.fcMeta;
+        let dl=document.getElementById('fcAir'); if(!dl){ dl=document.createElement('datalist'); dl.id='fcAir'; document.body.appendChild(dl); }
+        dl.innerHTML=(fcMeta?.airports||[]).map(a=>`<option value="${e(a)}">`).join('');
+        repaint();
+      }
+      if(d.fcSaved){
+        fcBusy=''; fcErr=d.fcSaved.error||'';
+        const f=document.querySelector('#infoPanel .fc-q');
+        if(d.fcSaved.ok){ if(f) delete f.dataset.dirty; document.activeElement?.blur?.(); try{ toast('Enquiry saved'); }catch(_){} }
+        paintInfoExtras();
+        const g=document.querySelector('#infoPanel .fc-q'); if(g&&fcErr) g.querySelector('.err').textContent=fcErr;
+        const b=g?.querySelector('[data-c="fc-save"]'); if(b){ b.disabled=false; b.textContent='Save'; }
+      }
+    });
+  }
+  // A new message may carry a route, a date or a fare: the CRM is asked to look again once the
+  // Worker has had time to read it.
+  let fcLast='', fcT=[];
+  function fcFresh(){
+    if(!FC) return; const m=allLeads().reduce((a,l)=>String(l.LastMsgAt||'')>a?String(l.LastMsgAt):a,'');
+    if(!m||m===fcLast) return; const first=!fcLast; fcLast=m; if(first) return;
+    fcT.forEach(clearTimeout); fcT=[4000,16000].map(ms=>setTimeout(()=>toParent('fcPoll'),ms));
+  }
+
   /* ── list: trip chip + filters ── */
   // The lead's trip in a row: what (destination · date · pax) and where it stands (status or an alert).
   const rowTrip=l=>{
@@ -206,8 +317,13 @@
     ['now','Travelling now',l=>{ const b=primary(l); return !!b&&travelling(b,today()); },'ops'],
     ['done','Travelled',l=>has(l,['completed']),'ops'],
   ];
+  // In the Flight CRM the pipeline is the CRM's own: Enquiry · Booking · Booking closed.
+  if(FC) FILTERS.splice(1,5,...Object.entries(FC_GL).map(([k,t])=>['fc-'+k,t,l=>!fcEx(l)&&fcGrp(l)===k,'sales']));
+  if(FC) FILTERS.push(['fc-ex','Personal / staff',fcEx,'ops']);
   let tvFilter='';
-  function setFilterFn(){ const f=FILTERS.find(x=>x[0]===tvFilter); window.lvListFilter=tvFilter&&f?f[2]:null; }
+  function setFilterFn(){ const f=FILTERS.find(x=>x[0]===tvFilter); const own=tvFilter&&f?f[2]:null;
+    // Personal and staff numbers stay out of the list (their own tab and a search still find them).
+    window.lvListFilter=FC?l=>(tvFilter==='fc-ex'||!fcEx(l)||!!String(document.getElementById('search')?.value||'').trim())&&(!own||own(l))&&fcMatch(l):own; }
   const allLeads=()=>(typeof leads!=='undefined'?leads:[]);
   function paintRow(){
     let row=document.getElementById('tvRow');
@@ -223,6 +339,8 @@
     }
     const all=allLeads();
     row.innerHTML=FILTERS.map(([k,lbl,fn])=>`<button type="button" data-f="${k}" class="${tvFilter===k?'on':''}">${e(lbl)}${k?` <b>${all.filter(fn).length}</b>`:''}</button>`).join('');
+    if(window.LVHScroll) LVHScroll(row);
+    paintFcFilters();
   }
 
   /* ── open chat: trip strip ── */
@@ -277,6 +395,7 @@
         ${steps}${qa.length?`<div class="qa">${qa.map(([k,l])=>`<button type="button" data-a="${k}">${e(l)}</button>`).join('')}</div>`:''}`;
     }
     s.onclick=ev=>{ const x=ev.target.closest('[data-a]'); if(x) act(x.dataset.a,lead,b); };
+    if(window.LVHScroll) LVHScroll(s.querySelector('.qa'));
   }
   function fill(text){
     const m=document.getElementById('msg'); if(!m){ try{ toast('Open a chat first'); }catch(_){} return; }
@@ -519,6 +638,55 @@ html.tv4.tv-typing .list{scrollbar-width:none}
 html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-panel{animation:tvIn .2s ease}
 @media (prefers-reduced-motion:reduce){html.tv4.tv-back *{animation:none!important}}`;
 
+  // WhatsApp's own look (Flight CRM): its green, header grey, wallpaper, bubble tails and list width.
+  if(FC) css.textContent+=`
+html.skin-t.fc-wa{--wa:#00a884;--wa-dark:#008069;--wa-soft:#d9fdd3;--paper:#efeae2;--ink:#111b21;--muted:#667781;--line:#e9edef;--header:#f0f2f5;--incoming:#fff}
+html.skin-t.fc-wa body{background:#f0f2f5;font-family:"Segoe UI","Helvetica Neue",Helvetica,"Lucida Grande",Arial,Ubuntu,Cantarell,"Fira Sans",sans-serif}
+html.fc-wa.tv4 #app{grid-template-columns:224px minmax(340px,30%) minmax(0,1fr)!important}
+html.fc-wa.tv4.tv-rail #app{grid-template-columns:60px minmax(340px,30%) minmax(0,1fr)!important}
+html.fc-wa.tv4 #sidebar{max-width:none;border-right:1px solid #d1d7db}
+html.fc-wa.tv4 #tvFolders{background:#f0f2f5;border-right:1px solid #e0e3e5}
+html.fc-wa #tvFolders .fd:hover,html.fc-wa #tvFolders .ib:hover{background:#e2e5e7}html.fc-wa #tvFolders .fd.on{background:#d9dbdf;color:#111b21}html.fc-wa #tvFolders .fd.on .ic{color:#008069}
+html.fc-wa.tv4 .sidebar .search-wrap{display:flex}html.fc-wa.tv4 #tvRow{display:flex!important}
+html.fc-wa #tvListHead{border-bottom:0;height:58px;padding:0 10px 0 16px}html.fc-wa #tvListHead .ttl{font-size:21px;font-weight:700;color:#111b21;margin-right:10px}
+html.fc-wa #tvListHead [data-a="search"],html.fc-wa #tvListHead [data-a="filter"]{display:none}
+html.fc-wa .search-wrap{border-bottom:0;padding:4px 12px 6px}html.fc-wa .searchbox{background:#f0f2f5;border:0;border-radius:20px;height:38px}
+html.fc-wa .tv-row{border-bottom:0;padding:4px 12px 6px;gap:7px}
+html.fc-wa .tv-row button{border:0;background:#f0f2f5;color:#54656f;font-size:13px;padding:6px 12px}html.fc-wa .tv-row button.on{background:#d9fdd3;color:#008069}
+#fcFlt{display:flex;gap:6px;padding:2px 12px 9px;border-bottom:1px solid #e9edef;background:#fff;flex:none}
+#fcFlt select{flex:1 1 0;min-width:0;height:32px;border:1px solid #d1d7db;border-radius:8px;background:#fff;color:#54656f;font:inherit;font-size:12.5px;padding:0 4px 0 8px;text-overflow:ellipsis}
+#fcFlt select.on{border-color:#00a884;background:#e7fce3;color:#008069;font-weight:600}
+#fcFlt button{width:32px;height:32px;border:0;border-radius:8px;background:#f0f2f5;color:#54656f;flex:none}
+html.fc-wa.tv4.tv-typing #sidebar .lv-hs,html.fc-wa.tv4.tv-typing #fcFlt{display:none!important}
+html.fc-wa.skin-t .contact{height:108px;align-items:flex-start;padding:11px 14px 0 13px;gap:13px;background:#fff;box-shadow:none}
+html.fc-wa.skin-t .contact:hover{background:#f5f6f6}html.fc-wa.skin-t .contact.active{background:#f0f2f5;box-shadow:none}
+html.fc-wa.skin-t .contact::after{left:75px;right:0;background:#e9edef}
+html.fc-wa.skin-t .contact .avatar{width:49px;height:49px;box-shadow:none;font-size:18px;font-weight:500}
+html.fc-wa.skin-t .contact .name{font-size:16.5px;font-weight:400;color:#111b21;letter-spacing:0}html.fc-wa.skin-t .contact.unread .name{font-weight:600}
+html.fc-wa.skin-t .contact .preview{font-size:13.8px;color:#667781}html.fc-wa.skin-t .contact.unread .preview{color:#111b21}
+html.fc-wa.skin-t .contact .row1{margin-bottom:2px}html.fc-wa.skin-t .contact .time{font-size:12px}
+html.fc-wa.skin-t .unread .time{color:#1fa855}html.fc-wa.skin-t .badge{background:#25d366}
+.fc-ls{display:flex;gap:5px;margin-top:4px;min-width:0;overflow:hidden}
+.fc-l,html.fc-wa .fc-ls .wn{flex:0 1 auto;min-width:0;height:19px;line-height:19px;font-size:11px;font-weight:500;border-radius:5px;padding:0 6px;border:0;background:#f0f2f5;color:#54656f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html.fc-wa .fc-ls .wn{background:var(--wn-bg);color:var(--wn-fg)}
+.fc-l.cat,.fc-l.dt,.fc-l.st,.fc-l.doc{flex:none}.fc-l.rt{color:#0b5c78;background:#e6f4fa}.fc-l.dt{color:#5b4300;background:#fff6db}
+.fc-l.st{font-weight:600;background:#e9edef;color:#3b4a54}.fc-l.st.blue,.fc-l.st.sky{background:#dbeafe;color:#1e40af}.fc-l.st.violet{background:#ede9fe;color:#5b21b6}
+.fc-l.st.amber,.fc-l.doc.warn{background:#fef3c7;color:#92400e}.fc-l.st.green,.fc-l.doc.ok{background:#d9fdd3;color:#166534}.fc-l.st.red,.fc-l.red{background:#fee2e2;color:#991b1b}
+html.fc-wa.skin-t .chat-top{background:#f0f2f5;border-bottom:1px solid #d1d7db}
+html.fc-wa.skin-t .thread{background-color:#efeae2;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140' viewBox='0 0 140 140'%3E%3Cg fill='none' stroke='%23888' stroke-opacity='.11' stroke-width='1'%3E%3Ccircle cx='22' cy='28' r='8'/%3E%3Cpath d='M65 16l15 16-21 5zM22 92q13-18 29 0q9 14-5 20q-17 6-24-20zM95 80h25v17H95z'/%3E%3C/g%3E%3C/svg%3E")}
+html.fc-wa.skin-t .bubble{border:0;box-shadow:0 1px .5px rgba(11,20,26,.13)}html.fc-wa.skin-t .bubble.out{background:#d9fdd3}
+html.fc-wa.skin-t .bubble.tail::before{display:block}html.fc-wa.skin-t .bubble.tail.in{border-top-left-radius:0}html.fc-wa.skin-t .bubble.tail.out{border-top-right-radius:0}
+html.fc-wa.skin-t .bubble a{color:#027eb5}html.fc-wa.skin-t .quote{border-left-color:#06cf9c}html.fc-wa.skin-t .quote b{color:#008069}
+html.fc-wa.skin-t .day span{border:0;border-radius:7.5px;font-weight:400;box-shadow:0 1px .5px rgba(11,20,26,.13)}
+html.fc-wa.skin-t .composer{background:#f0f2f5;border-top:0}html.fc-wa.skin-t .input-wrap{border:0;border-radius:8px}html.fc-wa.skin-t .input-wrap:focus-within{box-shadow:none}
+html.fc-wa.skin-t .composer-mode,html.fc-wa.skin-t .reply-preview{background:#f0f2f5}
+html.fc-wa.skin-t .send{background:#00a884;border-radius:50%}html.fc-wa.skin-t .window-bar button{background:#00a884}
+html.fc-wa.skin-t .empty-main{background:#f0f2f5;border-bottom-color:#25d366}
+html.fc-wa #tvStrip{padding:7px 14px 8px}html.fc-wa #tvStrip .steps{display:none}
+html.fc-wa #tvStrip .qa{margin-top:0}html.fc-wa #tvStrip .lv-hs{margin-top:7px}
+.fc-q em{font-style:normal;font-size:10px;font-weight:600;color:#008069;background:#d9fdd3;border-radius:5px;padding:0 4px;white-space:nowrap}
+.fc-q label{align-content:start}.fc-q input,.fc-q select{width:100%;box-sizing:border-box;color:#111b21}.fc-q input::placeholder{color:#a0aab0}.fc-q label>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}@media(max-width:1700px){html.fc-wa.tv4 .chat-top .hdr-pill .t,html.fc-wa.tv4 .chat-top .hdr-btn .t{display:none}}.fc-q [hidden]{display:none}.fc-q .acts{justify-content:space-between!important}`;
+
   // Folders mirror the list's own filter pills (same counts, same staff rules), so nothing is counted twice.
   function inboxPills(){
     return [...document.querySelectorAll('#filters .pill')].map(b=>{
@@ -552,7 +720,7 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
     // Counts that need someone get a filled badge; the rest stay quiet.
     const HOT={needs:'hot',unread:'hot',request:'hot',docs:'red',balance:'red',soon:'hot'};
     const fd=(attr,ic,t,n,on,hot)=>`<button type="button" class="fd${on?' on':''}" ${attr} title="${e(t)}${n!==''&&n!==undefined?' · '+e(n):''}"><span class="ic">${ic}</span><span class="t">${e(t)}</span><span class="n${hot&&+n>0?' '+hot:''}">${e(n)}</span></button>`;
-    const group=g=>FILTERS.filter(x=>x[3]===g).map(([k,l,fn])=>fd(`data-s="${k}"`,IC[k]||IC.view,l,all.filter(fn).length,tvFilter===k,HOT[k])).join('');
+    const group=g=>FILTERS.filter(x=>x[3]===g).map(([k,l,fn])=>fd(`data-s="${k}"`,IC[k]||IC[FC_IC[k]]||IC.view,l,all.filter(fn).length,tvFilter===k,HOT[k])).join('');
     f.innerHTML=`<div class="fh">${typeof embedded!=='undefined'&&embedded?`<button type="button" class="ib" data-menu title="Menu" aria-label="Menu">${IC.menu}</button>`:''}<b title="${e(name)}">${e(name)}</b><button type="button" class="ib rail" data-rail title="${railOn()?'Show folder names':'Collapse folders to icons'}" aria-label="${railOn()?'Show folder names':'Collapse folders to icons'}">${railOn()?IC.expand:IC.collapse}</button></div>`
       +pills.filter(p=>p.k).map(p=>fd(`data-k="${e(p.k)}"`,IC[p.k]||IC.all,p.name,p.n,p.on,HOT[p.k])).join('')
       +`<div class="sec">Sales pipeline</div>`+group('sales')
@@ -579,7 +747,7 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
     }
     let hf=''; try{ hf=handlerFilter; }catch(_){}
     const fl=!!document.querySelector('#fltCount:not(.hidden)');
-    h.innerHTML=`<div class="seg" role="group" aria-label="Handled by"><button type="button" data-a="human" class="${hf==='human'?'on':''}">Human</button><button type="button" data-a="bot" class="${hf==='bot'?'on':''}">Bot</button></div><span class="sp"></span>
+    h.innerHTML=`${FC?'<b class="ttl">Chats</b>':''}<div class="seg" role="group" aria-label="Handled by"><button type="button" data-a="human" class="${hf==='human'?'on':''}">Human</button><button type="button" data-a="bot" class="${hf==='bot'?'on':''}">Bot</button></div><span class="sp"></span>
       <button type="button" class="ib${H.classList.contains('tv-search')?' on':''}" data-a="search" title="Search" aria-label="Search chats">${IC.search}</button>
       <button type="button" class="ib" data-a="trip" title="New trip" aria-label="New trip">${IC.plane}</button>
       <button type="button" class="ib" data-a="filter" title="Filters" aria-label="Filters">${IC.filter}${fl?'<i class="dot"></i>':''}</button>
@@ -996,13 +1164,13 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
   }
   // The panel repaints whenever trips, accounts or the chat list refresh. A form someone has started
   // typing in (quote, transfer, payment) is carried over as it is, with the cursor, never blanked.
-  const formKey=f=>f.classList.contains('tv-tr')?'transfer':'pay'+(f.querySelector('[data-c="acc-save"]')?.dataset.trip||'')+(f.querySelector('[data-c="q-save"]')?'quote':'');
+  const formKey=f=>f.classList.contains('fc-q')?'enquiry':f.classList.contains('tv-tr')?'transfer':'pay'+(f.querySelector('[data-c="acc-save"]')?.dataset.trip||'')+(f.querySelector('[data-c="q-save"]')?'quote':'');
   function openForms(root){
     const at=document.activeElement, was=new Map([...(root?.querySelectorAll('.tv-q')||[])].map(f=>[formKey(f),{f, dirty:!!f.dataset.dirty, at:f.contains(at)?at:null}]));
     return now=>now.querySelectorAll('.tv-q').forEach(n=>{
       const o=was.get(formKey(n)); if(!o) return;
       if(o.dirty) n.replaceWith(o.f);
-      if(o.at) (o.dirty?o.at:n.querySelector('.'+(o.at.classList[0]||'none')))?.focus({preventScroll:true});
+      if(o.at) (o.dirty?o.at:o.at.dataset.f?n.querySelector(`[data-f="${o.at.dataset.f}"]`):n.querySelector('.'+(o.at.classList[0]||'none')))?.focus({preventScroll:true});
     });
   }
   let extraBox=null;
@@ -1022,8 +1190,9 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
       :'<div class="tv-none">No trip yet — ask for destination, dates and travellers.</div>';
     const [avb,avf]=avColor(l);
     const html=`<div class="tv-prof"><div class="av" style="background:${avb};color:${avf}">${e(iniOf(l)||ini)}</div><div><b title="${e(nm)}">${e(nameOf(l))}</b><small>${e(ig?'Instagram':(l.Phone?'+'+String(l.Phone).replace(/^\+/,''):'WhatsApp'))}</small></div></div>
+      ${FC?fcBox(l):''}
       <div class="tv-sec tv-conv-h"><h4>Conversation</h4><a data-c="transfer" title="Move this chat to another WhatsApp number">↪ Transfer</a></div>${trOpen===String(l.Id)?transferForm(l):''}${l.TransferredTo?`<div class="tv-none" style="padding-top:0">↪ Transferred to ${e(l.TransferredTo)}${l.TransferredAt?' · '+e(short(day(l.TransferredAt))):''}</div>`:''}<div class="tv-conv"></div>
-      ${statusBox(l)}
+      ${FC?'':statusBox(l)}
       <div class="tv-sec"><h4>Trip</h4><span><a data-c="quote">＋ Quote</a> · <a data-c="new">＋ New trip</a></span></div>${quoteOpen===String(l.Id)?quoteForm(l,b):''}${tripBox}
       <div class="tv-sec"><h4>Trips &amp; payments (${list.length})</h4></div>
       ${list.length?list.slice(0,5).map(x=>{ const [lbl,cls]=ST[st(x)]||[st(x),'warn'], pr=price(x), pd=paid(x);
@@ -1044,10 +1213,12 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
     paintConv();
     accLoad(l);
     box.oninput=ev=>{ const f=ev.target.closest('.tv-q'); if(f) f.dataset.dirty='1'; };
-    box.onchange=ev=>{ if(ev.target.matches('.tv-lst select')) statusPicked(l,ev.target); else if(ev.target.matches('.t-who')) transferPicked(ev.target); };
+    box.onchange=ev=>{ if(ev.target.dataset.f==='status'){ const x=box.querySelector('.fc-lost'); if(x) x.hidden=ev.target.value!=='lost'; }
+      if(ev.target.matches('.tv-lst select')) statusPicked(l,ev.target); else if(ev.target.matches('.t-who')) transferPicked(ev.target); };
     box.onclick=ev=>{
       const t=ev.target.closest('[data-t]'); if(t){ goParent('openTrip',{tripId:t.dataset.t,leadId:l.Id}); return; }
       const c=ev.target.closest('[data-c]'); if(!c) return;
+      if(c.dataset.c.startsWith('fc-')){ fcClick(l,c); return; }
       if(c.dataset.c==='quote'&&isKmc()){ window.lvKmcQuote(); return; }
       if(c.dataset.c==='quote'){ quoteOpen=quoteOpen===String(l.Id)?'':String(l.Id); paintInfoExtras(); p.querySelector('.tv-q input')?.focus(); return; }
       if(c.dataset.c==='q-cancel'){ quoteOpen=''; paintInfoExtras(); return; }
@@ -1071,10 +1242,10 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
   const pref=(k,def)=>{ try{ const v=localStorage.getItem(k); return v===null?def:v==='1'; }catch(_){ return def; } };
   const setPref=(k,on)=>{ try{ localStorage.setItem(k,on?'1':'0'); }catch(_){} };
   // Folders as icons: remembered; first time, on by itself below 1400px wide.
-  const railOn=()=>pref('lv_tv_rail',innerWidth<1400);
+  const railOn=()=>pref('lv_tv_rail',FC||innerWidth<1400);
   function setRail(on){ setPref('lv_tv_rail',on); H.classList.toggle('tv-rail',on); paintFolders(); }
   // Contact panel: Chats' own lv_chats_info choice (toggleInfo saves it); first time, open from 1600px.
-  const infoPref=()=>pref('lv_chats_info',innerWidth>=1600);
+  const infoPref=()=>pref('lv_chats_info',innerWidth>=(FC?1200:1600));
   const focusOn=()=>H.classList.contains('tv-focus');
   function setFocus(on){
     let cur=null; try{ cur=current; }catch(_){}
@@ -1159,6 +1330,12 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
       html=html.replace(/⏱\uFE0F?/g,MI['⏱']);
       // Third line → one status chip at the end of line two (the rest in its tooltip).
       const r3=/<div class="row3">([\s\S]*)<\/div><\/div><\/div>$/.exec(html);
+      if(FC){ // labels under the name and the last message
+        const pr=/<i class="prio[^>]*><\/i>/.exec(r3?r3[1]:'');
+        if(r3) html=html.replace(r3[0],()=>'</div></div>');
+        if(pr) html=html.replace('<div class="name"',pr[0]+'<div class="name"');
+        return html.replace(/<\/div><\/div>$/,()=>`${fcLabels(l)}</div></div>`);
+      }
       const t=rowTrip(l);
       if(r3||t||isKmc()){
         const body=r3?r3[1]:'';
@@ -1219,7 +1396,7 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
   // Inside the Flight CRM (fcframe=1): on by default at any width, and the side panels step aside
   // from the first letter typed; opening or clicking in a chat folds the folder column to icons.
   const IN_CRM=new URLSearchParams(location.search).get('fcframe')==='1';
-  const autoOn=()=>pref('lv_tv_autofocus',IN_CRM||innerWidth<1600);
+  const autoOn=()=>pref('lv_tv_autofocus',!FC&&(IN_CRM||innerWidth<1600));
   const typing=()=>H.classList.contains('tv-typing');
   let typT=null, held=false, backT=null, hoverT=null;
   function setTyping(on){
@@ -1282,6 +1459,8 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
     // Closing the chat leaves focus mode, so the list is back.
     wrapGlobal('closeConversation',()=>{ H.classList.remove('tv-focus'); held=false; setTyping(false); });
     wrapGlobal('renderInfo',paintInfoExtras);
+    if(FC){ wrapGlobal('renderContacts',fcFresh); setFilterFn(); try{ renderContacts(); }catch(_){} }
+    if(window.LVHScroll) ['filters','stageRow'].forEach(id=>LVHScroll(document.getElementById(id)));
     setWide(); WIDE.addEventListener?.('change',setWide);
     paintRow(); load();
   };
