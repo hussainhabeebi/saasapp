@@ -122,6 +122,8 @@ test('day close, month close locks the books, cancelled trip keeps the money', a
   const t3=(await call('boss@x.com','GET','/travel-acc/trip?id=103')).body.summary; assert.equal(t3.kept,300); assert.equal(t3.balance,0);
   // Month close: last month (no open items) → books lock to its end; money dated there is refused.
   const lm=day(-new Date().getUTCDate()).slice(0,7);
+  // Early in a month the cash taken above (3 days ago, refunded yesterday) is last month's: those days are closed first.
+  for(const d of [day(-3),day(-1)]) if(d.slice(0,7)===lm) assert.equal((await call('boss@x.com','POST','/travel-acc/dayclose',{date:d,counted:{Cash:0}})).status,200);
   const mc=(await call('boss@x.com','POST','/travel-acc/month/close',{month:lm})).body; assert.ok(mc.ok, JSON.stringify(mc));
   assert.equal((await call('boss@x.com','POST','/travel-acc/money',{kind:'receipt',trip_id:101,amount:5,method:'Cash',date:lm+'-05'})).status,409);
   assert.equal((await call('acc@x.com','POST','/travel-acc/month/close',{month:lm})).status,403);
