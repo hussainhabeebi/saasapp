@@ -78,7 +78,7 @@ const TITLES={dashboard:'Home',board:'Orders board',customers:'Customers',stock:
 const qsAuth=()=>`client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1&fcframe=1`;
 // ec: — a tab of ecom.html (one shared frame, moved with 'ecom:goto'); src: — its own page.
 const MODULES={
-  inbox:    {label:'Inbox',icon:'💬',src:()=>`chats.html?${qsAuth()}&skin=commerce`,frame:'chats',perm:'chats'},
+  inbox:    {label:'Inbox',icon:'💬',src:()=>`chats.html?${qsAuth()}&skin=commerce&fold=1`,frame:'chats',perm:'chats'},
   orders:   {label:'All orders',icon:'🧾',ec:'orders'}, products:{label:'Products',icon:'🏷️',ec:'products'}, forms:{label:'Order forms',icon:'📋',ec:'forms'},
   campaigns:{label:'Campaigns',icon:'📣',src:()=>'broadcast.html?embed=1&fcframe=1&view=campaigns',perm:'broadcast'},
   storeset: {label:'Store settings',icon:'🛒',ec:'settings'},
@@ -156,7 +156,7 @@ const _frames={}, _ready={}, _pending={}, frameKey=p=>MODULES[p].ec?'ecom':(MODU
 function ecomUrl(tab,o){ const u=new URLSearchParams({tab}); if(o.action) u.set('action',o.action); for(const [k,n] of [['order','order'],['name','cname'],['phone','cphone']]) if(o.data?.[k]) u.set(n,o.data[k]); return `ecom.html?${qsAuth()}&shell=commerce&${u}`; }
 function frameFor(p,o){
   const m=MODULES[p], key=frameKey(p); let f=_frames[key];
-  if(!f){ f=_frames[key]=document.createElement('iframe'); f.dataset.key=key; f.title=m.label; f.setAttribute('allow','clipboard-write; microphone; camera; geolocation'); f.src=m.ec?ecomUrl(m.ec,o):m.src(o); f.onload=()=>{ if(key!=='chats') frameReady(key); }; $('frames').appendChild(f); }
+  if(!f){ f=_frames[key]=document.createElement('iframe'); f.dataset.key=key; f.title=m.label; f.setAttribute('allow','clipboard-write; microphone; camera; geolocation'); f.src=m.ec?ecomUrl(m.ec,o):m.src(o); f.onload=()=>{ tint(f); if(key!=='chats') frameReady(key); }; $('frames').appendChild(f); }
   return f;
 }
 function showModule(p,o={}){
@@ -165,6 +165,21 @@ function showModule(p,o={}){
   if(!fresh&&m.ec) tell('ecom',{type:'ecom:goto',tab:m.ec,action:o.action||'',data:o.data||null});
   if(!fresh&&p==='gensettings'&&o.sub) tell(key,{type:'set:goto',page:o.sub});
   if(key==='chats'&&o.leadId) tell('chats',{source:'lv-dashboard',leadId:o.leadId});
+}
+// The existing pages wear this dashboard's colours instead of their own. Only here: the pages
+// themselves are not changed, and a dark page keeps its own background.
+function tint(f){
+  try{
+    const d=f.contentDocument, h=d.documentElement, st=getComputedStyle(document.documentElement), v=k=>st.getPropertyValue(k).trim(), a=v('--accent'), soft=`color-mix(in srgb, ${a} 12%, transparent)`;
+    const dark=h.classList.contains('dark')||(!h.classList.contains('light')&&f.dataset.key==='gensettings'&&matchMedia('(prefers-color-scheme: dark)').matches);
+    for(const el of [h,d.body]){ el.style.setProperty('--accent',a); el.style.setProperty('--accent-soft',soft); if(!dark) for(const k of ['--accent-ink','--bg','--line']) el.style.setProperty(k,v(k)); }
+    const css=d.createElement('style'); css.textContent='.save-btn:not(.sec),.btn-primary,.stat.accent,.onb-progress-fill,.biz-ai-fill{background:var(--accent)!important}'; d.head.append(css);
+    if(f.dataset.key==='gensettings'||dark) return;
+    // Chats and the store pages write their purple into the rules.
+    const to={'7C3AED':a,'8B5CF6':a,'9F5CF5':a,'6D28D9':v('--accent-ink'),'5B21B6':v('--accent-ink'),'EDE9FE':v('--accent-soft'),'DDD6FE':v('--line2'),'F7F5FF':v('--bg'),'F5F3FF':v('--bg'),'FBFAFF':v('--bg'),'F1EEFA':v('--line'),'E4E0F5':v('--line'),'0C0A1E':v('--ink'),'5B5280':v('--muted')};
+    const re=new RegExp('#('+Object.keys(to).join('|')+')\\b','gi'), dye=x=>{ if(x.tagName!=='STYLE'||x.dataset.dyed) return; x.dataset.dyed='1'; const t=x.textContent, n=t.replace(re,(m,c)=>to[c.toUpperCase()]); if(n!==t) x.textContent=n; };
+    d.querySelectorAll('style').forEach(dye); new f.contentWindow.MutationObserver(l=>l.forEach(m=>m.addedNodes.forEach(dye))).observe(d.head,{childList:true});
+  }catch(e){}
 }
 function frameReady(key){ _ready[key]=true; const m=_pending[key]; delete _pending[key]; if(m) tell(key,m); }
 function tell(key,msg){ const f=_frames[key]; if(!f) return; if(!_ready[key]){ _pending[key]=msg; return; } try{ f.contentWindow.postMessage(msg,location.protocol==='file:'?'*':location.origin); }catch(e){} }

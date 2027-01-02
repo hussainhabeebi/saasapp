@@ -94,7 +94,8 @@ const CV_PREF_KEY=()=>'lv_commerce_view_'+clientId;
 function cvPref(){ try{ return localStorage.getItem(CV_PREF_KEY())||'commerce'; }catch(e){ return 'commerce'; } }
 function cvSetPref(v){ try{ localStorage.setItem(CV_PREF_KEY(),v); }catch(e){} }
 const CV_DESKTOP=window.matchMedia('(min-width:768px)');
-function isCommerceView(){ return clientRecord?.industry==='ecommerce' && cvPref()!=='classic' && CV_DESKTOP.matches; }
+// Settings inside a skin's frame (?setonly=1): the skin around it has the menu, so no store workspace there.
+function isCommerceView(){ return !window.LV_SETONLY && clientRecord?.industry==='ecommerce' && cvPref()!=='classic' && CV_DESKTOP.matches; }
 function cvShopifyOn(){ return !!clientRecord?.shopify_shop_domain; }
 function cvBabyCare(){ try{ return ['baby_care','four_l'].includes(JSON.parse(clientRecord?.bot_config||'{}')?.ecom_communication_style); }catch(e){ return false; } }
 

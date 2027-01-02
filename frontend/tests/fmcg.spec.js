@@ -163,3 +163,31 @@ test('phone chat: full screen, its order on top, Back returns to the orders', as
   await f.locator('#list .contact', { hasText: 'Devi' }).click(); await expect(page.locator('body')).toHaveClass(/thread-open/); await expect(page.locator('#chatBar')).toBeHidden();
   await f.locator('.back').first().click(); await expect(page.locator('body')).not.toHaveClass(/thread-open/); await expect(f.locator('#list .contact')).toHaveCount(3);
 });
+
+test('General settings: only the settings, without the store workspace menu or an empty bar; our colour', async ({ page }) => {
+  const SITE = 'https://app.leadvyne.test', types = { html: 'text/html', js: 'text/javascript', css: 'text/css' };
+  await page.setViewportSize({ width: 1440, height: 860 }); await boot(page);
+  await page.route(SITE + '/**', route => { const f = new URL(route.request().url()).pathname.slice(1), ext = f.split('.').pop(); return types[ext] && f !== 'sw.js' ? route.fulfill({ path: path.resolve(__dirname, '..', f), contentType: types[ext] }) : route.fulfill({ status: 404, body: '' }); });
+  await page.goto(SITE + '/fmcg.html#gensettings');
+  const f = page.frameLocator('#frames iframe.on'); await expect(f.locator('#pageSettings .s-nav')).toBeVisible({ timeout: 15000 });
+  await expect(f.locator('#commerceSide:visible')).toHaveCount(0); await expect(f.locator('html')).not.toHaveClass(/cv-mode/);
+  expect((await f.locator('#pageSettings .s-nav').boundingBox()).y).toBeLessThan(90);                     // right under our header (62px)
+  expect(await f.locator('html').evaluate(h => getComputedStyle(h).getPropertyValue('--accent').trim())).toBe('#C2410C');
+  expect(await f.locator('#pageSettings .save-btn:visible').first().evaluate(b => getComputedStyle(b).backgroundImage)).toBe('none');
+  const rgb = 'rgb(194, 65, 12)'; await page.evaluate(() => go('orders'));                       // the store pages and Chats too
+  await expect(f.locator('.save-btn', { hasText: 'Confirmed order' })).toHaveCSS('background-color', rgb);
+  await expect(f.locator('.save-btn.sec', { hasText: 'Add Order' })).not.toHaveCSS('background-color', rgb);
+  await page.evaluate(() => go('inbox')); await expect(f.locator('.empty-main')).toHaveCSS('border-bottom-color', rgb);
+});
+
+test('inbox on a computer: opening a chat hides the folders; the left edge or ☰ brings them back', async ({ page }) => {
+  await phoneBoot(page, { fold: true }); await page.setViewportSize({ width: 1440, height: 860 }); await page.evaluate(() => go('inbox'));
+  const f = page.frameLocator('#frames iframe.on'), dir = f.locator('#cmFolders'), box = async s => f.locator(s).evaluate(e => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; });
+  await expect(dir).toBeVisible(); await f.locator('#list .contact', { hasText: 'Devi' }).click();
+  await expect(dir).toBeHidden(); expect((await box('#sidebar'))[0]).toBe(0);                     // the list moves to the edge, the chat gets the room
+  await page.mouse.move(64 + 4, 400); await expect(dir).toBeVisible(); await page.mouse.move(64 + 120, 300); await page.waitForTimeout(400); await expect(dir).toBeVisible();
+  await page.mouse.move(900, 400); await expect(dir).toBeHidden();
+  await f.locator('#cmListHead .fold').hover(); await expect(dir).toBeVisible(); await dir.locator('.fd', { hasText: 'Unread' }).click(); await expect(dir.locator('.fd.on')).toContainText('Unread');
+  await page.mouse.move(900, 400); await expect(dir).toBeHidden();
+  await page.evaluate(() => tell('chats', { source: 'lv-dashboard', close: true })); await expect(dir).toBeVisible();      // no chat open: the folders stay
+});

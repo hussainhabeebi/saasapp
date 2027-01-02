@@ -236,13 +236,21 @@ export function fmParseDetails(text, {need=['name','address','pincode']}={}){
   return out;
 }
 // A whole order in one message (the website's form text, or one typed in full): items and where to send it.
+// What the form itself says: item lines ("1 x Arabic Masala (100g) - ₹150") the catalogue does not
+// have, and its total. An item dropped in silence would ask the customer for too little.
+function formClaims(text, groups){
+  const ls=String(text||'').replace(/\*/g,'').split(/\n/).map(l=>l.trim());
+  const missing=ls.map(l=>l.match(/^(?:\d+[.)]\s+)?(\d{1,3}\s*[x×]\s+\D.*|.*\D\s*[x×]\s*\d{1,3}\s*(?:[=\-–].*)?)$/i)?.[1]).filter(l=>l&&!fmParseOrder(l,groups).length).map(l=>l.replace(/\s*[=\-–]\s*(?:₹|rs).*$/i,'').slice(0,60));
+  const tot=ls.map(l=>l.match(/^(?:grand\s+|order\s+|net\s+)?total(?:\s+amount)?\s*[:=\-]?\s*(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d+)?)/i)?.[1]).filter(Boolean).at(-1);
+  return {missing, total:tot?Number(tot.replace(/,/g,'')):0};
+}
 export function fmParseForm(text, groups){
   const L=fmLabels(text), body=L.product?[L.product, L.size, L.qty&&`x ${L.qty}`].filter(Boolean).join(' '):'';
   const lines=fmParseOrder(body||String(text||'').split(/\n/).filter(l=>!/^\s*(?:name|address|phone|mobile|pin)/i.test(l)).join('\n'),groups);
   // The address's own words must not be read as items twice.
   const det=fmParseDetails(L.count>=2?text:String(text||'').split(/\n/).filter(l=>!fmParseOrder(l,groups).length).join('\n'));
   const labelled=L.count>=3, whole=!!(det.address&&det.pincode);
-  return (labelled&&(L.product||lines.length||whole))||(whole&&lines.length)?{lines, details:det, asked:L.product||''}:null;
+  return (labelled&&(L.product||lines.length||whole))||(whole&&lines.length)?{lines, details:det, asked:L.product||'', ...formClaims(text,groups)}:null;
 }
 export const fmMissing=d=>['name','address','pincode'].filter(k=>!String(d?.[k]||'').trim());
 
@@ -434,6 +442,8 @@ export function fmDecide({text='', st:raw={}, groups=[], cfg=fmConfig({}), last=
   if(form){
     const lines=form.lines.length?form.lines:st.lines, base=form.lines.length?restart():st;
     const d=fmMissing(form.details).length===3?st.details:form.details;
+    if(form.missing.length) return {st:{...st, details:d}, say:[], act:'unmatched', why:`order form with an item that is not in the catalogue: ${form.missing.join(', ')}`};
+    if(form.total&&form.lines.length&&form.lines.every(fmLineDone)){ const t=fmTotals(form.lines,groups,cfg); if(Math.abs(t.total-form.total)>1) return {st:{...st, details:d}, say:[], act:'unmatched', why:`order form total is ${fmMoney(form.total,t.currency)}, our prices and shipping make ${fmMoney(t.total,t.currency)}`}; }
     if(form.asked&&!form.lines.length&&!st.lines.length) return {st:{...st, details:d}, say:[], act:'unmatched', why:'order form with an item that is not in the catalogue'};
     if(lines.length){ const bad=form.lines.find(l=>l.size); return go({...merge({...base, lines:[]},lines), details:{...d}, direct:bad?0:1, addon:1}); }
     if(!active) return {st:{...st, details:d}, say:[], act:'unmatched', why:'sent an address without saying what they want'};
