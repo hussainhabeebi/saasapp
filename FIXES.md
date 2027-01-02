@@ -945,3 +945,11 @@ reached the customer. If that fails too, the customer gets a short "our team wil
 is off, taken over or set to stay silent), the team a note on the chat, and the log says which step it stopped at.
 **Don't revert:** deleting the message before the turn ends, or retrying without `engineTurnReplied` (double replies).
 **Tested:** `bot-turn-guard.test.js`.
+
+### 53 — [backend] A task without a project could not be saved in Projects
+**Area:** `PM_TABLES.tasks`, `handlePmCreate`, `handlePmUpdate` (`cloudflare-worker/worker.js`)
+**Broke:** `/pm/tasks` answered with a server error for a task without a project, such as the copy the dashboard's
+New task makes: an empty `position` was refused by the table, and project automation then ran on a task that has none.
+**Fix:** `position` is 0 unless given; automation is skipped when `pmTaskRow` finds no project.
+**Don't revert:** the Claude connector's tasks (`mcp-server.js`) are made the same way.
+**Tested:** `mcp.test.js` ("tasks and meetings").

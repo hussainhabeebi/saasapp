@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Connect Claude · Leadvyne</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap">
+<style>
+:root{--bg:#EEF2F0;--card:#fff;--ink:#0F1A1E;--muted:#55666B;--line:#D7E0DC;--accent:#0A7F78;--accent-soft:#E6F6F4;--bad:#b42318}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+body{min-height:100vh;background:var(--bg);color:var(--ink);font:400 15px/1.5 Inter,system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;padding:32px 16px}
+.brand{font:700 20px "Space Grotesk",sans-serif;margin:0 0 20px}.brand span{color:var(--accent)}
+main{width:100%;max-width:440px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:24px}
+h1{font:700 21px/1.3 "Space Grotesk",sans-serif;margin-bottom:6px;overflow-wrap:anywhere}
+p{color:var(--muted)}
+.who{margin:16px 0;padding:12px 14px;border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere}
+.who b{display:block;font-weight:600}.who span{color:var(--muted);font-size:13.5px}
+fieldset{border:0}legend{font-weight:600;margin-bottom:8px}
+label{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border:1.5px solid var(--line);border-radius:10px;cursor:pointer;margin-bottom:8px}
+label:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+label:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+input{accent-color:var(--accent);width:18px;height:18px;margin-top:2px;flex:none}
+label b{font-weight:600;display:block}label small{color:var(--muted);font-size:13.5px}
+.row{display:flex;gap:10px;margin:16px 0}
+button{flex:1;min-height:44px;border-radius:10px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);font:600 15px Inter,system-ui,sans-serif;cursor:pointer}
+button.go{background:var(--accent);border-color:var(--accent);color:#fff}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}button:disabled{opacity:.55;cursor:default}
+.fine{font-size:13px}.err{color:var(--bad);margin-top:12px}.hidden{display:none}
+</style>
+</head>
+<body>
+<div class="brand">Lead<span>vyne</span></div>
+<main>
+  <div id="note" role="status"><p>Checking your sign-in…</p></div>
+  <form id="ask" class="hidden">
+    <h1><span id="app"></span> wants to use your Leadvyne account</h1>
+    <p>It will see what you see in Leadvyne: your leads, chats, meetings and tasks.</p>
+    <div class="who"><b id="account"></b><span id="email"></span></div>
+    <fieldset id="access">
+      <legend>What may it do?</legend>
+      <label><input type="radio" name="access" value="read" checked><span><b>View only</b><small>Find and read. Nothing in Leadvyne changes.</small></span></label>
+      <label id="writeOpt"><input type="radio" name="access" value="write"><span><b>View and make changes</b><small>Also add and edit leads, notes, tasks and meetings, and send messages to your customers.</small></span></label>
+    </fieldset>
+    <div class="row"><button type="button" id="no">Cancel</button><button type="submit" class="go" id="yes">Allow</button></div>
+    <p class="fine">You go back to <b id="host"></b> after this. Only allow it if you started this yourself. You can disconnect at any time in Settings → Integrations.</p>
+    <p class="err" id="err" role="alert"></p>
+  </form>
+</main>
+<script>
+const WORKER='https://leadvyne-api-proxy.leadvyne.workers.dev';
+const $=id=>document.getElementById(id);
+const req=new URLSearchParams(location.search).get('req')||'';
+let token=''; try{ token=localStorage.getItem('lv_session')||''; }catch(e){}
+function say(text){ const p=document.createElement('p'); p.textContent=text; $('note').replaceChildren(p); $('note').classList.remove('hidden'); $('ask').classList.add('hidden'); }
+function signIn(){
+  // dashboard.html comes back here once the person is in (showApp).
+  try{ sessionStorage.setItem('lv_after_login', 'connect-claude.html?req='+req); }catch(e){}
+  location.replace('dashboard.html');
+}
+async function call(path, body){
+  const r=await fetch(WORKER+path, {method:body?'POST':'GET', headers:{Authorization:'Bearer '+token, ...(body?{'Content-Type':'application/json'}:{})}, ...(body?{body:JSON.stringify(body)}:{})});
+  const d=await r.json().catch(()=>({}));
+  if(r.ok) return d;
+  throw Object.assign(new Error(d.error||'Something went wrong. Try again.'), {status:r.status});
+}
+async function decide(allow){
+  $('yes').disabled=$('no').disabled=true; $('err').textContent='';
+  try{
+    const d=await call('/oauth/decision', {id:req, allow, access:document.querySelector('input[name=access]:checked').value});
+    say(allow?'Connected. Taking you back…':'Cancelled. Taking you back…');
+    location.href=d.redirect;
+  }catch(e){
+    if(e.status===401) return signIn();
+    $('err').textContent=e.status?e.message:'No connection to Leadvyne. Check your internet and try again.';
+    $('yes').disabled=$('no').disabled=false;
+  }
+}
+$('ask').addEventListener('submit', e=>{ e.preventDefault(); decide(true); });
+$('no').addEventListener('click', ()=>decide(false));
+(async()=>{
+  if(!/^[\w-]+$/.test(req)) return say('This page opens when you connect Leadvyne in Claude. Start there: Settings → Connectors.');
+  if(!token) return signIn();
+  try{
+    await call('/session/me');   // also catches a session from before a password change
+    const d=await call('/oauth/request?id='+encodeURIComponent(req));
+    $('app').textContent=d.app_name; $('account').textContent=d.account||'Your account'; $('email').textContent='Signed in as '+d.email; $('host').textContent=d.return_host;
+    if(!d.can_write) $('writeOpt').classList.add('hidden');
+    $('note').classList.add('hidden'); $('ask').classList.remove('hidden');
+  }catch(e){
+    if(e.status===401) return signIn();
+    say(e.status?e.message:'No connection to Leadvyne. Check your internet and reload this page.');
+  }
+})();
+</script>
+</body>
+</html>

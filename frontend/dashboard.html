@@ -4815,6 +4815,21 @@ const ROLES = {
       <nav class="s-nav" aria-label="Settings"></nav>
       <div class="page-pad s-content">
         <div class="s-page-head"><h1 class="s-page-title">Integrations</h1><p class="s-page-desc">Connect the other tools you use.</p></div>
+        <!-- Claude connector (MCP) — cloudflare-worker/mcp-server.js -->
+        <div class="card" style="margin-bottom:14px" id="claudeCard">
+          <div class="settings-section" style="margin-bottom:0">
+            <div class="s-head">🤖 Claude</div>
+            <div class="s-note">Ask Claude about your leads, chats, meetings and tasks, and let it update them if you choose. Each person connects their own login, and Claude sees only what that person sees.</div>
+            <label class="form-label" for="claudeUrl">Connector address</label>
+            <div style="display:flex;gap:8px;margin-bottom:8px">
+              <input class="form-input" id="claudeUrl" type="text" readonly onfocus="this.select()" style="flex:1;min-width:0">
+              <button class="save-btn" onclick="claudeCopyUrl()">Copy</button>
+            </div>
+            <div class="s-note">In Claude, open Settings → Connectors → Add custom connector, paste the address and press Connect. On a Team or Enterprise plan, the Claude owner adds it first.</div>
+            <div id="claudeConnections" style="margin-top:10px"></div>
+          </div>
+        </div>
+
         <!-- Resend (Email) -->
         <div class="card" style="margin-bottom:14px">
           <div class="settings-section" style="margin-bottom:0">
@@ -7613,6 +7628,9 @@ function openSkinPicker(){
       else showToast('Classic dashboard is now the skin for your team'); }});
 }
 function showApp(){
+  // Came here only to sign in for connect-claude.html (Claude connector) → back to it.
+  let next=''; try{ next=sessionStorage.getItem('lv_after_login')||''; sessionStorage.removeItem('lv_after_login'); }catch(e){}
+  if(/^connect-claude\.html\?req=[\w-]+$/.test(next)){ location.replace(next); return; }
   const custom=customDashboardUrl();
   if(custom){ location.replace(custom); return; }
   $id('gate').classList.add('hidden');
@@ -18779,7 +18797,33 @@ async function fastLeadsEnable(){
   }catch(e){ msg.textContent='Network error — please try again.'; btn.disabled=false; }
 }
 
+/* ── Claude connector: who has connected, and Disconnect ── */
+async function claudeCopyUrl(){
+  try{ await navigator.clipboard.writeText($id('claudeUrl').value); showToast('Address copied','ok'); }
+  catch(e){ $id('claudeUrl').select(); showToast('Press Ctrl+C to copy','err'); }
+}
+async function claudeConnectionsLoad(){
+  $id('claudeUrl').value=CONFIG.WORKER_BASE+'/mcp';
+  const box=$id('claudeConnections');
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/mcp/connections`,{headers:ncAuthHeaders()});
+    const d=await r.json(); if(!r.ok) throw new Error(d.error);
+    const when=t=>new Date(t).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
+    box.innerHTML=d.connections.length?d.connections.map(c=>`<div style="display:flex;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)">
+      <div style="flex:1;min-width:0;overflow-wrap:anywhere"><b>${esc(c.app_name)}</b> · ${esc(c.email)}<div class="s-note" style="margin:0">${c.access==='write'?'View and make changes':'View only'} · last used ${esc(when(c.last_used_at))}</div></div>
+      <button class="btn btn-secondary btn-sm" onclick="claudeDisconnect('${esc(c.id)}',this)">Disconnect</button></div>`).join(''):'<div class="s-note">Nobody has connected Claude yet.</div>';
+  }catch(e){ box.innerHTML='<div class="s-note">Could not load the connections. Reload to try again.</div>'; }
+}
+async function claudeDisconnect(id,btn){
+  btn.disabled=true;
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/mcp/connections/revoke`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({id})});
+    if(!r.ok) throw new Error((await r.json().catch(()=>({}))).error||'Could not disconnect');
+    showToast('Disconnected','ok'); claudeConnectionsLoad();
+  }catch(e){ btn.disabled=false; showToast(e.message,'err'); }
+}
 function integrationsInit(){
+  claudeConnectionsLoad();
   fastLeadsLoad();
   renderShopifyStatus();
   renderSheetsList();

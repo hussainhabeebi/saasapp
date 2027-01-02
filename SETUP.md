@@ -10724,3 +10724,39 @@ draft invoice on the contract's billing day → owner approves → sent with a p
 - Server: `cloudflare-worker/cleaning*.js`, tables `cln_*` (`migrations/0160_cleaning.sql`; also created
   on first use), route `/cleaning/*`, and the 15-minute cron. Tests: `cleaning*.test.js` and
   `frontend/tests/cleaning.spec.js`, which runs the pages against the real Worker.
+
+## 🤖 Claude connector (MCP) (`cloudflare-worker/mcp-server.js`, `mcp-oauth.js`, `frontend/connect-claude.html`)
+
+Lets a customer use their Leadvyne account from Claude: ask about leads, chats, meetings and tasks, and,
+if they allow it, change them.
+
+**Address:** `https://leadvyne-api-proxy.leadvyne.workers.dev/mcp`
+
+- **Claude (web, desktop, phone):** Settings → Connectors → Add custom connector → paste the address →
+  Connect. On a Team or Enterprise plan the Claude owner adds it first, then each person connects.
+- **Claude Code:** `claude mcp add --transport http leadvyne https://leadvyne-api-proxy.leadvyne.workers.dev/mcp`, then `/mcp` to sign in.
+- **In Leadvyne:** Settings → Integrations → Claude shows the address, who has connected, and Disconnect.
+
+**Setup:** none. No new secret: tokens are signed with `SESSION_SIGNING_KEY`. The two tables
+(`migrations/0170_mcp_connect.sql`) are also made on first use. `APP_BASE_URL` decides where the consent
+page opens. Changing `SESSION_SIGNING_KEY` disconnects everybody.
+
+**What Claude can do:** a tool calls the same Worker routes as the dashboard, as the person who connected
+(a 5-minute session that never leaves the Worker). So it sees what they see, and a change to their role,
+channels or lead access applies to Claude at once. Two dashboard rules that live only in the browser are
+repeated in `mcp-server.js` (`canSeeLead`, `assignTarget`): change them in both places.
+
+- *View only* (the default): account, Home numbers, leads, chats, meetings, tasks.
+- *View and make changes*: also add and edit leads, team notes, chat status and assignment, meetings,
+  tasks, and WhatsApp / Instagram replies. Nothing can be deleted, and WhatsApp's 24-hour rule is checked first.
+
+**Sign-in rules, on purpose:**
+
+- Only Claude's own callback addresses and localhost can receive a sign-in code (`mcpRedirectAllowed`).
+  Opening this to other apps would let a stranger's site ask customers for access with a real Leadvyne link.
+- Access ends at once on Disconnect, on removal from the team and after a password reset; otherwise
+  after 90 days without use. Admin's "Log in as client" session can't connect Claude.
+- Limits: 120 calls a minute per connection. Logs hold the tool name, client and time, never what was asked.
+
+**Adding a tool:** add an entry to `TOOLS`, with `write:true` if it changes anything, and a test in
+`mcp.test.js`. Use `x.api(...)` to call a route, and `whereValue()` around any text put in a `where`.
