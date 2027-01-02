@@ -78,7 +78,7 @@ import {B2B_STYLE,B2B_STATE_TTL_MS,b2bIsStyle,b2bAgencyName,b2bNormalizeConfig,b
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
 import {airAnswerLang,airAnswerLive,airAnswerQuestions,airAnswerSensitive,airAnswerWordings,airAnswersBlock,airCleanStyle,airLearnPrompt,airParseLearned,airParseStyle,airRankAnswers,airStylePrompt,AIR_ANSWER_LANGS,AIR_ANSWER_TTL_MS,AIR_STYLE_MIN_MESSAGES} from './airindia-learn.js';
 import {AIR_VOICE_UNHEARD_TEXT,airClosestItems,airPickText,airIntentOf,airIsAfterSale,airIntelPrompt,airIntelParse,airIntelRows,airOptionsText,airOptionPick,airOptionsWaiting} from './airindia-intel.js';
-import {tcOn,tcKindIn,tcBareKind,tcUnstick,tcRowKind,tcListRows,tcListText,tcListPick,tcVideoType} from './tripcod.js';
+import {tcOn,tcKindIn,tcBareKind,tcUnstick,tcRowKind,tcListRows,tcListText,tcListPick,tcVideoType,tcHeard,tcWhisper,tcVoiceFallback} from './tripcod.js';
 import {AIR_ANSWER_SIZE,airSameQuestion,airOwnFaresText,AIR_PRICE_CAP,airPackagePick,airWithoutHome,airIsQuestionLike,airWithDestinations,airHumanNote,airTripSlots,airAskNeedRows,AIR_ASK_NEED_TEXT,AIR_ASK_NEED_GAP_MS,airBuildUnderstandPrompt,airFixFlightWords,airTravelAsk,airIsKnownCode,AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airIsGreetingOnly,airChatOngoing,airGreetBack,AIR_ONGOING_MS,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,airVisaUnlistedText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airIsChatReply,AIR_BACK_REF,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {ltFareRoute,LT_PACKAGE_KINDS,ltPackageKindAsk,LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltTripPlaces,ltVisaMatchRows,LT_VISA_KINDS,ltVisaKindAsk,LT_MENU_MAX_ROWS} from './live-travel-wa-menu.js';
@@ -24940,7 +24940,10 @@ export async function engineTranscribeVoiceNote(env, c, clientId, audio, {histor
     }
   }
   const text=await geminiFn(env, audio.mimeType, audio.base64, expected, vocabHint);
-  return text?{text, lang:'', by:'Gemini'}:unsure;
+  if(text||unsure||!tcOn(c)) return text?{text, lang:'', by:'Gemini'}:unsure;
+  // Tripcod: one more listener before giving up (tripcod.js).
+  const last=await tcWhisper(env, audio.base64).catch(async e=>{ await reportOpsError(env, 'Tripcod voice note — Workers AI transcription failed', e, {clientId}).catch(()=>{}); return ''; });
+  return last?{text:last, lang:'', by:'Workers AI'}:null;
 }
 
 async function engineGeminiTranscribeVoice(env, mimeType, base64, langHintCode, vocabHint){
@@ -35198,7 +35201,10 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
   // What the pickers really send (greeting back, the customer's language): the saved copy is the same
   // text, or Chats shows the reply twice.
   c={...c,_airSent:[]};
-  const r=await engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userText,mediaType,ctx);
+  const tcVoice=mediaType==='voice'&&tcOn(c)&&airIsStyle(c);
+  let r=await engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,tcVoice?tcHeard(userText):userText,mediaType,ctx)
+    .catch(async e=>{if(!tcVoice)throw e;await reportOpsError(env,'Airindia flow failed',e,{clientId}).catch(()=>{});return {silent:true,reason:'error'};});
+  if(tcVoice&&r?.silent)r=await tcVoiceTurn(env,c,clientId,state,phone,inboxId,userText,r).catch(()=>null)||r;
   if(r?.turn?.deliver){const send=r.turn.deliver,sent=c._airSent;r.turn.deliver=async()=>{const o=await send();if(sent.length===1&&sent[0].from===r.turn.text)r.turn.sentText=sent[0].to;return o;};}
   if(greet){
     if(r?.turn){
@@ -35222,6 +35228,20 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
     r.turn.text=await airLocalize(env,{...c,_airLang:r.turn._airLang},r.turn.text);
   return r;
 }
+// Tripcod: a voice note the flow would leave unanswered (not heard, or not understood) gets a short
+// reply with the Menu. Still silent when a teammate has the chat, for a partner, and for "ok" / "thanks".
+async function tcVoiceTurn(env,c,clientId,state,phone,inboxId,userText,r){
+  const t=tcVoiceFallback(r.reason);
+  if(!t||state.stage==='human_handover'||state.lead?.Handover==='Yes')return null;
+  const heard=!/^\(SYSTEM NOTE/i.test(String(userText||''));
+  if(heard&&airIsChatReply(userText))return null;
+  const pr=airExtraOn(c,'partners')&&phone?await airPartnerGet(env,clientId,phone).catch(()=>null):null;
+  if(pr&&pr.status!=='customer')return null;
+  if(await airStaffActiveAt(env,c,clientId,{convId:state.convId,leadId:state.leadId,lead:state.lead}))return null;
+  if(c._voiceOnce)c._voiceOnce.used=true; // as text: seen at once, never lost with an audio file
+  return {turn:{route:'travel_airindia',next:state.stage||'new',preserveCrmStage:true,lang:c.language||'en',qualAnswers:state.qualAnswers||{},
+    historyUserText:heard?userText:'🎤 Voice note',text:t,deliver:()=>airSendMenu(env,c,clientId,state.convId,phone,inboxId,t,{human:c.handover_enabled!=='No'})}};
+}
 async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userText,mediaType,ctx=null){
   // A voice note arrives here as its transcript and is answered like a typed message. Strict: a
   // recording that couldn't be transcribed, or a photo / file, gets no reply at all — never the
@@ -35234,7 +35254,8 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     if(state.stage==='human_handover'||state.lead?.Handover==='Yes')return {silent:true};
     // A voice note nobody could transcribe still gets a reply (Extras → smart_options): it is with the
     // team, and the options — once, like any question we can't answer. Never while staff or a partner has it.
-    const openedHere=mediaType==='voice'&&phone&&airExtraOn(c,'smart_options')
+    const openedHere=mediaType==='voice'&&phone&&!tcOn(c)&&airExtraOn(c,'smart_options') // Tripcod: tcVoiceTurn
+      &&state.stage!=='human_handover'&&state.lead?.Handover!=='Yes'
       &&!(await airStaffActiveAt(env,c,clientId,{convId:state.convId,leadId:state.leadId,lead:state.lead}))
       &&!(airExtraOn(c,'partners')&&['partner','suggested'].includes((await airPartnerGet(env,clientId,phone).catch(()=>null))?.status));
     const vst=openedHere?await airLoad(env,clientId,phone).catch(()=>null):null;

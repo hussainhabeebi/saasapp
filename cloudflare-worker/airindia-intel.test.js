@@ -245,6 +245,13 @@ describe('voice notes and several questions', ()=>{
       assert.ok((await h.say('AIR:cat:packages')).turn);
     }finally{h.done();}
   });
+  test('handed over to the team: no reply to a voice note nobody could hear', async()=>{
+    const h=chat();
+    try{
+      const r=await engineHandleAirIndia(h.env,{Id:7,industry:'travel',client_name:'ABC',lt_chat_style:'airindia'},7,{convId:'88',stage:'human_handover',qualAnswers:{}},PHONE,'',UNREAD,'voice');
+      assert.equal(r.silent,true);
+    }finally{h.done();}
+  });
   test('two questions, one answered: the answer, and the rest goes to the team', async()=>{
     const h=chat({answer:()=>({known:true,answer:'Visa is AED 350.\nIt takes 3 days.',missing:'lounge price'})});
     try{
