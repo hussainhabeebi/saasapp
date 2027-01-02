@@ -7596,7 +7596,7 @@ function taMergeLocal(){const loc=taLoadLocal();if(loc.ta_enabled&&!clientRecord
 
 // Leadvyne Admin → Edit client → "Custom dashboard": this client works in a separate page.
 // ?classic=1 (its menu's "Full dashboard" link) stays here.
-const CUSTOM_DASHBOARDS={'flight-crm':'flight-crm.html','scallops':'scallops.html','kmc':'kmc.html','hospitality':'hospitality-skin.html','travel-agency':'travel-skin.html','ecom-crm':'ecom-crm.html','cleaning':'cleaning.html','fazil-desk':'fazil-desk.html'};
+const CUSTOM_DASHBOARDS={'flight-crm':'flight-crm.html','scallops':'scallops.html','kmc':'kmc.html','hospitality':'hospitality-skin.html','travel-agency':'travel-skin.html','ecom-crm':'ecom-crm.html','fmcg':'fmcg.html','cleaning':'cleaning.html','fazil-desk':'fazil-desk.html'};
 function customDashboardUrl(){
   const page=CUSTOM_DASHBOARDS[String(clientRecord?.custom_dashboard||'').trim()];
   if(!page||new URLSearchParams(location.search).get('classic')==='1') return '';
@@ -8929,6 +8929,8 @@ const DEFAULT_PIPELINE_STAGES={
 function pipelineUsesStatusBoard(){ return clientRecord?.industry==='travel'; }
 function defaultPipelineStages(){
   const ind=clientRecord?.industry||'general';
+  // The stages the FMCG order flow sets by itself (cloudflare-worker/ecom-fmcg.js FM_STAGES).
+  if(clientRecord?.custom_dashboard==='fmcg') return _PL(['order_placed','Order Placed'],['payment_done','Payment Done'],['shipped','Shipped'],['delivered','Delivered'],['review_requested','Review Request'],['lost','Lost']);
   // General accounts schedule meetings and send proposals from Chats (📅 Meeting → Meeting Scheduled,
   // 📑 AI Proposal → Proposal Sent), so the board needs those columns even without a default pipeline.
   if(NO_DEFAULT_PIPELINE_INDUSTRIES.has(ind)) return ind==='general'?[{id:'meeting_scheduled',label:'Meeting Scheduled'},{id:'proposal_sent',label:'Proposal Sent'}]:[];
@@ -28682,7 +28684,7 @@ async function deleteHospBooking(id){
    not a behavior change. See chats.js's own header comment for what it depends on from this
    file. ── */
 </script>
-<script src="dashboard-skins.js?v=7" defer></script>
+<script src="dashboard-skins.js?v=8" defer></script>
 <script src="chats.js?v=8"></script>
 <script src="hospitality-pro.js?v=1"></script>
 <script src="hospitality-import.js?v=1"></script>
