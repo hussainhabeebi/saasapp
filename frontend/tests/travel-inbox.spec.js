@@ -25,7 +25,7 @@ function conv(id, name, phone) {
     last_message_preview: `hello ${id}`, last_message_dir: 'in', last_sender: 'customer', last_customer_at: minsAgo(id), synced: 1, updated_at: minsAgo(60) };
 }
 
-async function openChats(page, skin = 'travel', { slowTrips = false, extra = [], accounts = null, qs = '' } = {}) {
+async function openChats(page, skin = 'travel', { slowTrips = false, extra = [], accounts = null, qs = '', boot = {}, onAct = null } = {}) {
   const calls = { trips: 0, cases: 0, tripPatch: [], transfer: [] };
   const rows = [conv(1, 'Murshid', '919800000001'), conv(2, 'Asha', '919800000002'), conv(3, 'Binu', '919800000003'), ...extra];
   await page.route('**/*', async route => {
@@ -43,7 +43,8 @@ async function openChats(page, skin = 'travel', { slowTrips = false, extra = [],
         customer_text: `Hi Asha 😊\n\n*${b.to_name}* from our team will take care of your enquiry from here.` } }); }
     if (p.endsWith('/tables/bk/records') && req.method() === 'PATCH') { calls.tripPatch.push(JSON.parse(req.postData() || '{}')); return route.fulfill({ json: {} }); }
     if (p.endsWith('/session/me')) return route.fulfill({ json: { email: 'o@x.test', client: { authentik_email: 'o@x.test', industry: 'travel', business_name: 'Skyline Travels', ta_enabled: 'Yes', review_link: 'https://g.page/r/sky', team_whatsapp: JSON.stringify({ 'rahul@x.test': '+91 90000 11111' }), ta_table_ids: JSON.stringify({ bookings: 'bk', cases: 'cs' }) } } });
-    if (p.endsWith('/chats/v2/bootstrap')) return route.fulfill({ json: { version: 'v1', me: { email: 'o@x.test', staff: false }, agents: [], labels: [], inboxes: [], canned: [], settings: {}, views: [], macros: [] } });
+    if (p.endsWith('/chats/v2/bootstrap')) return route.fulfill({ json: { version: 'v1', me: { email: 'o@x.test', staff: false }, agents: [], labels: [], inboxes: [], canned: [], settings: {}, views: [], macros: [], ...boot } });
+    if (onAct && p.endsWith('/chats/v2/act')) return route.fulfill({ json: { rows: [onAct(req.postDataJSON(), rows)] } });
     if (p.endsWith('/chats/v2/counts')) return route.fulfill({ json: { all: 3, unread: 0, unread_by_channel: { whatsapp: 0, instagram: 0 } } });
     if (p.endsWith('/chats/v2/list')) return route.fulfill({ json: { rows: url.searchParams.get('updated_since') !== null ? [] : rows, cursor: null } });
     if (p.endsWith('/chats/v2/thread')) return route.fulfill({ json: { messages: [{ id: 1, role: 'user', content: 'Hi', ts: minsAgo(5) }], has_more: false, conversation: rows[0] } });
@@ -280,6 +281,34 @@ test.describe('Chats for travel agencies (skin=travel)', () => {
     expect(order.indexOf('callBtn')).toBeLessThan(order.indexOf('tvHeadBtns'));
     expect(order.indexOf('tvHeadBtns')).toBeLessThan(order.indexOf('menuBtn'));
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  });
+
+  test('labels: a button in the chat header adds and removes them', async ({ page }) => {
+    const acts = [], tagged = (row, list) => Object.assign(row, { labels: list.join(', '), labels_key: ',' + list.map(x => x.toLowerCase()).join(',') + ',' });
+    await openChats(page, 'travel', {
+      extra: [tagged(conv(4, 'Dina', '919800000004'), ['VIP'])],
+      boot: { travel: true, labels: ['VIP', "Don't call"] },
+      onAct: (b, rows) => {
+        acts.push(b);
+        const row = rows.find(x => x.lead_id === b.ids[0]), had = row.labels.split(', ').filter(Boolean);
+        return tagged(row, b.op === 'label_add' ? [...had, b.args.label] : had.filter(x => x !== b.args.label));
+      },
+    });
+    await page.locator('#list .contact', { hasText: 'Dina' }).click();
+    const btn = page.locator('#lblBtn'), pick = t => page.locator('#ddMenu button', { hasText: t });
+    await expect(btn).toBeInViewport({ ratio: 1 });
+    await expect(btn.locator('svg')).toHaveCount(1);
+    await expect(btn).toHaveText(/Labels\s*1/);
+    await btn.click(); await pick("Don't call").click();
+    await expect.poll(() => acts.at(-1)).toMatchObject({ op: 'label_add', ids: [4], args: { label: "Don't call" } });
+    await expect(btn).toHaveText(/Labels\s*2/);
+    await btn.click(); await pick('VIP').click();
+    await expect.poll(() => acts.at(-1)).toMatchObject({ op: 'label_remove', args: { label: 'VIP' } });
+    await expect(btn).toHaveAttribute('title', /Labels: Don't call/);
+    if (process.env.SHOT_L) { await btn.click(); await page.screenshot({ path: process.env.SHOT_L }); }
+    await page.setViewportSize({ width: 390, height: 844 });
+    // The row of buttons scrolls sideways on a phone (the header can repaint meanwhile, so try again).
+    await expect(async () => { await btn.scrollIntoViewIfNeeded({ timeout: 500 }); await expect(btn).toBeInViewport({ ratio: 0.95, timeout: 500 }); }).toPass({ timeout: 5000 });
   });
 
   test('inside the Flight CRM (wide screen): opening a chat folds the folders; the first letter hides the side panels', async ({ page }) => {
