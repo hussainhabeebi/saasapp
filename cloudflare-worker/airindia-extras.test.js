@@ -279,7 +279,7 @@ describe('extras: worker', ()=>{
   });
 
   test('unanswered questions → report; a saved answer is used by the bot next time', async()=>{
-    const h=await harness();
+    const h=await harness({client:{lt_airindia_smart_options:false}});
     try{
       await h.say('menu');
       h.ai={known:false,answer:'',topic:'Canton fair',kind:'business',book:false,agent:false};
@@ -941,7 +941,7 @@ describe('AI flight label', ()=>{
   });
   const ASK='How can we help you? 🙂';
   test('the AI can\'t tell → a neutral question once, never "a flight?"; "ok" never triggers it', async()=>{
-    const h=await quick({client:{lt_airindia_repeat:false}});
+    const h=await quick({client:{lt_airindia_smart_options:false,lt_airindia_repeat:false}});
     try{
       await h.say('menu');h.ai=ai({flight:'maybe'});
       assert.equal((await h.say('ok')).silent,true);
@@ -949,7 +949,7 @@ describe('AI flight label', ()=>{
       assert.equal((await h.say('hello anyone there please')).silent,true,'asked once');
       assert.match((await h.say('✈️ Flight')).turn.text,/where from/i);
     }finally{h.done();}
-    const off=await quick({client:{lt_airindia_flight_check:false}});
+    const off=await quick({client:{lt_airindia_smart_options:false,lt_airindia_flight_check:false}});
     try{await off.say('menu');off.ai=ai({flight:'maybe'});assert.equal((await off.say('is anything possible next month')).silent,true);}finally{off.done();}
   });
   test('the real chat "Any stays available today / Camping": the AI reads it as a stay → matching items, or the team', async()=>{
@@ -962,7 +962,7 @@ describe('AI flight label', ()=>{
       assert.equal(r.turn.sentText,"Here's what we have 👇\nTap *View list* for details.",'Chats keeps the text that was sent');
       assert.ok(!h.cw.some(x=>/Invented/.test(x)));
     }finally{h.done();}
-    const n=await quick();
+    const n=await quick({client:{lt_airindia_smart_options:false}});
     try{
       await n.say('Hi');n.ai=ai({product:'stays',topic:'camping stay',flight:'maybe'});
       assert.match((await n.say('Any stays available today\nCamping')).turn.text,/Our team will connect with you about \*camping stay\* shortly/);
@@ -972,7 +972,7 @@ describe('AI flight label', ()=>{
     }finally{n.done();}
   });
   test('the AI fails: a short second try reads the words; twice down → the team, no guess', async()=>{
-    const h=await quick();const inner=globalThis.fetch;let second='';
+    const h=await quick({client:{lt_airindia_smart_options:false}});const inner=globalThis.fetch;let second='';
     globalThis.fetch=async(url,o={})=>{
       if(String(url).includes('generativelanguage')&&/You read WhatsApp messages sent to/.test(String(o.body||'')))return second?Response.json({candidates:[{content:{parts:[{text:second}]}}]}):new Response('busy',{status:503});
       return inner(url,o);
@@ -991,7 +991,7 @@ describe('AI flight label', ()=>{
     assert.equal(airParseAiReply('sorry'),null);
   });
   test('a change or status question is never met with silence', async()=>{
-    const h=await quick();
+    const h=await quick({client:{lt_airindia_smart_options:false}});
     try{await h.say('menu');h.ai=ai({flight:'change',topic:'ticket date change'});
       const r=await h.say('need to move my ticket to another date');
       assert.equal(r.turn.text,'Our team will connect with you about *ticket date change* shortly 🙏');
@@ -1161,7 +1161,7 @@ describe('AI flight label', ()=>{
     }finally{h.done();}
   });
   test('nothing listed → "our team will connect with you", not silence and not the flight question', async()=>{
-    const h=await quick({client:{lt_airindia_match_language:false}});
+    const h=await quick({client:{lt_airindia_smart_options:false,lt_airindia_match_language:false}});
     try{
       await h.say('Hello');h.ai=ai({flight:'maybe',topic:'package countries',product:'packages'});
       const r=await engineHandleAirIndia(h.env,h.c,7,h.state,PHONE,'',VOICE,'voice');

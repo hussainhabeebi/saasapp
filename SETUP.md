@@ -10538,6 +10538,14 @@ account: Leadvyne Admin → Edit client → **Custom dashboard → Travel Agency
   account (industry travel, or Travel Agency on) whose chat style is blank. A style already chosen is
   kept, and the dashboard shows a "Use the Airindia flow" button instead. Other accounts keep their
   bot. Going back to another skin does not change the chat style: use Travel Chat Style.
+- **🧠 Questions it can't answer** (`cloudflare-worker/airindia-intel.js`; Travel Chat Style → Airindia →
+  ✨ Extras → *Options when the bot can't answer*, on by default). Rules in several languages and a separate AI
+  step work out what the customer is asking. If the information is there, it is answered; if not, the
+  nearest things the bot can help with go out as options, once. Until one is picked, or the customer asks
+  something the bot knows, other unknown messages get no reply (up to 12 hours); the team gets a note each time.
+  A refund, PNR or visa-status question never gets a product list or a new flight search. Chit-chat, partner
+  chats and chats with the team stay silent. While on, it replaces the "chat with your assigned
+  staff" link and the "How can we help you?" question. Off: as before.
 - **Its own pages** (`travel-skin.js`): Dashboard (enquiries, trips, balance to collect, what the bot
   did in the last 7 days, questions it skipped), Enquiries, Follow-ups.
 - **Enquiries** use the Status Board's statuses (`TravelStatus` + `Stage`, renamed or added stages

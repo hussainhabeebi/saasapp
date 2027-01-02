@@ -23,12 +23,15 @@
    Typed questions anywhere (or voice notes, as their transcript): answered ONLY from the bot prompt,
    knowledge base and the agency's catalogues — a product question gets that catalogue's list, and an
    item tapped from it comes with its photos, video and PDF; anything else gets one short sentence,
-   then the customer's current step again 5 seconds later. A question none of them cover gets no
-   reply at all: the bot waits for the next question, and the team gets a private note.
+   then the customer's current step again 5 seconds later. A question none of them cover gets the
+   nearest things we can help with as options to tap (airindia-intel.js, Extras → smart_options), once;
+   until one is picked the bot stays silent, and the team gets a private note. With smart_options off
+   there is no reply at all.
    Pure (no I/O) — storage, the AI call, the form and WhatsApp sends live in worker.js.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 import {rv1ParseDate} from './hospitality-resorts-v1.js';
+import {airIsServiceAsk,airIsAfterSale,airOptionActionRows} from './airindia-intel.js';
 
 export const AIRINDIA_STYLE='airindia';
 export const AIR_PREFIX='AIR:';
@@ -490,7 +493,7 @@ export function airTapValue(input, {human=true}={}){
   if(raw.toUpperCase().startsWith(AIR_PREFIX)) return AIR_PREFIX+raw.slice(AIR_PREFIX.length);
   const n=norm(raw);
   if(!n) return '';
-  const rows=[...airMenuRows({human}),...airBookingRows(),...airBackRows(),...airConfirmButtons(),...airAskNeedRows(),...airOldCheckRows()];
+  const rows=[...airMenuRows({human}),...airBookingRows(),...airBackRows(),...airConfirmButtons(),...airAskNeedRows(),...airOldCheckRows(),...airOptionActionRows()];
   const hit=rows.find(r=>norm(r.title)===n);
   if(hit) return hit.value;
   if(/^(?:booking|book|book (?:a )?(?:flight|ticket)|flight booking|new booking)$/.test(n)) return n==='booking'?`${AIR_PREFIX}booking`:`${AIR_PREFIX}book`;
@@ -885,6 +888,10 @@ export function airDecide(state, text, opts={}){
   const ft=opts.localText?String(opts.localText(t)||t):t;
   const exact={isPlaceExact:opts.isPlaceExact||(()=>false),isCountryName:opts.isCountryName||(()=>false)};
   const route=tap?null:airRouteIn(ft,exact.isPlaceExact,{isCountry:exact.isCountryName,today});
+  // "Refund for my Dubai ticket", "my PNR": about a booking they already have, never a new search —
+  // unless a whole new trip is in the message.
+  const typed=tap?null:airParseTyped(t,today);
+  const afterSale=!tap&&airIsAfterSale(ft)&&!(typed?.origin&&typed?.destination&&typed?.date);
   // A new chat: a greeting gets the welcome; a person request hands over; a question is answered
   // (the catalogues, then the AI) — never ignored behind a bare welcome.
   if(!st&&!tap){
@@ -892,11 +899,11 @@ export function airDecide(state, text, opts={}){
     // "Book me a ticket to Georgia" / "Kochi to Dubai 25 Dec" as the first message: keep what
     // they said, ask the rest.
     if(airIsFlightAsk(ft)||airParseTyped(t,today)||route){
-      const sl=airParseSlots(ft,today,opts.isPlace||(()=>false),exact);
+      const sl=afterSale?{}:airParseSlots(ft,today,opts.isPlace||(()=>false),exact);
       if(sl.origin&&sl.destination) return {type:'details',details:{adults:1,children:0,infants:0,...sl}};
       if(sl.origin||sl.destination) return {type:'slots',partial:sl};
     }
-    return airIsQuestionLike(t)||airIsFlightAsk(ft)||airTravelAsk(ft,exact.isPlaceExact,today)?{type:'ai',first:true}:{type:'welcome'};
+    return airIsQuestionLike(t)||airIsServiceAsk(ft)||airIsFlightAsk(ft)||airTravelAsk(ft,exact.isPlaceExact,today)?{type:'ai',first:true}:{type:'welcome'};
   }
   if(tap){
     const [kind,a]=tap.slice(AIR_PREFIX.length).split(':');
@@ -906,6 +913,9 @@ export function airDecide(state, text, opts={}){
     if(kind==='agent') return human?{type:'agent'}:{type:'welcome',resume:true};
     if(kind==='topic'&&AIR_TOPICS[a]) return {type:'topic',key:a};
     if(kind==='proceed') return st?.details?{type:'proceed'}:{type:'welcome',resume:true};
+    if(kind==='cat'&&/^[a-z_]+$/.test(a||'')) return {type:'catalogue',source:a};
+    if(kind==='mine') return {type:'mine'};
+    if(kind==='continue') return {type:'continue'};
     if(kind==='alert') return st?.details&&Array.isArray(st.offers)&&st.offers.length?{type:'alert'}:{type:'welcome',resume:true};
     if(kind==='repeat') return st?.repeat?{type:'repeat'}:{type:'form'};
     if(kind==='newtrip') return {type:'form',fresh:true};
@@ -932,6 +942,7 @@ export function airDecide(state, text, opts={}){
     const i=airFarePick(st.offers,t);
     if(i>=0) return {type:'fare',index:i};
   }
+  if(afterSale) return {type:'ai'};
   // ✅ Same route → the reply is just the date(s): the saved route and travellers fill the rest.
   if((st.step==='repeat_date'||st.step==='repeat_ask')&&st.repeat&&!airParseTyped(t,today)){
     const f=airParseTyped(`${st.repeat.origin} to ${st.repeat.destination} ${t}`,today);
@@ -1006,13 +1017,15 @@ export function airDecide(state, text, opts={}){
      trip_messages  — check-in reminder the day before departure and a safe-trip note on the day,
                       for bookings the team marked Won / Booked
      flight_check   — "How can we help you?" when the AI can't tell what they want
+     smart_options  — a question the bot can't answer gets the nearest things it can help with as
+                      options, once; silent until one is picked (airindia-intel.js)
      learn          — staff replies to questions the bot couldn't answer go to 📚 Learned answers,
                       for a person to approve (airindia-learn.js)
    template / template_lang — an approved WhatsApp template ({{1}} name, {{2}} message) for any of
    these that falls outside WhatsApp's 24-hour window; without one those go to the team instead.
    ═══════════════════════════════════════════════════════════════════════════ */
 export const AIR_PAX_FORM_MODES=['manual','always','off'];
-export const AIR_EXTRA_SWITCHES=['followups','visa_offer','price_alerts','cross_sell','hot_alerts','office_hours','repeat','match_language','trip_messages','staff_quiet','partners','see_more','flight_check','learn'];
+export const AIR_EXTRA_SWITCHES=['followups','visa_offer','price_alerts','cross_sell','hot_alerts','office_hours','repeat','match_language','trip_messages','staff_quiet','partners','see_more','flight_check','learn','smart_options'];
 export const AIR_EXTRAS_DEFAULTS={
   ...Object.fromEntries(AIR_EXTRA_SWITCHES.map(k=>[`lt_airindia_${k}`,true])),
   lt_airindia_pax_form:'manual',lt_airindia_office_start:9,lt_airindia_office_end:21,

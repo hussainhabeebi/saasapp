@@ -126,7 +126,7 @@ test('Airindia chat style: catalogue questions get the catalogue, never "our tea
     return new Response('{}',{status:404});
   };
   try{
-    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
+    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_smart_options:false,lt_airindia_office_hours:false,ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
       chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
     const phone='+919778400001',state={convId:'61',stage:'new'};
 
@@ -249,9 +249,9 @@ test('Airindia: a package books through its booking link when it has one, else m
     const a0=asked.length;
     r=await engineHandleAirIndia(env,c,7,state,phone,'','This shows 30 December as the date for the trip','text');
     assert.ok(!r?.turn||!/Which one do you mean/.test(r.turn.text),'no doubtful buttons');
-    assert.equal(asked.length,a0+1,'the AI reads it');
-    assert.match(asked.at(-1),/What we just sent this customer/);
-    assert.match(asked.at(-1),/Dune bashing, camel ride/);
+    assert.ok(asked.length>a0,'the AI reads it');
+    assert.match(asked[a0],/What we just sent this customer/);
+    assert.match(asked[a0],/Dune bashing, camel ride/);
     const bookId='TENQUIRE:packages:10';
     r=await engineHandleAirIndia(env,c,7,state,phone,'',bookId,'text');
     assert.equal(r.turn.text,'👍 Great choice — *Desert Safari*.\nPlease send your travel date, number of travellers (adults / children) and your full name.');
@@ -288,7 +288,7 @@ test('Airindia: near keywords, destinations and misspellings find catalogue item
     return new Response('{}',{status:404});
   };
   try{
-    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
+    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_smart_options:false,lt_airindia_office_hours:false,ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
       chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
     const state={convId:'71',stage:'new'};
     let n=0;const fresh=()=>'+91977850'+String(++n).padStart(4,'0');
