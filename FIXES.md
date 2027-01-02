@@ -995,3 +995,12 @@ Silent as before when the team has the chat, a teammate just wrote, or it is a p
 **Change (asked for, Tripcod only):** two optional fares per package. The bot shows both instead of the sell price; with one
 filled, the sell price stands for the other. Other accounts get no fields, no columns and the same messages.
 **Tested:** `tripcod.test.js` ("weekday / weekend fares"), `tests/tripcod-day-fares.spec.js`.
+
+### 58 — [backend] Tripcod: customers from an ad got the general options, not the advertised package
+**Area:** `tcAdTurn` in `engineHandleAirIndiaCore` and `state.adRef` in `worker.js`; `tcAdOpener`, `tcAdTexts`, `tcAdMatch` in `tripcod.js`.
+**Broke:** Meta's ready-made message ("Can I get more info on this?") names no package, and the Airindia flow never read the
+ad behind it, so it ended at "Which of these can we help you with?".
+**Fix (Tripcod only):** the ad's headline, greeting and text (else its name in the ads report) are matched to the packages,
+allowing for misspellings: one match → its details and files; a farm / safari / dhow ad → that list; unknown → the packages to
+choose from, with a team note.
+**Tested:** `tripcod.test.js` ("a customer from an ad").

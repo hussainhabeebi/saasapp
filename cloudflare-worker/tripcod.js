@@ -99,3 +99,43 @@ export function tcDayFares(p){
   const n=v=>Number(v)>0?Number(v):0,d=n(p?.weekday_price),e=n(p?.weekend_price),s=n(p?.sell_price)||n(p?.base_price);
   return d||e?{weekday:d||s,weekend:e||s}:null;
 }
+
+// ── From an ad ──
+// Meta's ready-made first message ("Hello! Can I get more info on this?") and its like: "this" is the ad.
+const AD_OPENER=/^(?:(?:hi+|hello|hey|salam|assalamu?\s*alaikum)[\s!,.]*)?(?:(?:can|could|may)\s+(?:i|you)\s+(?:please\s+)?(?:get|have|know|send|share|give)(?:\s+me)?\s+|i(?:'?m|\s+am|\s+want|\s+need|'?d\s+like|\s+would\s+like)?\s+(?:to\s+(?:get|have|know)\s+)?|(?:please\s+)?(?:send|share|give)(?:\s+me)?\s+|need\s+|want\s+|tell\s+me\s+)?(?:(?:the|some|any)\s+)?(?:(?:more|full)\s+)?(?:info(?:rmation)?|details?|price|rate|cost|interested|more|about|how\s+much)(?:\s+(?:is|of|on|about|in|for|regarding))?(?:\s+(?:this|it|the))?(?:\s+(?:ad|offer|package|trip|tour|product|post))?(?:\s+(?:please|pls|plz))?[\s?!.]*$/i;
+const AD_OPENER_AR=/المزيد من المعلومات|مزيد من المعلومات|مزيد من التفاصيل/;
+export const tcAdOpener=t=>{const s=String(t||'').trim();return s.length<=90&&(AD_OPENER.test(s)||AD_OPENER_AR.test(s));};
+// What the ad says, most telling first: its headline, its greeting, its text, then its link.
+export function tcAdTexts(ref){
+  if(!ref||typeof ref!=='object') return [];
+  const w=ref.welcome_message;
+  return [ref.headline,typeof w==='string'?w:w?.text,ref.body].map(x=>String(x||'').trim()).filter(Boolean);
+}
+const GENERIC=new Set('tripcod travel travels solutions package packages trip trips tour tours holiday holidays international domestic special offer offers night nights days from with this your and the for starting price person farm farms stay stays farmhouse house desert safari dhow cruise group family city best book booking visit january february march april june july august september october november december'.split(' '));
+const toWords=s=>String(s||'').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim().split(' ').filter(Boolean);
+function near(a,b){ // the same word, or a misspelling of a long one ("Kazakastan" / "Kazakhstan")
+  if(a===b) return true;
+  if(Math.min(a.length,b.length)<7||Math.abs(a.length-b.length)>2||a[0]!==b[0]) return false;
+  let p=Array.from({length:b.length+1},(_,i)=>i);
+  for(let i=1;i<=a.length;i++){const q=[i];for(let j=1;j<=b.length;j++)q[j]=Math.min(p[j]+1,q[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=q;}
+  return p[b.length]<=2;
+}
+// The packages an ad is about → {rows} (the ones its text names best), {kind} (only "farm stay" /
+// "safari" / "dhow"), or null. rows: ltPortalRows; where people leave from ("from UAE") is not a place to go.
+export function tcAdMatch(texts,rows){
+  for(const raw of texts||[]){
+    const text=String(raw||'').slice(0,2000).replace(/\bfrom\s+(?:the\s+)?(?:u\.?a\.?e\.?|dubai|abu\s*dhabi|sharjah|ajman|al\s*ain|fujairah|ras\s+al\s+khaimah)\b/gi,' ');
+    const ad=[...new Set(toWords(text))];
+    if(!ad.length) continue;
+    const kinds=KINDS.filter(([,re])=>re.test(text)).map(x=>x[0]),only=kinds.length===1?kinds[0]:'';
+    const scored=(rows||[]).map(row=>{
+      const own=[...new Set((row.terms?.length?row.terms:[row.title]).concat(row.keywords||[]).flatMap(toWords))].filter(w=>w.length>=4&&!/^\d/.test(w)&&!GENERIC.has(w));
+      const n=own.filter(w=>ad.some(a=>near(a,w))).length;
+      return {row,n:n?n+(only&&row.kind===only?0.5:0):0};
+    });
+    const top=Math.max(0,...scored.map(x=>x.n));
+    if(top) return {rows:scored.filter(x=>x.n===top).map(x=>x.row)};
+    if(only) return {kind:only};
+  }
+  return null;
+}

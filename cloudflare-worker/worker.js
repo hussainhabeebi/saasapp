@@ -78,7 +78,7 @@ import {B2B_STYLE,B2B_STATE_TTL_MS,b2bIsStyle,b2bAgencyName,b2bNormalizeConfig,b
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
 import {airAnswerLang,airAnswerLive,airAnswerQuestions,airAnswerSensitive,airAnswerWordings,airAnswersBlock,airCleanStyle,airLearnPrompt,airParseLearned,airParseStyle,airRankAnswers,airStylePrompt,AIR_ANSWER_LANGS,AIR_ANSWER_TTL_MS,AIR_STYLE_MIN_MESSAGES} from './airindia-learn.js';
 import {AIR_VOICE_UNHEARD_TEXT,airClosestItems,airPickText,airIntentOf,airIsAfterSale,airIntelPrompt,airIntelParse,airIntelRows,airOptionsText,airOptionPick,airOptionsWaiting} from './airindia-intel.js';
-import {tcDayFares,tcOn,tcKindIn,tcBareKind,tcUnstick,tcRowKind,tcListRows,tcListText,tcListPick,tcVideoType,tcHeard,tcWhisper,tcVoiceFallback} from './tripcod.js';
+import {tcAdOpener,tcAdTexts,tcAdMatch,tcDayFares,tcOn,tcKindIn,tcBareKind,tcUnstick,tcRowKind,tcListRows,tcListText,tcListPick,tcVideoType,tcHeard,tcWhisper,tcVoiceFallback} from './tripcod.js';
 import {AIR_ANSWER_SIZE,airSameQuestion,airOwnFaresText,AIR_PRICE_CAP,airPackagePick,airWithoutHome,airIsQuestionLike,airWithDestinations,airHumanNote,airTripSlots,airAskNeedRows,AIR_ASK_NEED_TEXT,AIR_ASK_NEED_GAP_MS,airBuildUnderstandPrompt,airFixFlightWords,airTravelAsk,airIsKnownCode,AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airIsGreetingOnly,airChatOngoing,airGreetBack,AIR_ONGOING_MS,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,airVisaUnlistedText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airIsChatReply,AIR_BACK_REF,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {ltFareRoute,LT_PACKAGE_KINDS,ltPackageKindAsk,LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltTripPlaces,ltVisaMatchRows,LT_VISA_KINDS,ltVisaKindAsk,LT_MENU_MAX_ROWS} from './live-travel-wa-menu.js';
@@ -35639,6 +35639,38 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
       rows:rows.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24),...(o.description?{description:engineTruncateButtonTitle(o.description,72)}:{})}))}]}}:null;
     return {turn:{...base,text:q,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,q,rows,interactive?{interactive}:{})}};
   };
+  // Tripcod: a customer who tapped an ad says only "Can I get more info on this?" (or "hi") → the package
+  // the ad is about, with its details and files. Can't tell which → the packages to choose from, never the
+  // general options. fallback: any other first message from an ad that nothing else could answer.
+  const tcAdTurn=async({fallback=false}={})=>{
+    if(!tc||picked||tcTap||menuItem||pickedQ)return null;
+    const prefill=ENGINE_CTWA_PREFILL_RE.test(text),hello=!st&&airIsGreetingOnly(text);
+    if(!prefill&&!(state.adRef&&(fallback||hello||tcAdOpener(text))))return null;
+    const talking=keep.lastItem&&airChatOngoing(st,state.lastMsgAt);
+    // The webhook may not carry the ad (Chatwoot keeps it on the conversation), nor the ad its text: then its name.
+    let ref=state.adRef||null;
+    if(!ref&&convId&&c.chatwoot_base)ref=(await ctwaChatwootConversationReferral(c,convId).catch(()=>null))?.ref||null;
+    const adId=String(ref?.source_id||state.lead?.AdId||'').trim(),key=String(ref?.ctwa_clid||adId||'ad');
+    // "price?" about the item being talked about, or the same ad again once answered: not a new enquiry.
+    if((talking&&(!prefill||st?.adDone===key))||(!prefill&&(st?.adDone===key||AIR_FLOW_STEPS.includes(keep.step))))return null;
+    const named=adId&&env.DB?await env.DB.prepare(`SELECT ad_name,adset_name,campaign_name FROM meta_ads_daily WHERE client_id=? AND ad_id=? ORDER BY day DESC LIMIT 1`).bind(Number(clientId),adId).first().catch(()=>null):null;
+    const texts=[...tcAdTexts(ref),...(ref?[]:[state.lead?.AdName]),named?.ad_name,named?.adset_name,named?.campaign_name].filter(Boolean);
+    const all=await ltPortalListings(env,c,clientId,'packages',new Map()).catch(()=>[]),hit=tcAdMatch(texts,all);
+    if(!hit&&(hello||fallback||!all.length))return null; // the welcome / the usual answer
+    keep.adDone=key;
+    if(hit?.kind){const t=await catalogueTurn('packages',{kind:hit.kind});if(t)return t;}
+    if(hit?.rows?.length===1)return portalTurn('packages',hit.rows[0].id);
+    if(!hit?.rows){
+      await airTeamNote(c,convId,`📣 The customer came from an ad, but the bot could not tell which package it is about${texts.length?` (ad: "${texts[0].slice(0,120)}")`:' (WhatsApp sent no ad text)'}. It sent the packages to choose from.`);
+      if(all.length>10){const t=await packageKindsTurn(all);if(t)return t;}
+    }
+    await airSave(env,clientId,phone,{...keep,t:stamp,asked:'packages',askedAt:stamp});
+    return itemsTurn('Which package would you like details of? 👇\nTap *View list* to choose.',(hit?.rows||all).map(r=>({...r,source:'packages'})));
+  };
+  if(tc&&['ai','welcome'].includes(d.type)){
+    const t=await tcAdTurn().catch(e=>{reportOpsError(env,'Tripcod ad enquiry failed',e,{clientId}).catch(()=>{});return null;});
+    if(t)return t;
+  }
   if(tc&&['ai','welcome','slots','enquiry_details','staff_item'].includes(d.type)){
     const t=await tcKindTurn().catch(e=>{reportOpsError(env,'Tripcod package group failed',e,{clientId}).catch(()=>{});return null;});
     if(t)return t;
@@ -36001,6 +36033,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
             await teamNote(`❓ Not answered by the bot (waiting for the customer to pick one of the options it sent): "${text.slice(0,300)}"${intel?.topic||ai?.topic?` — topic: ${intel?.topic||ai.topic}`:''}`);
             return {silent:true,reason:'options-waiting'};
           }
+          {const t=await tcAdTurn({fallback:true}).catch(()=>null);if(t)return t;}
           const entries=await catalogueEntries().catch(()=>[]),key=v=>String(v||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
           // The listed items their words point at, so the right package or visa is one tap away.
           const near=rule?.after?[]:airClosestItems(entries.map(e=>({title:e.title,terms:e.terms})),text,3).map(e=>({title:e.title,question:e.title}));
@@ -44109,6 +44142,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // 📍 The destination of the ad / poster they tapped (its headline, text or link — else a first
     // message that names one place, like a poster's pre-filled "I want the Bali package"): saved as
     // the lead's Destination by engineResolveLeadOwner, which also gives it to that destination's teammate.
+    if(tcOn(c)) state.adRef=engineReferral(body); // Tripcod: "more info on this?" = the ad (tcAdTurn)
     if(!String(state.lead?.Destination||'').trim()){
       state.adDestination=engineAdDestination(c, {adTexts:adDestinationReferralTexts(engineReferral(body)), firstText:state.leadId?'':text});
     }
