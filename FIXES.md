@@ -989,13 +989,7 @@ writes them ("form stay", "dessert safari") are recognised; anything still unans
 Silent as before when the team has the chat, a teammate just wrote, or it is a partner.
 **Tested:** `tripcod.test.js` ("voice notes", and a recording through the whole webhook).
 
-### 57 — [backend] Tripcod: menu showed Holiday Packages beside the package groups
-**Area:** `tcMenuKinds` (`tripcod.js`), used by `airSplitPackageRows` and `packageKindsTurn` in `worker.js`.
-**Change (asked for, Tripcod only):** the menu lists Farm Stays, Desert Safari and Dhow Cruise without the row for
-packages in no group. Those packages are still sent when asked for by name; with no groups at all the row stays.
-**Tested:** `tripcod.test.js` ("menu: the package groups").
-
-### 58 — [both] Tripcod: weekday and weekend fares on packages
+### 57 — [both] Tripcod: weekday and weekend fares on packages
 **Area:** package form and card in `travel-agency.html` (`pkgDayFaresOn`, `pkgDayFares`); `tcDayFares` (`tripcod.js`), used by
 `ltPortalRows` (`full`) and the bot's package facts in `worker.js`.
 **Change (asked for, Tripcod only):** two optional fares per package. The bot shows both instead of the sell price; with one
