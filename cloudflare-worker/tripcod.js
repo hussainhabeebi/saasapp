@@ -92,3 +92,7 @@ export const tcVoiceFallback=reason=>reason==='unreadable'||reason==='error'
   ?'Sorry, I couldn\'t hear that voice note clearly 🙏 Please send it again or type it, or tap *Menu* to choose.'
   :['not-in-scope','personal','options-waiting','nudged'].includes(reason)
     ?'I got your voice note 🙏 Please tell me what you\'re looking for, or tap *Menu* to choose.':'';
+
+// The menu shows the package groups only, without "Holiday Packages" for what fits none of them (still
+// sent when a customer asks for it by name). With no groups at all, that row stays.
+export const tcMenuKinds=(c,kinds)=>tcOn(c)&&kinds.some(k=>k.kind!=='other')?kinds.filter(k=>k.kind!=='other'):kinds;

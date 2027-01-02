@@ -261,6 +261,21 @@ test('a recording through the whole webhook: heard by Gemini, by the last listen
   }finally{h.done();}
 });
 
+test('menu: the package groups, without Holiday Packages; that package is still sent by name', async()=>{
+  for(const [name,other] of [['Tripcod Travels and Solutions',false],['ABC Travels',true]]){
+    const h=await harness({name});
+    try{
+      await h.say('hello'); // creates the menu table
+      h.env.DB.db.exec(`CREATE TABLE IF NOT EXISTS live_travel_wa_menu (client_id INTEGER PRIMARY KEY,menu_json TEXT NOT NULL,updated_by TEXT,updated_at TEXT)`);
+      h.env.DB.db.prepare(`INSERT OR REPLACE INTO live_travel_wa_menu (client_id,menu_json,updated_by,updated_at) VALUES (7,?,'','')`).run(JSON.stringify({enabled:true,button_label:'Menu',items:[{id:'packages',enabled:true,emoji:'🏝️',title:'Holiday Packages',section:'Book',action:'portal',source:'packages'},{id:'agent',enabled:true,emoji:'👤',title:'Talk to an Agent',section:'Help',action:'handover'}]}));
+      const titles=(await h.say('menu')).lists[0].action.sections.flatMap(s=>s.rows.map(r=>r.title));
+      assert.ok(titles.some(x=>/Farm Stays/.test(x))&&titles.some(x=>/Desert Safari/.test(x)),titles.join());
+      assert.equal(titles.some(x=>/Holiday Packages/.test(x)),other,titles.join());
+      assert.match((await h.say('Baku 4N/5D')).turn.text,/Baku 4N\/5D/);
+    }finally{h.done();}
+  }
+});
+
 describe('hand back to bot', ()=>{
   test('the chat went to the team → taken over → handed back: the next messages are answered', async()=>{
     const h=await harness();
