@@ -19,6 +19,9 @@ const REPORT = {
 
 async function boot(page, { industry = 'healthcare', report = REPORT } = {}) {
   const calls = [];
+  // Mid-month "today": the leads are 1–4 days old and must all fall in "This Month", which the
+  // real date breaks in the first days of every month.
+  await page.clock.setFixedTime(new Date(2026, 5, 15, 12));
   await page.route('**/*', (route) => {
     const url = route.request().url();
     if (url.startsWith('file://')) return route.continue();

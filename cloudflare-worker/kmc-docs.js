@@ -15,6 +15,7 @@
      POST /kmc/itinerary/send {lead_id | phone, name, itin_id, title, message, pdf, resend} → {ok, via, url}
      POST /kmc/quote/send {lead_id, …quote, message, resend, record} → {ok, via, quote_no, url, stage, filed, warn?} */
 import {kmcDocClaim, kmcDocDone, kmcAlreadySent, kmcTraveller, kmcPdfText, kmcPdfFile, kmcPdfFit, kmcPdfWrap, kmcPageSvg, kmcOnQuoteSent} from './kmc-crm.js';
+import {kmcRoom, kmcRoomLabel} from './kmc-rooms.js';
 
 const err=(status,message)=>Object.assign(new Error(message),{status});
 const clip=(v,n)=>String(v??'').replace(/\s+/g,' ').trim().slice(0,n);
@@ -88,6 +89,7 @@ export function kmcQuoteFields(b){
   if(b.rate!=null&&b.rate!==''){ const rate=Math.round(Number(b.rate)*100)/100; if(!(rate>0)) throw err(400,'Add the rate per person.'); q.rate=rate; q.price=Math.round(rate*q.pax*100)/100; }
   if(!(q.price>0)) throw err(400,'Add the price.');
   const charges=kmcCharges(b.charges); if(charges.length) q.charges=charges;
+  const room=kmcRoom(b.room); if(room) q.room=room;
   const total=kmcQuoteTotal(q);
   if(!(total>0)) throw err(400,'The deductions are as much as the package price or more.');
   if(q.adv>total) throw err(400,'The advance is more than the total price.');
@@ -107,7 +109,7 @@ function kmcQuoteDraw(q,{quote_no='DRAFT',name='',phone='',traveller_no='',setti
     let y=690; const need=(h,low=100)=>{ if(y-h<low){ page(); y=790; } };
     const row=(k,v,b)=>{ if(!v) return; t(44,y,k,9.5,false,grey); t(180,y,clip(v,70),10,b); y-=18; };
     row('Prepared for',kmcPdfText(name)||phone,true); row('Traveller ID',traveller_no); row('Phone',phone);
-    row('Package',q.dest,true); row('Travel date',day(q.dep)||'To be decided'); row('Travellers',String(q.pax)); row('Valid until',day(q.valid));
+    row('Package',q.dest,true); row('Travel date',day(q.dep)||'To be decided'); row('Travellers',String(q.pax)); row('Room sharing',kmcRoomLabel(q.room),true); row('Valid until',day(q.valid));
     const split=v=>v.split(/\n|;|,(?!\d{3}\b)/).map(x=>x.trim()).filter(Boolean), long=split(q.inc).concat(split(q.exc)).reduce((n,l)=>n+kmcPdfWrap(l,88).length,0)>20;
     // One line each while they fit on the page, else a running paragraph, so nothing is left out.
     const list=(title,v)=>{ const lines=long?[split(v).join('; ')].filter(Boolean):split(v); if(!lines.length) return; need(40); y-=8; t(44,y,title,11,true); y-=17;
@@ -154,19 +156,19 @@ export function kmcInvoicePdf({t,lines,s,cur,agency,traveller_no=''}){
   });
 }
 /* What the Inbox can start a quotation from: this customer's own quotations, the account's packages, and the
-   team's latest (package and price only — never whose they were, nor that customer's additional charges). */
+   team's latest (package and price only — never whose they were, nor that customer's additional charges and room). */
 async function quoteChoices(env,c,cid,crm,lead_id){
   const row=r=>({quote_no:r.quote_no,at:r.at,by:r.sent_by,url:r.url,q:JSON.parse(r.fields)});
   const [mine,recent,packages]=await Promise.all([
     env.DB.prepare(`SELECT * FROM kmc_quotes WHERE client_id=? AND lead_id=? ORDER BY id DESC LIMIT 10`).bind(cid,lead_id).all().then(r=>(r.results||[]).map(row)),
-    env.DB.prepare(`SELECT fields FROM kmc_quotes WHERE client_id=? AND lead_id<>? ORDER BY id DESC LIMIT 60`).bind(cid,lead_id).all().then(r=>(r.results||[]).map(x=>{ const {charges,...q}=JSON.parse(x.fields); return q; })),
+    env.DB.prepare(`SELECT fields FROM kmc_quotes WHERE client_id=? AND lead_id<>? ORDER BY id DESC LIMIT 60`).bind(cid,lead_id).all().then(r=>(r.results||[]).map(x=>{ const {charges,room,...q}=JSON.parse(x.fields); return q; })),
     crm.packages?crm.packages(env,c).catch(()=>[]):[]]);
   const seen=new Set();
   return {mine, recent:recent.filter(q=>{ const k=q.dest.toLowerCase(); return seen.has(k)?false:seen.add(k); }).slice(0,12), packages};
 }
 // The trip a quotation is filed as (the ta_bookings row the Trips screen shows).
 export function kmcQuoteTrip(cid,lead,q,quote_no,now=new Date().toISOString()){
-  const note=[`Quotation ${quote_no} sent from the Inbox${q.valid?' - valid till '+q.valid:''}`,q.inc?'Includes: '+q.inc:'',q.exc?'Not included: '+q.exc:'',q.rate&&q.pax>1?`Rate: ${q.pax} x ${q.cur} ${q.rate} per person`:'',...(q.charges?[`Package price: ${q.cur} ${q.price}`,...q.charges.map(x=>`${x.type==='deduct'?'-':'+'} ${x.name}: ${q.cur} ${x.amount}`)]:[]),q.adv?`Advance to book: ${q.cur} ${q.adv}`:''].filter(Boolean).join('\n');
+  const note=[`Quotation ${quote_no} sent from the Inbox${q.valid?' - valid till '+q.valid:''}`,q.room?'Room sharing: '+kmcRoomLabel(q.room):'',q.inc?'Includes: '+q.inc:'',q.exc?'Not included: '+q.exc:'',q.rate&&q.pax>1?`Rate: ${q.pax} x ${q.cur} ${q.rate} per person`:'',...(q.charges?[`Package price: ${q.cur} ${q.price}`,...q.charges.map(x=>`${x.type==='deduct'?'-':'+'} ${x.name}: ${q.cur} ${x.amount}`)]:[]),q.adv?`Advance to book: ${q.cur} ${q.adv}`:''].filter(Boolean).join('\n');
   const core={client_name:lead.Name||String(lead.Phone||''),client_phone:String(lead.Phone||''),package_name:q.dest,departure_date:q.dep||null,pax:q.pax,currency:q.cur,sell_price:kmcQuoteTotal(q),deposit:0,status:'quoted',notes:note,client_id:String(cid)};
   return {core,row:{...core,destination:q.dest,adults:q.pax,status_changed_at:now,created_at:now.slice(0,10),lead_id:String(lead.Id),source:'whatsapp_chat'}};
 }
@@ -196,7 +198,7 @@ export async function kmcQuoteRoute({env,c,cid,payload,path,method,body,by,crm,s
   const base={name:lead.Name,phone:lead.Phone,traveller_no,settings};
   if(path==='/quote/preview') return body.page?{status:200,body:{svg:kmcPageSvg(kmcQuoteDraw(q,base))}}:new Response(kmcQuotePdf(q,base),{headers:{'Content-Type':'application/pdf','Cache-Control':'no-store'}});
   if(!text(body.message,KMC_CAPTION_MAX)) throw err(400,'Write the message that goes with the quotation.');
-  const parts=['inbox',q.dest.toLowerCase(),q.dep,q.pax,q.cur,q.price,q.adv,q.valid,q.inc,q.exc,...(q.charges?[JSON.stringify(q.charges)]:[])].join('|');
+  const parts=['inbox',q.dest.toLowerCase(),q.dep,q.pax,q.cur,q.price,q.adv,q.valid,q.inc,q.exc,...(q.charges?[JSON.stringify(q.charges)]:[]),...(q.room?['room:'+q.room]:[])].join('|');
   const doc_key='inbox:'+[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(parts)))].slice(0,12).map(x=>x.toString(16).padStart(2,'0')).join('');
   // The same quotation sent again keeps its number and its trip.
   const prev=await env.DB.prepare(`SELECT quote_no, filed FROM kmc_quotes WHERE client_id=? AND lead_id=? AND doc_key=? ORDER BY id DESC LIMIT 1`).bind(cid,Number(lead.Id),doc_key).first();
@@ -214,7 +216,7 @@ export async function kmcQuoteRoute({env,c,cid,payload,path,method,body,by,crm,s
   const [stage]=await Promise.all([
     body.record?step('the pipeline stage',()=>kmcOnQuoteSent(env,c,lead,quote_no,crm)):null,
     body.record&&!filed&&crm.fileTrip?step('Trips',async()=>{ const t=kmcQuoteTrip(cid,lead,q,quote_no); filed=await crm.fileTrip(env,c,t.row,t.core)!==false; }):null,
-    step('the history',()=>audit(env,cid,'quotation',Number(lead.Id),'sent',{quote_no,package:q.dest,price:total,...(q.charges?{charges:q.charges}:{}),to:lead.Phone,via:r.body.via},by)),
+    step('the history',()=>audit(env,cid,'quotation',Number(lead.Id),'sent',{quote_no,package:q.dest,price:total,...(q.charges?{charges:q.charges}:{}),...(q.room?{room:q.room}:{}),to:lead.Phone,via:r.body.via},by)),
     crm.chatEvent?step('the chat',()=>crm.chatEvent(env,c,lead,`🧾 Quotation ${quote_no} sent: ${q.dest}, ${amount}`,{type:'quotation',quote_no},by)):null,
   ]);
   await step('the quotation list',()=>env.DB.prepare(`INSERT INTO kmc_quotes (client_id,lead_id,quote_no,doc_key,fields,url,via,filed,sent_by,at) VALUES (?,?,?,?,?,?,?,?,?,?)`)

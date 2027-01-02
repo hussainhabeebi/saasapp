@@ -128,11 +128,14 @@ function cvInjectStyle(){
   /* The store workspace wears the Commerce Inbox colours (same tokens as ecom.html and Chats'
      skin=commerce). Accent only, so dark mode's neutral colours still apply. */
   html.cv-mode{--accent:#7C3AED;--accent-ink:#6D28D9;--accent-soft:#EDE9FE}
-  html.cv-mode #app.show{display:grid;grid-template-columns:236px minmax(0,1fr);grid-template-rows:var(--hdr) minmax(0,1fr)}
+  html.cv-mode #app.show{display:grid;grid-template-columns:236px minmax(0,1fr);grid-template-rows:var(--hdr) auto minmax(0,1fr)}
   html.cv-mode #hdr{grid-column:1/-1;grid-row:1}
   html.cv-mode #desktopNav,html.cv-mode #travelNav{display:none!important}
-  html.cv-mode #commerceSide{display:flex;grid-column:1;grid-row:2}
-  html.cv-mode #pages{grid-column:2;grid-row:2}
+  /* Trial / payment banner: its own full-width row (0 high when hidden). Without a place it lands in
+     the 236px sidebar column and squeezes the whole workspace. */
+  html.cv-mode #siteNotice{grid-column:1/-1;grid-row:2;min-width:0}
+  html.cv-mode #commerceSide{display:flex;grid-column:1;grid-row:3}
+  html.cv-mode #pages{grid-column:2;grid-row:3}
   html.cv-mode .cv-hide{display:none!important}
   html.cv-mode #pages .page-pad{max-width:1440px}
   html.cv-mode #hChip{display:none}

@@ -53,15 +53,16 @@ function payMany(ids,ctx){
     fields:[{k:'total',label:'Total amount received',type:'number',req:true},{k:'paid_by',label:'Paid by',ph:'Who sent the money (optional)',list:rows.map(r=>paxOf(r.id).name)},
       {k:'instalment',label:'Instalment',type:'select',req:true,blank:false,options:K.instalments.map(i=>[i.key,i.label])},{k:'paid_on',label:'Payment date',type:'date',req:true},
       {k:'method',label:'Payment method',type:'select',req:true,blank:false,options:K.settings?.methods||['UPI','Cash']},{k:'reference',label:'Transaction / reference no.',hint:'Entered once for everyone. Required unless cash.'},
-      {k:'received_by',label:'Received by',type:'select',blank:false,options:team().map(t=>[t.email,t.name])},{k:'notes',label:'Notes',type:'textarea',span:true},
+      {k:'received_by',label:'Received by',type:'select',blank:false,options:team().map(t=>[t.email,t.name])},{...roomField,hint:'Printed on each receipt'},{k:'notes',label:'Notes',type:'textarea',span:true},
       ...(can('verify')?[{k:'verify',label:'I have checked this payment in the bank / cash — mark verified and issue the receipts',type:'check',span:true}]:[])],
     onSave:async v=>{
       const sum=rows.reduce((n,r)=>n+r.amt,0), total=paise(v.total);
       if(rows.length<2) throw new Error('Add at least 2 passengers. For one passenger use Record payment.');
       const none=rows.find(r=>r.amt<=0); if(none) throw new Error(`Give ${paxOf(none.id).name} an amount, or take them out with ✕.`);
       if(sum!==total) throw new Error(`The passengers' amounts add up to ${money(sum/100)}, but ${money(total/100)} was received. They must be the same.`);
-      const r=await kmc('/payments/split',{...v,total:total/100,parts:rows.map(x=>({passenger_id:x.id,amount:x.amt/100}))});
+      const r=await kmc('/payments/split',{...v,room:R.value(),total:total/100,parts:rows.map(x=>({passenger_id:x.id,amount:x.amt/100}))});
       const px=rows.map(x=>x.id); await manyDone(ctx,px[0]); jointSaved(r,px); }});
+  const R=roomSync(m,()=>rows.map(r=>paxOf(r.id)));
   const box=document.createElement('div'); box.className='sharebox'; box.style.gridColumn='1/-1'; m.querySelector('[data-k="paid_by"]').closest('.field').after(box);
   const T=m.querySelector('[data-k="total"]'), total=()=>paise(T.value);
   const equal=()=>shareOut(total(),rows.map(r=>roomOf(paxOf(r.id)))).forEach((a,i)=>rows[i].amt=a);
@@ -74,10 +75,10 @@ function payMany(ids,ctx){
       ${rest.length?`<select data-joinpax aria-label="Add a passenger"><option value="">➕ Add a passenger…</option>${rest.map(p=>`<option value="${p.id}">${esc(p.name)} — ${esc(p.booking_no)} · ${esc(depOf(p.departure_id)?.code||'')} · balance ${esc(money(p.money?.balance))}</option>`).join('')}</select>`:''}
       <div data-left aria-live="polite"></div>`;
     box.querySelectorAll('[data-amt]').forEach(a=>a.oninput=()=>{ const r=rows[a.dataset.amt]; own=true; r.amt=paise(a.value); box.querySelector(`[data-after="${a.dataset.amt}"]`).innerHTML=after(r); state(); });
-    box.querySelectorAll('[data-out]').forEach(b=>b.onclick=()=>{ rows.splice(b.dataset.out,1); if(!own) equal(); draw(); });
+    box.querySelectorAll('[data-out]').forEach(b=>b.onclick=()=>{ rows.splice(b.dataset.out,1); if(!own) equal(); draw(); R.draw(); });
     box.querySelector('[data-eq]').onclick=()=>{ own=false; equal(); draw(); };
     box.querySelector('[data-full]').onclick=()=>{ own=true; rows.forEach(r=>r.amt=roomOf(paxOf(r.id))); T.value=rows.reduce((n,r)=>n+r.amt,0)/100||''; draw(); };
-    const more=box.querySelector('[data-joinpax]'); if(more) more.onchange=()=>{ if(!more.value) return; rows.push({id:Number(more.value),amt:0}); if(!own) equal(); draw(); };
+    const more=box.querySelector('[data-joinpax]'); if(more) more.onchange=()=>{ if(!more.value) return; rows.push({id:Number(more.value),amt:0}); if(!own) equal(); draw(); R.draw(); };
     state();
   };
   T.addEventListener('input',()=>{ if(own) state(); else{ equal(); draw(); } });

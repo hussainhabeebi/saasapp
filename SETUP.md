@@ -10720,7 +10720,7 @@ Follow-up V3 off for the account, as it is not.
 the whole screen with its order's next step above it, and Back closes the window or chat first.
 
 **Files:** `ecom-fmcg.js` (decisions, no I/O), `ecom-fmcg-store.js` (D1, routes `/fmcg/*`, minute cron),
-`FMCG_DEPS` in `worker.js`, `migrations/0169_ecom_fmcg.sql` (also created on first use), `frontend/fmcg.*`.
+`FMCG_DEPS` in `worker.js`, `migrations/0170_ecom_fmcg.sql` (also created on first use), `frontend/fmcg.*`.
 
 ## 🧹 Cleaning management (`cleaning.html`, `cleaning-staff.html`)
 

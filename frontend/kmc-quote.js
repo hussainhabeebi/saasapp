@@ -10,7 +10,8 @@
   const day = v => isDay(v) ? new Date(v + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
   const cash = (n, cur) => { try { return new Intl.NumberFormat('en-IN', { style: 'currency', currency: cur || 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(n); } catch (_) { return `${cur} ${n}`; } };
   const auth = () => { const h = { ...headers({}) }; delete h['Content-Type']; return h; };
-  const F = ['dest', 'dep', 'pax', 'rate', 'cur', 'adv', 'valid', 'inc', 'exc'];
+  const F = ['dest', 'dep', 'pax', 'rate', 'cur', 'adv', 'valid', 'inc', 'exc', 'room'];
+  const ROOMS = { double: 'Double Sharing', triple: 'Triple Sharing', quad: 'Quad Sharing (4 persons)' };   // kmc-rooms.js
 
   // What each traveller pays. Quotations and trips from before the rate was kept have only a total.
   const rateOf = q => q.rate || (q.price ? num(q.price / (q.pax || 1)) : '');
@@ -18,7 +19,7 @@
 
   function text(name, q) {
     const extra = q.charges || [], total = KmcDocs.chargeTotal(q.price, extra);
-    return [`Hi ${String(name || 'there').trim().split(/\s+/)[0]} 😊 Here is your quotation:`, `🏔️ *${q.dest}*${isDay(q.dep) ? ' · ' + day(q.dep) : ''} · ${q.pax} traveller${q.pax === 1 ? '' : 's'}`,
+    return [`Hi ${String(name || 'there').trim().split(/\s+/)[0]} 😊 Here is your quotation:`, `🏔️ *${q.dest}*${isDay(q.dep) ? ' · ' + day(q.dep) : ''} · ${q.pax} traveller${q.pax === 1 ? '' : 's'}`, ROOMS[q.room] ? `🛏️ Room sharing: *${ROOMS[q.room]}*` : '',
       ...(extra.length ? [`Package price: ${cash(q.price, q.cur)}${q.pax > 1 ? ` (${sums(q)} per person)` : ''}`, ...extra.map(x => `${x.type === 'deduct' ? '−' : '+'} ${x.name}: ${cash(x.amount, q.cur)}`)] : []),
       `💰 ${extra.length ? 'Final total' : 'Total'}: *${cash(total, q.cur)}*${q.pax > 1 && !extra.length ? ` (${sums(q)} per person)` : ''}`, q.inc ? `✅ Includes: ${q.inc}` : '',
       q.adv ? `To confirm, an advance of ${cash(q.adv, q.cur)} is needed.` : '', isDay(q.valid) ? `This price is valid till ${day(q.valid)}.` : '', 'Shall I go ahead and book it for you?'].filter(Boolean).join('\n');
@@ -29,7 +30,7 @@
     if (!l) return;
     if (isIg(l)) { toast('Quotations go out on WhatsApp — this is an Instagram chat.'); return; }
     const name = who(l) || l.Name || '', v0 = { pax: 1, cur: 'INR', valid: inDays(3), ...start }; v0.rate = rateOf(v0);
-    const read = root => { const v = k => String(root.querySelector('.q-' + k)?.value || '').trim(); return { dest: v('dest'), dep: v('dep'), pax: parseInt(v('pax'), 10) || 1, rate: num(v('rate')), price: num(num(v('rate')) * (parseInt(v('pax'), 10) || 1)), cur: v('cur').toUpperCase() || 'INR', adv: num(v('adv')), valid: v('valid'), inc: v('inc'), exc: v('exc'), ...(extra?.get().length ? { charges: extra.get() } : {}) }; };
+    const read = root => { const v = k => String(root.querySelector('.q-' + k)?.value || '').trim(); return { dest: v('dest'), dep: v('dep'), pax: parseInt(v('pax'), 10) || 1, rate: num(v('rate')), price: num(num(v('rate')) * (parseInt(v('pax'), 10) || 1)), cur: v('cur').toUpperCase() || 'INR', adv: num(v('adv')), valid: v('valid'), inc: v('inc'), exc: v('exc'), ...(v('room') ? { room: v('room') } : {}), ...(extra?.get().length ? { charges: extra.get() } : {}) }; };
     let extra = null;
     const check = q => {
       if (!q.dest) throw new Error('Add the package or destination.'); if (!(q.price > 0)) throw new Error('Add the rate per person.');
@@ -41,6 +42,7 @@
       fields: `<label class="w q-from" hidden>Start from<select class="q-pick"></select></label>
         <label class="w">Package / destination<input class="q-dest" value="${val('dest')}" placeholder="e.g. Everest Base Camp 12D" maxlength="120"></label>
         <label>Travel date<input class="q-dep" type="date" value="${val('dep')}"></label><label>Travellers<input class="q-pax" type="number" inputmode="numeric" min="1" max="99" value="${val('pax')}"></label>
+        <label class="w">Room sharing<select class="q-room"><option value="">Not chosen</option>${Object.entries(ROOMS).map(([k, n]) => `<option value="${k}"${v0.room === k ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
         <label>Rate per person<input class="q-rate" type="number" inputmode="decimal" min="0" step="any" value="${val('rate')}"></label><label>Currency<input class="q-cur" value="${val('cur')}" maxlength="3"></label>
         <div class="w q-total" aria-live="polite" style="font-weight:700"></div><div class="w q-extra"></div>
         <label>Advance to book<input class="q-adv" type="number" inputmode="decimal" min="0" step="any" placeholder="optional" value="${val('adv')}"></label><label>Valid till<input class="q-valid" type="date" value="${val('valid')}"></label>

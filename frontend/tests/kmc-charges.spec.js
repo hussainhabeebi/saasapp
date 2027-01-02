@@ -80,9 +80,10 @@ test('Send Quotation: an itinerary brings its charges, so both PDFs come to the 
   await page.locator('#sqSource').selectOption('itin-7'); await expect(box.locator('.kc-r')).toHaveCount(3); await expect(box.locator('.kc-s')).toContainText('INR 19,500');
   await page.getByRole('button', { name: 'Preview PDF' }).click(); let p = await s.pdf(); expect(p.join('|')).toMatch(TABLE); expect(p.join('|')).not.toContain('Grand Total'); whole(p);
   await page.locator('#sqPax').fill('3'); await expect(box.locator('.kc-s')).toContainText('Final total INR 29,500'); await page.locator('#sqPax').fill('2');
+  await page.locator('#sqRoom').selectOption('Quad Sharing (4 persons)'); await page.getByRole('button', { name: 'Preview PDF' }).click(); expect((await s.pdf())[0]).toContain('Room Sharing:|Quad Sharing (4 persons)');
   let asked = ''; page.on('dialog', d => { asked = d.message(); d.dismiss(); });
   await page.evaluate(() => sqSelectAll()); await page.locator('#sqSendBtn').click(); await expect.poll(() => asked).toContain('all 2 selected leads'); expect(s.sends).toHaveLength(0);
-  await page.evaluate(() => { sqSelectNoneBtn(); _sqSelectedIds.add('1'); }); await page.locator('#sqSendBtn').click(); await expect(page.locator('#sqSendMsg')).toContainText('1 sent'); expect(s.sends[0]).toContain('INR 19,500');
+  await page.evaluate(() => { sqSelectNoneBtn(); _sqSelectedIds.add('1'); }); await page.locator('#sqSendBtn').click(); await expect(page.locator('#sqSendMsg')).toContainText('1 sent'); expect(s.sends[0]).toContain('INR 19,500'); expect(s.sends[0]).toContain('Room sharing: Quad Sharing (4 persons)');
   await page.locator('#sqSource').selectOption('pkg-3'); await expect(box.locator('.kc-r')).toHaveCount(0);
   expect(s.errors).toEqual([]);
 });

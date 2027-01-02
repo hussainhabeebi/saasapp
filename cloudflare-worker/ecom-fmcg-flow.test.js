@@ -38,7 +38,7 @@ async function harness(config={}, client={}){
 }
 
 test('the migration file and the tables made on first use are the same', ()=>{
-  const sql=readFileSync(new URL('./migrations/0169_ecom_fmcg.sql',import.meta.url),'utf8').split('\n').filter(l=>l.startsWith('CREATE')).map(l=>l.replace(/;$/,''));
+  const sql=readFileSync(new URL('./migrations/0170_ecom_fmcg.sql',import.meta.url),'utf8').split('\n').filter(l=>l.startsWith('CREATE')).map(l=>l.replace(/;$/,''));
   assert.deepEqual(sql,FM_SCHEMA);
 });
 

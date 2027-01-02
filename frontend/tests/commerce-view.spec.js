@@ -64,6 +64,29 @@ async function openStore(page, client, { pref } = {}) {
 test.describe('store workspace (desktop)', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
+  test('trial banner is a full-width strip above the sidebar and page, and takes no room when hidden', async ({ page }) => {
+    await openStore(page, { industry: 'ecommerce', ecom_enabled: 'Yes', client_name: 'Kochi Looms' });
+    const box = (sel) => page.locator(sel).evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, b: r.bottom }; });
+    await page.evaluate(() => {
+      // @ts-ignore
+      _aiReplyState = { status: 'trial', days_left: 15, allowed: true }; renderSiteNotice();
+    });
+    await expect(page.locator('#siteNotice')).toContainText('15 days left');
+    const hdr = await box('#hdr'), note = await box('#siteNotice');
+    if (SHOT) await page.screenshot({ path: `${SHOT}/trial-banner.png` });
+    expect(note.w).toBe(1440);
+    expect(note.h).toBeLessThan(90);
+    expect(Math.abs(note.y - hdr.b)).toBeLessThan(1);
+    for (const sel of ['#commerceSide', '#pages']) {
+      const b = await box(sel);
+      expect(Math.abs(b.y - note.b)).toBeLessThan(1);
+      expect(Math.abs(b.b - 900)).toBeLessThan(1);
+    }
+    await page.locator('#siteNotice .hb-close').click();
+    await expect(page.locator('#siteNotice')).toBeHidden();
+    for (const sel of ['#commerceSide', '#pages']) expect(Math.abs((await box(sel)).y - hdr.b)).toBeLessThan(1);
+  });
+
   test('ecommerce client gets the store sidebar and one Home with the store dashboard on top', async ({ page }) => {
     await openStore(page, { industry: 'ecommerce', ecom_enabled: 'Yes', client_name: 'Kochi Looms' });
     await expect(page.locator('#commerceSide')).toBeVisible();

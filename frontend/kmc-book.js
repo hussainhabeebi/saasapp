@@ -6,6 +6,24 @@ const paxPill=p=>p.pax_type==='child'?' <span class="pill blue">Child</span>':p.
 const paxMix=m=>{ const c=m?.children||0, i=m?.infants||0, a=(m?.pax||0)-c-i; return c||i?[[a,'adult','adults'],[c,'child','children'],[i,'infant','infants']].filter(x=>x[0]).map(([n,one,many])=>`${n} ${n===1?one:many}`).join(', '):''; };
 const paxTypeField={k:'pax_type',label:'Passenger type',type:'select',blank:false,options:PAX.map(x=>[x[0],x[1]])};
 
+/* ── 🛏️ Room sharing ── kept with the passenger and printed on every receipt (cloudflare-worker/kmc-rooms.js). */
+const ROOMS=[['double','Double Sharing'],['triple','Triple Sharing'],['quad','Quad Sharing (4 persons)']];
+const roomName=k=>ROOMS.find(x=>x[0]===k)?.[1]||'';
+const roomField={k:'room',label:'Room sharing',type:'select',blank:'— Not chosen —',options:ROOMS};
+// Keeps the box in step with who the form is for: what they have, else what their last quotation said.
+// → {draw(again) when they change, value() to send: undefined when nothing was changed}.
+function roomSync(m,who){
+  const s=m.querySelector('[data-k="room"]'); let own=false, was='', turn=0; s.addEventListener('change',()=>{ own=true; });
+  const draw=async again=>{
+    const L=who().filter(Boolean), has=[...new Set(L.map(p=>p.room||''))], n=++turn, mixed=has.length>1; if(again) own=false; was=mixed?'':has[0]||'';
+    s.options[0].textContent=mixed?'— Not the same for everyone: keep as it is —':roomField.blank; if(own) return; s.value=was;
+    const ids=[...new Set(L.map(p=>p.lead_id).filter(Boolean))]; if(mixed||has[0]||ids.length!==1) return;
+    let q; try{ q=(await kmc('/quote/list?lead_id='+ids[0])).mine?.[0]?.q; }catch(e){}
+    if(q?.room&&n===turn&&!own&&m.isConnected) s.value=q.room;
+  };
+  draw(); return {draw,value:()=>s.value===was?undefined:s.value};
+}
+
 /* ── How many of each, and what each pays ── */
 const paxFields=({min=1}={})=>[
   {k:'adults',label:'Adults',type:'number',req:min>0},{k:'children',label:'Children',type:'number'},{k:'infants',label:'Infants',type:'number'},
