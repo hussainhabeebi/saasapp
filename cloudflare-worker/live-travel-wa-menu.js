@@ -22,6 +22,7 @@
    WhatsApp sends live in worker.js.
    ═══════════════════════════════════════════════════════════════════════════ */
 
+import {tcDayFares} from './tripcod.js';
 import {taPackageRegion,taPackageListRows,TA_PKG_REGIONS} from './travel-itinerary.js';
 
 export const LT_MENU_ACTIONS=['flight_search','portal','ask','link','handover','my_bookings'];
@@ -514,10 +515,11 @@ export function ltPortalRows(source,records,{today=new Date().toISOString().slic
     let row=null;
     if(source==='packages'&&r.name){
       const price=money(Number(r.sell_price)>0?r.sell_price:r.base_price,r.currency);
+      const fares=full?tcDayFares(r):null,days=fares?[['Weekday',fares.weekday],['Weekend',fares.weekend]].filter(x=>x[1]).map(([l,v])=>[l,money(v,r.currency)]):[];
       const inc=list(r.inclusions).slice(0,full?60:8),exc=list(r.exclusions).slice(0,full?60:5);
       const region=taPackageRegion(r);
-      row={title:r.name,region,description:join(region&&TA_PKG_REGIONS[region].label,r.destination,r.nights?`${r.nights}N`:'',price&&`from ${price}`),
-        detail:[`🏝️ *${r.name}*`,join(region&&`${TA_PKG_REGIONS[region].emoji} ${TA_PKG_REGIONS[region].label}`,r.type,r.destination),r.nights?`🌙 ${r.nights} night${Number(r.nights)===1?'':'s'}`:'',(r.pax_min||r.pax_max)?`👥 ${r.pax_min||1}–${r.pax_max||r.pax_min} travellers`:'',price?`💰 *${price}* per person`:'',
+      row={title:r.name,region,description:join(region&&TA_PKG_REGIONS[region].label,r.destination,r.nights?`${r.nights}N`:'',days.length?days.map(([l,v])=>`${l} ${v}`).join(' · '):price&&`from ${price}`),
+        detail:[`🏝️ *${r.name}*`,join(region&&`${TA_PKG_REGIONS[region].emoji} ${TA_PKG_REGIONS[region].label}`,r.type,r.destination),r.nights?`🌙 ${r.nights} night${Number(r.nights)===1?'':'s'}`:'',(r.pax_min||r.pax_max)?`👥 ${r.pax_min||1}–${r.pax_max||r.pax_min} travellers`:'',days.length?days.map(([l,v])=>`💰 ${l}: *${v}* per person`).join('\n'):price?`💰 *${price}* per person`:'',
           inc.length?`\n✅ *Includes*\n${inc.map(x=>'• '+x).join('\n')}`:'',exc.length?`\n❌ *Excludes*\n${exc.map(x=>'• '+x).join('\n')}`:'',r.description?`\n${String(r.description).trim().slice(0,cap)}`:'',r.notes?`\n${String(r.notes).trim().slice(0,cap)}`:''].filter(Boolean).join('\n')};
     }
     if(source==='umrah'&&r.name){

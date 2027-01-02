@@ -994,3 +994,10 @@ Silent as before when the team has the chat, a teammate just wrote, or it is a p
 **Change (asked for, Tripcod only):** the menu lists Farm Stays, Desert Safari and Dhow Cruise without the row for
 packages in no group. Those packages are still sent when asked for by name; with no groups at all the row stays.
 **Tested:** `tripcod.test.js` ("menu: the package groups").
+
+### 58 — [both] Tripcod: weekday and weekend fares on packages
+**Area:** package form and card in `travel-agency.html` (`pkgDayFaresOn`, `pkgDayFares`); `tcDayFares` (`tripcod.js`), used by
+`ltPortalRows` (`full`) and the bot's package facts in `worker.js`.
+**Change (asked for, Tripcod only):** two optional fares per package. The bot shows both instead of the sell price; with one
+filled, the sell price stands for the other. Other accounts get no fields, no columns and the same messages.
+**Tested:** `tripcod.test.js` ("weekday / weekend fares"), `tests/tripcod-day-fares.spec.js`.
