@@ -35,6 +35,8 @@ test('Tripcod: both fares show on the card and the form, and save', async ({ pag
   await expect(page.locator('.pkg-card')).toContainText('AED 800/ person · Weekday');
   await expect(page.locator('.pkg-card')).toContainText('AED 1,200/ person · Weekend');
   await expect(page.locator('#pkgWeekdayPrice')).toHaveValue('800');
+  await expect(page.getByLabel('Weekday Price / night')).toBeVisible();
+  await expect(page.getByLabel('Weekend Price / night')).toBeVisible();
   await page.fill('#pkgWeekendPrice', '1300');
   await page.click('#savePkgBtn');
   await expect(page.locator('#savePkgMsg')).toHaveText('✓ Saved');
