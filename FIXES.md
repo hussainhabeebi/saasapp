@@ -978,3 +978,13 @@ name was left out of the list. Notes were cut at 700 characters; two links in th
 comes with its full details and files. Numbers keep working after an option is opened, but not during a booking.
 **Don't revert:** the number at the start of each row is what keeps two farms apart.
 **Tested:** `tripcod.test.js` ("Farm Stay").
+
+### 56 — [backend] Tripcod: voice notes got "typing…" and no reply
+**Area:** `tripcod.js` (`tcHeard`, `tcWhisper`, `tcVoiceFallback`), `tcVoiceTurn` / `engineHandleAirIndia` and
+`engineTranscribeVoiceNote` in `worker.js`.
+**Broke:** the Airindia flow answers a voice note that could not be transcribed, or whose words it did not understand,
+with silence and a private team note. Which of the two happened on the live account was not confirmed from here.
+**Fix (Tripcod only):** Workers AI listens when Sarvam and Gemini both give nothing; package names as speech-to-text
+writes them ("form stay", "dessert safari") are recognised; anything still unanswered gets a short reply with the Menu.
+Silent as before when the team has the chat, a teammate just wrote, or it is a partner.
+**Tested:** `tripcod.test.js` ("voice notes", and a recording through the whole webhook).

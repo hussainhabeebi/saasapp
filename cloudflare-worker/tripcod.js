@@ -72,3 +72,23 @@ export async function tcVideoType(blob){
   const h=new TextDecoder('latin1').decode(await blob.slice(4,12).arrayBuffer());
   return !h.startsWith('ftyp')||h.slice(4)==='qt  '?'':h.slice(4,6)==='3g'?'video/3gpp':'video/mp4';
 }
+
+// ── Voice notes ──
+// How speech-to-text often writes the package names ("form stay", "farm's day", "dessert safari").
+export const tcHeard=t=>String(t||'')
+  .replace(/\b(?:farm|form|foam|firm)(?:'?s)?[\s-]*(?:stays?|stey|states?|days?|house)\b/gi,'farm stay')
+  .replace(/\b(?:dessert|desert|deserts)[\s-]*(?:safar\w*|suffer\w*|so\s*far\w*|sapphire)\b/gi,'desert safari');
+// Cloudflare's own speech-to-text: needs no key, used when Sarvam and Gemini both gave nothing.
+export async function tcWhisper(env,base64,{timeoutMs=25000}={}){
+  if(!env?.AI||!base64) return '';
+  let timer;
+  const r=await Promise.race([env.AI.run('@cf/openai/whisper-large-v3-turbo',{audio:base64}),
+    new Promise(x=>{timer=setTimeout(()=>x(null),timeoutMs);})]).finally(()=>clearTimeout(timer));
+  return String(r?.text||'').trim();
+}
+// A voice note is never met with silence: why the flow had no answer → what the customer is told.
+// '' = silence is right (a teammate or partner chat, the chat is with the team).
+export const tcVoiceFallback=reason=>reason==='unreadable'||reason==='error'
+  ?'Sorry, I couldn\'t hear that voice note clearly 🙏 Please send it again or type it, or tap *Menu* to choose.'
+  :['not-in-scope','personal','options-waiting','nudged'].includes(reason)
+    ?'I got your voice note 🙏 Please tell me what you\'re looking for, or tap *Menu* to choose.':'';
