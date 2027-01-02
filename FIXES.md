@@ -978,3 +978,13 @@ name was left out of the list. Notes were cut at 700 characters; two links in th
 comes with its full details and files. Numbers keep working after an option is opened, but not during a booking.
 **Don't revert:** the number at the start of each row is what keeps two farms apart.
 **Tested:** `tripcod.test.js` ("Farm Stay").
+
+### 56 — [backend] One account could reach another account's data
+**Area:** `tenant-guard.js`, `handleNocodbPassthrough` and the router in `worker.js`; `lv-auth-fetch.js`.
+**Broke:** the dashboard's data route checked the account only when the request named one, so a signed-in user could
+leave it out and list, change or delete any account's records, including the Clients table with its WhatsApp tokens.
+Store, education, services and resort routes took a `client_id` with no login at all.
+**Fix:** the account always comes from the login; filters are added, answers checked, changes proven first. Those routes
+need a login (n8n ones also accept `X-Automation-Key`).
+**Don't revert:** never let a route trust a `client_id` from the request, and never skip the check when it is missing.
+**Tested:** `tenant-guard.test.js`.

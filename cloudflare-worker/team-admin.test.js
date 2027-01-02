@@ -307,6 +307,7 @@ describe('lead and channel access', ()=>{
     assert.match(tmApplyMemberUpdate(C,'sara@x.com',{channels:{'11':'owner'}}).error,/Unknown channel access/);
   });
   test('API: a read-only teammate cannot change leads through the dashboard passthrough', async()=>{
+    leads=[{Id:5,ClientId:'7',Name:'L'}];
     acme().team_emails='a@x.com,ed@x.com';
     acme().team_permissions=JSON.stringify({'a@x.com':{leads:'read'},'ed@x.com':{leads:'write'}});
     const nc=async(as,method)=>{const r=await worker.fetch(new Request('https://w.test/nocodb/api/v2/tables/mvg6rcw0ia5qqrx/records',{method,headers:{Authorization:'Bearer '+await session(7,as),'Content-Type':'application/json'},body:JSON.stringify({Id:5,Name:'X'})}),env,{});return {status:r.status,data:await r.json().catch(()=>({}))};};

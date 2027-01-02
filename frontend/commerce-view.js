@@ -507,12 +507,11 @@ function cvLoadStore(force){
     if(o&&Date.now()-o.at<300000&&!cvShopifyOn()){ _cvOrders=o.data; if(p) _cvProducts=p.data; _cvLoadedAt=o.at; cvRenderCounts(); return Promise.resolve(); }
   }
   const base=`${CONFIG.WORKER_BASE}`, cid=encodeURIComponent(clientId);
-  const get=url=>fetch(url).then(r=>r.ok?r.json():null).catch(()=>null);
-  // Orders depend on who asks: staff get the ones that are theirs.
+  // Every read carries the login; orders depend on who asks: staff get the ones that are theirs.
   const getMine=url=>fetch(url,{headers:{Authorization:'Bearer '+sessionToken}}).then(r=>r.ok?r.json():null).catch(()=>null);
   _cvLoading=Promise.all([
     getMine(`${base}/ecom/orders?client_id=${cid}&sort=-order_date&limit=1000`),
-    get(`${base}/ecom/products?client_id=${cid}&limit=1000&include_inactive=true`),
+    getMine(`${base}/ecom/products?client_id=${cid}&limit=1000&include_inactive=true`),
     cvShopifyOn()?fetch(`${base}/shopify/analytics`,{headers:ncAuthHeaders()}).then(r=>r.ok?r.json():null).catch(()=>null):null,
     cvShopifyOn()?getMine(`${base}/ecom/shopify/orders?client_id=${cid}`):null,
   ]).then(([o,p,s,so])=>{

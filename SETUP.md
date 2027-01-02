@@ -567,7 +567,7 @@ What *is* fully built here, in the dashboard the sales rep actually uses:
   live, not just the dashboard) is the n8n-side follow-up this repo can't do on its own.
 - **`POST /ai/objection-reply`** (`cloudflare-worker/worker.js`, `handleAiObjectionReply`) closes
   that follow-up from the Cloudflare side, without touching the rest of n8n's conversation flow.
-  Client_id-based like `/ecom/order-link` above (no session — n8n has none). Body:
+  Needs a login or the `X-Automation-Key` header (see "🔒 Who can call what"). Body:
   `{client_id, message}`. Screens the one incoming message against this client's
   `business_policies`/`review_link` via OpenRouter (`c.openrouter_key`/`c.model`, same fields
   `/ai/complete` uses) and returns either `{handled:false}` (not an objection/trust question —
@@ -958,7 +958,7 @@ booking-intent detections landing directly in their Appointments list, same as a
 *fully automatic* "order intent found → booking link sent" loop for services clients.
 `/ai/order-signal` (above) exists for ecom, but it's hard-coded to ecom's product catalog and
 phrased for "a business selling physical products" — not reusable as-is for a services business
-with no product table. This is the booking-industry equivalent: client_id-based, no session, same
+with no product table. This is the booking-industry equivalent: login or `X-Automation-Key`, same
 n8n-calls-Cloudflare shape. Body: `{client_id, message}`. Screens one incoming message for booking
 readiness (explicit "I want to book/schedule", or a specific question about availability/duration/
 price of one service) using the client's own **Services** catalog from the Appointment Booking
@@ -4301,10 +4301,8 @@ it opens the Drive link, and the ✕ removes it.
 `GET/POST/PATCH/DELETE /ecom/categories`, `POST/DELETE /ecom/categories/media` (legacy upload/
 delete, see above), `GET /ecom/category-media/*` (public serve, no auth — same trust model as
 `handleHospitalityMediaServe`: Chatwoot/WhatsApp's own media fetch and a plain `<img>` tag can't
-send an Authorization header, and the key itself isn't guessable). **Not `requireSession`-gated**
-— same client_id-based auth as every other `/ecom/*` route (`ecom.html` has no session token to
-send; see `ECOM_CLIENT_READ_FIELDS`'s own comment for why this is an accepted trade-off for this
-whole module), not a second, inconsistent trust model just for this feature.
+send an Authorization header, and the key itself isn't guessable). Managing them needs a login for that account,
+like every other `/ecom/*` route (see "🔒 Who can call what"); only the served image is public.
 
 ### Auto-send — `engineMaybeSendEcomCategoryMedia()`
 Called from `handleEngineWebhook` right alongside `engineMaybeSendHospitalityMedia`, after the
@@ -6516,10 +6514,8 @@ reset whichever Products/Orders/Shopify/Settings sub-tab the rep was on inside i
   (Home, Team, Human Deals, etc. all already use `.card`/`.stat`), a far larger blast radius than
   the Ecommerce tab itself. The iframe keeps `ecom.html`'s own working code 100% untouched and
   isolated.
-- **No auth-model change needed.** `ecom.html` was already client_id-based with no session token
-  (its `/ecom/*` Worker routes are deliberately no-session, same accepted trust model as the
-  automation-facing `/ecom/order-link` etc. routes documented elsewhere in this file) — the iframe
-  just passes `clientId` through the URL exactly as `ecom.html` already expected.
+- **Login.** The iframe passes `clientId` in the URL; `lv-auth-fetch.js` adds the signed-in session to
+  every `/ecom/*` call, which the Worker now requires (see "🔒 Who can call what").
 - `ecom.html`'s only change: a new `embed=1` param (`isEmbedded`) hides its own header/"Back to
   CRM" button when opened this way, since `dashboard.html`'s own header/nav/notifications already
   surround it — everything else in that file is untouched.
@@ -9219,7 +9215,7 @@ API between them, they only ever share one NocoDB `LEADS` table. Every other Lea
 built-in engine writes those as a side effect of replying, but an external n8n flow replying on its
 own has no reason to know that contract, so those fields would just go stale for that client.
 
-`handleEngineTrack` (`worker.js`) is the fix: client_id-based, no session (n8n has none), same
+`handleEngineTrack` (`worker.js`) is the fix: called with the `X-Automation-Key` header (or a login), same
 shape as `handleLeadBookingLink`/`handleAiObjectionReply`. Body: `{client_id, phone, name?,
 incoming_text?, reply_text?, stage?}` (at least one of `incoming_text`/`reply_text` required).
 Finds-or-creates the lead by phone, appends both turns to `ConvHistory` (same `{role, content}`
@@ -10805,3 +10801,24 @@ repeated in `mcp-server.js` (`canSeeLead`, `assignTarget`): change them in both 
 
 **Adding a tool:** add an entry to `TOOLS`, with `write:true` if it changes anything, and a test in
 `mcp.test.js`. Use `x.api(...)` to call a route, and `whereValue()` around any text put in a `where`.
+
+## 🔒 Who can call what — the tenant guard
+
+`cloudflare-worker/tenant-guard.js` keeps every account's data to itself. Full list of what it refuses:
+its header comment and `tenant-guard.test.js` (two accounts trying to reach each other).
+
+- **`/nocodb/*`** (the dashboard's generic data route): the account comes from the signed-in session.
+  Every list gets that account's filter, every answer is checked row by row, and a change or delete first
+  proves the rows are that account's. The Clients table can't be listed; only your own row opens.
+  A new kind of request from a page (another path, query option or column type) must be added there.
+- **`/ecom/*`, `/edu/*`, `/bs/*`, `/attest/*`, `/ta/properties*`**: need a login for the `client_id` sent.
+  Pages add it through `frontend/lv-auth-fetch.js`. Shops' public pages use `/ecom/public/*`, which stays open.
+- **Called from n8n**: `/engine/track`, `/ecom/order-link`, `/ecom/order-lookup`, `/leads/booking-link`,
+  `/ai/objection-reply`, `/ai/order-signal`, `/ai/booking-signal` need a login **or** the header
+  `X-Automation-Key`. Set it once with `npx wrangler secret put AUTOMATION_KEY` and add the same value to
+  each n8n HTTP step **before** this goes live. Without the secret these routes only accept a login.
+  The key works for every client, so keep it in n8n's credentials, never in a page or a client's own n8n.
+- **Benchmark card**: `GET /analytics/benchmark` returns two numbers, not other accounts' rows.
+
+Going live: **site first, then the Worker**. The new pages work with the old Worker; old pages don't work
+with the new Worker (people with a page already open must refresh).

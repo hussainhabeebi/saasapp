@@ -125,6 +125,7 @@ import {tiHandleRoute,tiSyncAllTravelClients} from './travel-insights-routes.js'
 import {tiRunDueFollowups,tiFieldsFromLead,tiAirportCountry} from './travel-insights.js';
 import {xiHandleRoute,xiRunAll} from './travel-intel-routes.js';
 import {handleMcpRoute,isMcpPath} from './mcp-server.js';
+import {guardNocodb,guardRoute,tableIdProblem,customersTableProblem,isAppTable} from './tenant-guard.js';
 import {akPasswordLogin,akResetTargets,newResetCode,saveResetCode,takeResetCode,restoreResetCode,markPasswordReset,sessionBeforeReset} from './direct-login.js';
 import {vdIsHeardVoice,vdPromptBlock,vdMayStartCollector} from './voice-direct.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
@@ -4614,17 +4615,33 @@ function ncPageSrc(request){
   try{ f=new URL(request.headers.get('Referer')||'').pathname.split('/').pop()||''; }catch(e){}
   return 'page:'+(/^[\w.-]{1,60}$/.test(f)?f:'unknown');
 }
+// 🔒 The account always comes from the session and every request is scoped to it, before and after
+// the database (tenant-guard.js). Never call handleNocodbPassthroughScoped without the guard.
+const TENANT_DEPS={
+  clientsTable:CLIENTS_TABLE, leadsTable:DEFAULT_LEADS_TABLE, get analyticsTable(){ return ENGINE_ANALYTICS_TABLE; },
+  get sharedTables(){ return Object.values(ECOM_DEFAULT_TABLE_IDS); },
+  getClient:(env, cid)=>getClientById(env, cid), ncFetch:(...a)=>ncFetch(...a),
+  layout:async(env, tableId)=>{
+    const path=`api/v2/meta/tables/${tableId}`;
+    if(env.DB && await ncMetaEnsure(env).catch(()=>false)){
+      const row=await env.DB.prepare(`SELECT json FROM nc_meta_copy WHERE path=?`).bind(path).first().catch(()=>null);
+      const txt=row?.json||await ncMetaRefresh(env, path);
+      return txt?JSON.parse(txt):null;
+    }
+    const r=await ncFetch(env, path);
+    return r.ok?r.json():null;
+  },
+};
 async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
-
-  const url=new URL(request.url);
-  let qs=url.search.slice(1);
-
-  if(qs){
-    const m=decodeURIComponent(qs).match(/ClientId,eq,([^)&]+)/);
-    if(m && m[1]!==payload.cid) return json({error:'client_id mismatch'}, 403);
-  }
+  const method=request.method;
+  const g=await guardNocodb(env, TENANT_DEPS, {method, path:upstreamPath, qs:new URL(request.url).search.slice(1), cid:payload.cid,
+    body:['GET','HEAD'].includes(method)?undefined:await request.text()});
+  if(g.res) return g.res;
+  return g.check(await handleNocodbPassthroughScoped(request, env, upstreamPath, ctx, {payload, qs:g.qs, body:g.body}));
+}
+async function handleNocodbPassthroughScoped(request, env, upstreamPath, ctx, {payload, qs, body}){
   const singleClientRecord=upstreamPath.match(new RegExp(`tables/${CLIENTS_TABLE}/records/(\\d+)$`));
   if(singleClientRecord && singleClientRecord[1]!==payload.cid) return json({error:'client_id mismatch'}, 403);
   // D1 is the store for the client row: the dashboard's own-row read (Settings load, the save's
@@ -4643,8 +4660,6 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
     && !seesAllChannelLeads(await getClientById(env, payload.cid), payload.email)) return json({error:'Open orders from the Orders page', code:'ORDER_ACCESS'}, 403);
 
   const method=request.method;
-  const hasBody=!['GET','HEAD'].includes(method);
-  let body=hasBody?await request.text():undefined;
   let unstampedBody=null;
 
   // 6B: table layouts and column adds never wait on NocoDB (ncMetaServe below).
@@ -9963,7 +9978,7 @@ ${productList||'(no products listed)'}`;
 }
 
 // Classifies one incoming message for order-readiness — same n8n-calls-Cloudflare shape as
-// handleAiObjectionReply above (client_id-based, no session; n8n orchestrates, this only
+// handleAiObjectionReply above (login or X-Automation-Key; n8n orchestrates, this only
 // classifies). n8n should then call POST /ecom/order-link with the returned sku (and the
 // customer's phone) to actually build+send+log the link; this endpoint only decides *whether* and
 // *for what*, it never sends anything itself. Optional body.context lets n8n pass its own recent-
@@ -9982,7 +9997,7 @@ async function handleAiOrderSignal(request, env){
 }
 
 // Booking-industry equivalent of handleAiOrderSignal above — same n8n-calls-Cloudflare shape
-// (client_id-based, no session, pure detection, no side effects), but screens for booking
+// (login or X-Automation-Key, pure detection, no side effects), but screens for booking
 // readiness (wants to schedule/book, or asks about availability/duration/price of a specific
 // service) instead of purchase readiness, and matches against the Appointment module's Services
 // catalog (apptResolveTable(c,'services')) instead of an ecom product catalog — the two aren't the
@@ -16039,13 +16054,14 @@ async function handleEcomClientUpdate(request, env){
   const fields={};
   ECOM_CLIENT_WRITE_FIELDS.forEach(k=>{ if(k in body) fields[k]=body[k]; });
   if(!Object.keys(fields).length) return json({error:'No valid fields to update'},400);
+  const no=await tableIdProblem(env, TENANT_DEPS, fields, clientId);   // 🔒 ecom_table_ids
+  if(no) return no.res;
   const result=await ncPatchVerified(env, clientId, fields);
   return json(result.data, result.status);
 }
 
-// client_id-based like the rest of /ecom/* (see the comment on handleEcomList below) — ecom.html
-// has no Authentik session of its own, so the Shopify Notifications page's template picker needs
-// a route it can call directly instead of going through session-authed /wa/templates. Same Graph
+// The Shopify Notifications page's template picker. Needs a login for this client_id, like the
+// rest of /ecom/* (checked in the router — tenant-guard.js). Same Graph
 // API call as handleWaTemplatesGet, just keyed by client_id instead of a session token, and with
 // no n8n hop (unlike the existing "Order Delivery Notifications" section's loadWaTemplates()).
 async function handleEcomWaTemplatesGet(request, env){
@@ -16701,9 +16717,8 @@ async function handleEcomDelete(request, env, kind){
    get auto-sent to chat once a customer names it (engineMaybeSendEcomCategoryMedia below) —
    separate from and in addition to the existing per-product image-on-enquiry send. D1-backed
    (env.DB), not NocoDB: a genuinely new data shape with no existing NocoDB reader, same reasoning
-   as the Hospitality module's units/bookings. Same client_id-based auth as the rest of /ecom/*
-   (ecom.html has no session token to send) — not requireSession-gated, matching this file's own
-   existing (weaker, already-accepted) trust model rather than introducing a second one. ── */
+   as the Hospitality module's units/bookings. Needs a login for this client_id,
+   like the rest of /ecom/* (checked in the router — tenant-guard.js). ── */
 async function handleEcomCategoriesList(request, env){
   const url=new URL(request.url);
   const clientId=String(url.searchParams.get('client_id')||'');
@@ -17647,7 +17662,7 @@ async function runProfileRemindersForAllClients(env,now=new Date()){
    D1-backed CRUD for service centres (CSC/Akshaya-style). Services behave like Ecom products
    with fee, turnaround_time, required_docs, appointment_required, service_type, government_url.
    Categories have up to 3 photos (image_url_1/2/3) — same link-paste model as Ecom categories.
-   Client-id-based auth — same trust model as /ecom/*.
+   Needs a login for the client_id (tenant-guard.js), like /ecom/*.
    business-services.html embeds as an iframe in dashboard.html.
    ════════════════════════════════════════════════════════════════════════════════════════════════ */
 
@@ -17839,7 +17854,7 @@ async function handleBsServiceDelete(request, env){
    ATTESTATION MODULE (D1-backed, auto-schema)
    Document attestation services catalog for travel agencies — MEA, Embassy, MOFA, Apostille,
    HRD, State, Notary, CoC, Police Clearance, Birth/Marriage/Degree certificate attestation.
-   Client-id-based auth (no session token). Bot auto-sends service PDF when customer enquires.
+   Needs a login for the client_id (tenant-guard.js). Bot auto-sends service PDF when customer enquires.
    ════════════════════════════════════════════════════════════════════════════════════════════════ */
 
 let _attestSchemaEnsured=false;
@@ -18168,7 +18183,7 @@ async function travelMaybeSendPropertyMedia(env, c, clientId, convId, {userText,
 /* ════════════════════════════════════════════════════════════════════════════════════════════════
    EDUCATION MODULE (migrations/0060-0065)
    All education data lives in D1 — courses, enrollments, categories, promotions, stories.
-   Client-id-based auth (no session token) — same trust model as /ecom/*.
+   Needs a login for the client_id (tenant-guard.js), like /ecom/*.
    education.html embeds as an iframe in dashboard.html.
    ════════════════════════════════════════════════════════════════════════════════════════════════ */
 
@@ -19882,7 +19897,7 @@ async function handlePipelineVideoSend(request, env){
 // Automation entry point for "order intent detected" — meant to be called by the client's own
 // conversational bot (the external n8n engine, not this repo — see SETUP.md's "Trust Signals"
 // section for why) the moment it decides a customer wants to buy, without a dashboard session:
-// same client_id-based auth model as the rest of /ecom/*, since n8n has no Authentik session.
+// it sends the X-Automation-Key header instead (tenant-guard.js), since n8n has no login.
 // Builds the same product-level/client-wide link buildOrderLink resolves below, sends it directly
 // via Meta's Graph API (bypassing Chatwoot, same as handleWaSend), and always logs a 'pending' row
 // in the client's ecom orders table — so "order intent" leaves a paper trail even if the WhatsApp
@@ -53539,12 +53554,14 @@ async function saasEnsureConfigRow(env, clientId){
 
 async function saasResolveCustomersTable(env, clientId){
   const cfg=await env.DB.prepare(`SELECT nocodb_customers_table_id FROM saas_config WHERE client_id=?`).bind(clientId).first();
-  return (cfg?.nocodb_customers_table_id||'').trim()||null;
+  const id=(cfg?.nocodb_customers_table_id||'').trim();
+  return id && !isAppTable(TENANT_DEPS, id)?id:null;
 }
 
 // Paginated full-row fetch (all columns, schema-agnostic) — same approach as the earlier
 // NocoDB-import feature's fetch loop, promoted here into a shared helper.
 async function saasFetchAllCustomers(env, tableId){
+  if(isAppTable(TENANT_DEPS, String(tableId||'').trim())) return [];   // 🔒 never the app's own tables
   let rows=[];
   for(let page=1; page<=20; page++){
     const r=await ncFetch(env, `api/v2/tables/${tableId}/records?limit=200&offset=${(page-1)*200}`);
@@ -54295,6 +54312,12 @@ async function handleSaasConfigUpdate(request, env){
   if(!payload) return json({error:'Invalid or expired session'}, 401);
   await saasEnsureConfigRow(env, payload.cid);
   const body=await request.json().catch(()=>({}));
+  if(body.nocodb_customers_table_id){
+    const id=String(body.nocodb_customers_table_id).trim();
+    const cur=await env.DB.prepare(`SELECT nocodb_customers_table_id AS t FROM saas_config WHERE client_id=?`).bind(Number(payload.cid)).first();
+    const no=String(cur?.t||'').trim()===id?null:await customersTableProblem(env, TENANT_DEPS, id, payload.cid);
+    if(no) return no.res;
+  }
   const sets=[], vals=[];
   for(const f of ['stripe_secret_key','stripe_webhook_secret','chargebee_site','chargebee_api_key','chargebee_webhook_secret','paddle_api_key','paddle_webhook_secret','support_provider','support_api_key','support_subdomain','nocodb_customers_table_id']){
     if(body[f]!==undefined && body[f]!==''){ sets.push(`${f}=?`); vals.push(String(body[f]).trim().slice(0,500)); }
@@ -62214,6 +62237,18 @@ async function homeSummaryBuild(env, cid, scopeEmail){
   }catch(e){}
   return homeBuild(results||[], {now:Date.now(), scopeEmail, waiting});
 }
+// GET /analytics/benchmark — this account's count next to the average of the others: two numbers,
+// never another account's rows or name.
+async function handleAnalyticsBenchmark(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const r=await ncFetch(env, `api/v2/tables/${ENGINE_ANALYTICS_TABLE}/records?fields=ClientId&limit=1000`);
+  if(!r.ok) return json({error:'No benchmark data'}, 502);
+  const n=new Map();
+  for(const x of (await r.json().catch(()=>({}))).list||[]) n.set(String(x.ClientId||''), (n.get(String(x.ClientId||''))||0)+1);
+  const mine=n.get(String(payload.cid))||0; n.delete(String(payload.cid));
+  return json({mine, average:n.size?Math.round([...n.values()].reduce((a, b)=>a+b, 0)/n.size):0});
+}
 async function handleHomeSummary(request, env, url){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
@@ -62516,6 +62551,8 @@ export default {
       if(adminGuard?.deny) res=adminGuard.deny;
       else if(adminConsoleOwnsPath(url.pathname)) res=await adminConsoleHandleRoute(request, env, ADMIN_CONSOLE_DEPS, url, adminGuard);
     }catch(e){ res=json({error:e.message||'Internal error'}, 500); }
+    // 🔒 Routes that take a client_id: signed in to that account, or refused (tenant-guard.js).
+    if(!res) try{ res=await guardRoute(request, env, url, requireSession); }catch(e){ res=json({error:'Please sign in again.'}, 401); }
     if(!res) try{
       if(url.pathname.startsWith('/healthcare/')||url.pathname.startsWith('/hc/book')) await hcEnsureOperationsSchema(env);
       if(url.pathname.startsWith('/pm/')) await pmEnsureAutomationSchema(env);
@@ -62540,6 +62577,7 @@ export default {
       else if(url.pathname==='/password/reset' && request.method==='POST'){ res=await handlePasswordReset(request, env); }
       else if(url.pathname==='/session/auto-provision' && request.method==='POST'){ res=await handleAutoProvision(request, env); }
       else if(url.pathname==='/session/me' && request.method==='GET'){ res=await handleSessionMe(request, env); }
+      else if(url.pathname==='/analytics/benchmark' && request.method==='GET'){ res=await handleAnalyticsBenchmark(request, env); }
       else if(url.pathname==='/home/summary' && request.method==='GET'){ res=await handleHomeSummary(request, env, url); }
       else if(url.pathname==='/leads/changes' && request.method==='GET'){ res=await handleLeadChanges(request, env, url); }
       else if(url.pathname==='/voice/settings' && request.method==='GET'){ res=await handleVoiceSettingsGet(request, env); }

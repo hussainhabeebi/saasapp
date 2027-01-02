@@ -148,6 +148,7 @@ describe('Leads tab passthrough', ()=>{
       if(u.pathname.endsWith('/records/5')) return ok(lead);
       if(/\/records\/7$/.test(u.pathname)) return ok({...CLIENT, team_permissions:JSON.stringify({[RAHUL]:{role:'telecaller'}})});
       if(method==='PATCH'){ const b=JSON.parse(init.body); patches.push(b); Object.assign(lead, b); return ok(b); }
+      if(u.pathname.includes('/mvg6rcw0ia5qqrx/')) return ok({list:[lead]});   // whose lead it is
       return ok({list:[]});
     };
   });

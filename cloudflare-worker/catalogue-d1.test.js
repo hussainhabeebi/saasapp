@@ -32,7 +32,7 @@ function fakeNocodb(url, init){
   const u=new URL(url); const method=init.method||'GET';
   const m=u.pathname.match(/^\/api\/v2\/tables\/(\w+)\/records(?:\/(\d+))?$/);
   if(u.pathname.includes(`/tables/${CLIENTS}/records/`)) return Response.json(client(Number(u.pathname.split('/').pop())));
-  if(u.pathname.startsWith('/api/v2/meta/')) return Response.json({columns:[{title:'fast_ecom_id'}]});
+  if(u.pathname.startsWith('/api/v2/meta/')) return Response.json({columns:[{title:'client_id'}, {title:'fast_ecom_id'}]});
   if(!m) return Response.json({list:[]});
   const rows=nc[m[1]]||(nc[m[1]]=[]);
   const body=init.body?JSON.parse(init.body):null;
@@ -130,8 +130,10 @@ test("one account can never read or change another account's rows", async ()=>{
 
 test('requests D1 cannot answer for an account that is on are refused, never sent to the backup', async ()=>{
   await switchOn();
-  const odd=await call(`/nocodb/api/v2/tables/tp/records?where=(name,eq,Dubai 4N)`);
+  const odd=await call(`/nocodb/api/v2/tables/tp/records?where=(name,eq,Dubai 4N)~and(Id,gt,0)~or(Id,gt,0)`);
   assert.equal(odd.status, 400);
+  // A filter that forgets the account is no longer refused: the account's own is added to it.
+  assert.deepEqual((await call(`/nocodb/api/v2/tables/tp/records?where=(name,eq,Dubai 4N)`)).data.list.map(p=>p.client_id), ['7']);
   assert.equal((await call('/nocodb/api/v2/tables/tp/records', {method:'PATCH', body:{Id:999, name:'?'}})).status, 404);
   const huge=await call('/nocodb/api/v2/tables/tp/records', {method:'POST', body:{name:'big', client_id:'7', logo_url:'x'.repeat(2_000_000)}});
   assert.equal(huge.status, 413);

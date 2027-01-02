@@ -104,7 +104,7 @@ test('a category the insert kept, or no category at all, needs no extra write', 
 /* ── Category edits (Leads table, Edit Lead, Chats — any teammate) are checked as stored ── */
 async function patchWithStore(patch, {dropOnUpdate=0, broadcasts=[]}={}){
   const realFetch=globalThis.fetch;
-  const stored={41:{Id:41, ServiceCategory:'Visa'}};
+  const stored={41:{Id:41, ClientId:'7', ServiceCategory:'Visa'}};
   let drops=dropOnUpdate;
   globalThis.fetch=async (url, opts={})=>{
     const u=String(url), m=opts.method||'GET';
@@ -115,6 +115,7 @@ async function patchWithStore(patch, {dropOnUpdate=0, broadcasts=[]}={}){
     }
     const one=u.match(new RegExp(`/tables/${LEADS}/records/(\\d+)`));
     if(one) return Response.json(stored[one[1]]||{});
+    if(u.includes(`/tables/${LEADS}/records?`)) return Response.json({list:[{Id:41, ClientId:'7'}]});
     return Response.json({list:[]});
   };
   const e={...env, CLIENT_UPDATES:{idFromName:n=>n, get:()=>({fetch:async (_u, o)=>{ broadcasts.push(JSON.parse(o.body)); return new Response('ok'); }})}};

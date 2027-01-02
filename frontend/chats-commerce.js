@@ -73,7 +73,7 @@
     const cid=encodeURIComponent(clientId);
     loading=Promise.all([
       getJ(`${WORKER}/ecom/orders?client_id=${cid}&sort=-order_date&limit=300`,true),
-      storeRec?null:getJ(`${WORKER}/ecom/client?client_id=${cid}`),
+      storeRec?null:getJ(`${WORKER}/ecom/client?client_id=${cid}`,true),
     ]).then(([o,c])=>{
       // Keep a bigger copy another screen saved rather than overwrite it with the shorter list.
       const kept=C.get(clientId,'orders')?.data;
@@ -88,7 +88,7 @@
   function loadProducts(){
     if(products.length&&fresh('products')) return Promise.resolve();
     const c=C.get(clientId,'products'); if(c&&Array.isArray(c.data)&&c.data.length&&Date.now()-c.at<FRESH){ apply(null,c.data); return Promise.resolve(); }
-    return getJ(`${WORKER}/ecom/products?client_id=${encodeURIComponent(clientId)}&limit=1000&include_inactive=true`).then(p=>{ if(p?.list){ C.set(clientId,'products',p.list); apply(null,p.list); } });
+    return getJ(`${WORKER}/ecom/products?client_id=${encodeURIComponent(clientId)}&limit=1000&include_inactive=true`,true).then(p=>{ if(p?.list){ C.set(clientId,'products',p.list); apply(null,p.list); } });
   }
 
   // Per-phone memo: the list's counts run these over every chat on each render.

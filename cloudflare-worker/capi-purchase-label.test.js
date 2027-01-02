@@ -45,6 +45,7 @@ beforeEach(()=>{
       for(const p of [].concat(JSON.parse(opts.body))) if(leads[p.Id]) Object.assign(leads[p.Id], p);
       return Response.json({Id:41});
     }
+    if(u.includes(`/tables/${LEADS}/records?`)) return Response.json({list:Object.values(leads).filter(l=>u.includes(`(ClientId,eq,${l.ClientId})`))});
     return Response.json({list:[]});
   };
 });

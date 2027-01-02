@@ -237,7 +237,7 @@ test('phone Leads panel with NocoDB down: saved copy + new D1 leads; no copy →
     assert.deepEqual((await r.json()).list.map(x=>x.Name), ['Fresh D1', 'Old Chat Customer']);
     // A saved copy of this exact read (an earlier good answer) wins, with the new D1 lead on top.
     _resetNcHealth();
-    await nccSave(env, '5', path, JSON.stringify({list:[{Id:1, Name:'Old 1', Phone:'1'}, {Id:2, Name:'Old 2', Phone:'2'}], pageInfo:{totalRows:2}}));
+    await nccSave(env, '5', path+',ClientId', JSON.stringify({list:[{Id:1, ClientId:'5', Name:'Old 1', Phone:'1'}, {Id:2, ClientId:'5', Name:'Old 2', Phone:'2'}], pageInfo:{totalRows:2}}));
     r=await get();
     assert.equal(r.status, 200);
     const d=await r.json();
