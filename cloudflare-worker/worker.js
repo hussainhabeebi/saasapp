@@ -55,7 +55,7 @@ import {shopifySyncHandleRoute,shopifySyncOnWebhook,SHOPIFY_SYNC_WEBHOOK_TOPICS,
 import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNumber,shopFlowIsPurchaseIntent,shopFlowInStock,shopFlowMoney,shopFlowMenuItems,shopFlowFindCategory,shopFlowCategoryProducts,shopFlowFindProduct,shopFlowProductHandle,shopFlowSizeOptions,shopFlowMatchOption,shopFlowCartLink,shopFlowProductCaption,shopFlowPhoneKey,shopFlowOrderSummary,shopFlowCustomerOrders,shopFlowProductId} from './shopify-flow.js';
 import {waShopProcessWebhook,waShopHandleRoute,waShopMaybeSendCatalog,waShopDailySync,waShopLoadClient,waShopOnInbound,WA_SHOP_CONFIG_FIELD,waShopConfig,waShopCheckoutGet,waShopCheckoutSave,waShopGuidedSend,waShopGuidedExplore,waShopGuidedConfirm,waShopGuidedCancel,waShopGuidedShipped,waShopButtonsPayload,WA_SHOP_TAKEN_BY} from './wa-commerce.js';
 import {BSHOP_BUTTONS,babyShopDecide,babyShopText,babyShopStepPrompt,babyShopIsOpen,babyShopItemLines,babyShopMoney} from './ecom-babyshop.js';
-import {chatsV2CountsTune,chatsV2FillIdentity,chatsV2MarkRecovered,chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd,chatsV2Preview,insertEvent as chatsV2InsertEvent} from './chats-v2.js';
+import {chatsV2CountsTune,chatsV2FillIdentity,chatsV2MarkRecovered,chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd,chatsV2Preview,insertEvent as chatsV2InsertEvent,chatsV2Board,chatsV2BoardStage} from './chats-v2.js';
 import {wagHoldEchoes,wagHoldMedia,wagRun,wagWake} from './wa-message-guard.js';
 import {ipKeepMedia,ipReplayDelivery,ipPushToEmails,ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipIsDirectMsgId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor,ipNoteSendHealth,ipSendAlert,ipCredsStale} from './inbox-pro.js';
 import {waExplain,waSendError,waErrorJson,waStatusErrorText} from './wa-errors.js';
@@ -68,7 +68,7 @@ import {fbBoard,fbTravelStatusPatch} from './followup-v3-builder.js';
 import {cmHandleRoute,cmRunForAllClients,cmHandlePayRedirect,cmOnPaymentPaid,cmOnProposal,cmEngineLoad,cmEngineCustomerTurn,cmEnginePromptBlock,cmEngineGuard,cmEngineAfterTurn,cmLeadInClosing,cmActiveLeadIds,CM_LEAD_FIELDS} from './closing-mode.js';
 import {marHandleRoute,marRunDue,marPurchaseLabels,marHasPurchaseLabel,marAdCode,marCapiFunnelSettings,marPublicPixel} from './meta-ads-report.js';
 import {mcHandleRoute,mcRunDue} from './meta-ads-control.js';
-import {tmLeadLevel,tmChannelPerms,tmApplyChannelPerms,tmLeadWriteRefusal,TM_ROLE_KEYS,TM_MODULE_KEYS,TM_BULK_MAX,TM_EMAIL_RE,tmEmail,tmTeamEmails,tmJson,tmIsOwner,tmRoleOf,tmCanManage,tmIsOrphanAccount,tmEmailMessage,tmMemberView,tmMembers,tmApplyMemberUpdate,tmParseBulk,tmAuditText} from './team-admin.js';
+import {tmLeadLevel,tmChannelPerms,tmInboxesAt,tmApplyChannelPerms,tmLeadWriteRefusal,TM_ROLE_KEYS,TM_MODULE_KEYS,TM_BULK_MAX,TM_EMAIL_RE,tmEmail,tmTeamEmails,tmJson,tmIsOwner,tmRoleOf,tmCanManage,tmIsOrphanAccount,tmEmailMessage,tmMemberView,tmMembers,tmApplyMemberUpdate,tmParseBulk,tmAuditText} from './team-admin.js';
 import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow,tfTemplateFlow,tfPackageInMessage,tfMatchTrigger,tfStart,tfAdvance,tfDirectAnswer,tfBuildAiPrompt,tfParseAiReply,tfApplyTurn,tfStepQuestion,tfStepLabel,tfQuestionRows,tfQualAnswers,tfIsContinue,tfIsCancel,tfWantsHuman} from './travel-flows.js';
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
@@ -124,6 +124,7 @@ import {tfLoadSettings as tfLoadSettingsForScan} from './travel-accounts.js';
 import {tiHandleRoute,tiSyncAllTravelClients} from './travel-insights-routes.js';
 import {tiRunDueFollowups,tiFieldsFromLead,tiAirportCountry} from './travel-insights.js';
 import {xiHandleRoute,xiRunAll} from './travel-intel-routes.js';
+import {handleMcpRoute,isMcpPath} from './mcp-server.js';
 import {akPasswordLogin,akResetTargets,newResetCode,saveResetCode,takeResetCode,restoreResetCode,markPasswordReset,sessionBeforeReset} from './direct-login.js';
 import {vdIsHeardVoice,vdPromptBlock,vdMayStartCollector} from './voice-direct.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
@@ -362,6 +363,11 @@ const RATE_LIMIT_RULES = [
   {test:(p,m)=>p==='/password/reset'&&m==='POST', bucket:'password-reset', limit:40, windowSec:3600},
   {test:(p,m)=>p==='/session/auto-provision'&&m==='POST', bucket:'session-auto-provision', limit:10, windowSec:300},
   {test:(p,m)=>p==='/admin/login'&&m==='POST', bucket:'admin-login', limit:20, windowSec:300},
+  // Connect Claude (mcp-oauth.js). Every claude.ai user comes from the same few addresses, so these
+  // are high; the calls themselves are limited per connection in mcp-server.js.
+  {test:(p,m)=>p==='/oauth/register'&&m==='POST', bucket:'mcp-register', limit:300, windowSec:3600},
+  {test:(p,m)=>p==='/oauth/token'&&m==='POST', bucket:'mcp-token', limit:3000, windowSec:300},
+  {test:(p,m)=>p==='/oauth/authorize', bucket:'mcp-authorize', limit:60, windowSec:300},
   {test:(p,m)=>p==='/ecom/public/order'&&m==='POST', bucket:'ecom-order', limit:20, windowSec:600},
   // Each resync pulls up to ~3k Shopify records, so a handful an hour is plenty.
   {test:(p,m)=>p==='/ecom/shopify/resync'&&m==='POST', bucket:'shopify-resync', limit:6, windowSec:3600},
@@ -51253,7 +51259,7 @@ const PM_TABLES={
       project_id:{type:'int', def:0}, title:{type:'str', max:300}, description:{type:'text'},
       status:{type:'str', max:20, def:'todo'}, priority:{type:'str', max:20, def:'medium'},
       assignee_email:{type:'str', max:140}, start_date:{type:'str', max:10}, due_date:{type:'str', max:10},
-      position:{type:'num'}, item_type:{type:'str', max:10, def:'task'}, severity:{type:'str', max:20},
+      position:{type:'num', def:0}, item_type:{type:'str', max:10, def:'task'}, severity:{type:'str', max:20},
       story_points:{type:'int'}, sprint_id:{type:'int'}, link_url:{type:'str', max:500}, link_label:{type:'str', max:100},
       // Merged in from the legacy manual_tasks blob system (see migrations/0052_pm_merge_legacy_tasks.sql)
       lead_id:{type:'int'}, lead_name:{type:'str', max:200}, category:{type:'str', max:40},
@@ -51383,7 +51389,7 @@ async function handlePmCreate(request, env, kind){
   if(kind==='tasks'){
     if(row.status==='done') await env.DB.prepare(`UPDATE pm_tasks SET done_at=? WHERE id=?`).bind(now, row.id).run();
     const fresh=await pmTaskRow(env,payload.cid,row.id);
-    row.automation=await pmQueueTaskLifecycle(env,fresh,{event:'created'});
+    if(fresh) row.automation=await pmQueueTaskLifecycle(env,fresh,{event:'created'});
   }
   return json(row);
 }
@@ -51421,7 +51427,7 @@ async function handlePmUpdate(request, env, kind){
   await env.DB.prepare(`UPDATE ${cfg.table} SET ${sets.join(', ')} WHERE id=?`).bind(...vals).run();
   if(kind==='tasks'){
     const fresh=await pmTaskRow(env,payload.cid,id);
-    return json({ok:true,automation:await pmQueueTaskLifecycle(env,fresh,{event:statusChanged?'status_changed':'',prevStatus:existing.status})});
+    return json({ok:true,...(fresh?{automation:await pmQueueTaskLifecycle(env,fresh,{event:statusChanged?'status_changed':'',prevStatus:existing.status})}:{})});
   }
   if(kind==='projects'&&(body.task_reminders_enabled!==undefined||body.overdue_escalation_enabled!==undefined)){
     try{ await pmDispatchJobs(env,[{type:'pm_project_refresh',client_id:Number(payload.cid),project_id:id}]); }
@@ -51684,6 +51690,7 @@ async function handlePmMigrateLegacyTasks(request, env){
    and Workflow notification jobs carry the task's updated_at version so an edit makes every old
    sleep/job harmless. This keeps request latency low while Queue retries and the DLQ make delivery
    failures visible instead of silently losing them. ── */
+// null for a task without a project (project_id 0): project automation has nothing to do there.
 async function pmTaskRow(env,clientId,taskId){
   return env.DB.prepare(`SELECT t.*,p.name project_name,p.task_reminders_enabled,p.overdue_escalation_enabled
     FROM pm_tasks t JOIN pm_projects p ON p.id=t.project_id AND p.client_id=t.client_id
@@ -62406,6 +62413,15 @@ async function d1BusySummaryLine(env){
 // Fazil Desk — fazil-routes.js
 const FAZIL_DEPS={json, requireSession, getClient:getClientByIdD1First, nccLatest, ai:taAiGeminiCall, report:(...a)=>reportOpsError(...a), nc:ncFetch, properties:taPropertyEnsureSchema, mail:coldReallocEmail, readDoc:uoGeminiRead,
   columns:async(env, table, want)=>{ const {names}=await ncTableMeta(env, table); if(names.length) for(const [n, type] of Object.entries(want)) await ncEnsureField(env, table, names, n, type); }};
+// Claude connector — mcp-server.js / mcp-oauth.js. The session its tools work with is the person's own,
+// for 5 minutes, and only ever used inside this Worker.
+const mcpDeps=(env, ctx, self)=>({
+  json, requireSession, getClientById, sessionBeforeReset, checkRateLimit, ensureLeadsColumns, sign:hmacSignB64, reportError:reportOpsError,
+  teamEmails:presentStaffEmails, seesAll:seesAllChannelLeads, sharedWith:leadSharedWithMe, agents:chatsV2Agents, board:chatsV2Board, boardStage:chatsV2BoardStage, boardPatch:fbTravelStatusPatch,
+  fullInboxes:(c, email)=>tmInboxesAt(tmChannelPerms(c, email), 'full'), leadsTable:DEFAULT_LEADS_TABLE,
+  session:async(env, cid, email)=>{ const body=btoa(JSON.stringify({cid:String(cid), email, exp:Math.floor(Date.now()/1000)+300})); return `${body}.${await hmacSignB64(env, body)}`; },
+  dispatch:req=>self.fetch(req, env, ctx),
+});
 export default {
   async fetch(request, env, ctx){
     d1GuardInstall(env);
@@ -62414,7 +62430,7 @@ export default {
     const origin=request.headers.get('Origin');
     const cors=corsHeaders(origin, env);
 
-    if(request.method==='OPTIONS') return new Response(null, {status:204, headers:cors});
+    if(request.method==='OPTIONS'&&!isMcpPath(url.pathname)) return new Response(null, {status:204, headers:cors});
     if(url.pathname.startsWith('/chats/v2/')) await d1TuneGet(env).catch(()=>{});
     // Meta's webhook URL check for Inbox Pro numbers has a 6 s limit — answer before anything else.
     if(request.method==='GET'&&url.pathname.startsWith('/inbox-pro/wa/webhook/')) return ipHandleRoute(request, env, IP_DEPS, url, ctx);
@@ -62433,6 +62449,10 @@ export default {
           headers:{...cors, 'Content-Type':'application/json', 'Retry-After':String(rlRule.windowSec)}
         });
       }
+    }
+    if(isMcpPath(url.pathname)){
+      const r=await handleMcpRoute(request, env, mcpDeps(env, ctx, this), url, cors);
+      if(r) return r;
     }
 
     let res;

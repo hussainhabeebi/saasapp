@@ -958,3 +958,11 @@ on stage `human_handover`, which the Airindia flow reads as "with the team": sil
 every time, lists are written out and can be picked by number, and hand back moves the lead to `contacted`. Chats
 already stuck (Handover 'No' on `human_handover`) recover on the next message. "Take over" still silences the bot.
 **Tested:** `tripcod.test.js` (also checks that another account on the same flow is unchanged).
+
+### 54 — [backend] A task without a project could not be saved in Projects
+**Area:** `PM_TABLES.tasks`, `handlePmCreate`, `handlePmUpdate` (`cloudflare-worker/worker.js`)
+**Broke:** `/pm/tasks` answered with a server error for a task without a project, such as the copy the dashboard's
+New task makes: an empty `position` was refused by the table, and project automation then ran on a task that has none.
+**Fix:** `position` is 0 unless given; automation is skipped when `pmTaskRow` finds no project.
+**Don't revert:** the Claude connector's tasks (`mcp-server.js`) are made the same way.
+**Tested:** `mcp.test.js` ("tasks and meetings").
