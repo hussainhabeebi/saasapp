@@ -1121,7 +1121,7 @@ function updateTitle(){const n=V2?(counts2?.unread_by_channel?((counts2.unread_b
 let searchQ='',searchTimer=null;
 function queueSearch(q){if(q===searchQ)return;searchQ=q;clearTimeout(searchTimer);if(q.length<2){searchRows=null;return}searchTimer=setTimeout(async()=>{try{const d=await apiJson(WORKER+'/chats/v2/search?q='+encodeURIComponent(q));if(searchQ!==q)return;mergeRows(d.rows);searchRows=(d.rows||[]).map(r=>r.lead_id);renderContacts()}catch{}},250)}
 // One chat with a value the row can't draw must not blank the whole list: it gets a bare row.
-function plainRow(l,i,e){console.error('chat row',l?.Id,e);return `<div class="contact" style="top:${i*ROW}px" data-id="${esc(l?.Id)}" onclick="rowClick(event,'${esc(l?.Id)}')"><div class="avatar-wrap"><div class="avatar">?</div></div><div class="info"><div class="row1"><div class="name">${esc(String(l?.Name||l?.Phone||'Unknown'))}</div></div></div></div>`}
+function plainRow(l,i,e){console.error('chat row',l?.Id,e);return `<div class="contact" style="top:${i*ROW}px" data-id="${esc(l?.Id)}" onclick="rowClick(event,'${esc(l?.Id)}')"><div class="avatar-wrap"><div class="avatar">${esc(String(l?.Name||l?.Phone||'?').trim().charAt(0).toUpperCase())}</div></div><div class="info"><div class="row1"><div class="name">${esc(String(l?.Name||l?.Phone||'Unknown'))}</div></div></div></div>`}
 function paintList(){
  const el=$('list');if(!el)return;
  const st=V2?views2[viewKey()]:null;
@@ -1192,7 +1192,7 @@ const stageKey=v=>String(v??'').trim();
 var stagePipe=null,stageCache={};
 function stagePipeline(){
  if(stagePipe)return stagePipe;
- let fj={};try{fj=typeof clientRecord?.flow_json==='object'?clientRecord.flow_json:JSON.parse(clientRecord?.flow_json||'{}')||{}}catch{}
+ const fj=flowJson(); // {} when the account has none (null): this runs for every row of the list
  const map={},order=[];(Array.isArray(fj.pipeline)?fj.pipeline:[]).forEach(x=>{if(x&&x.id){map[String(x.id)]=String(x.label||'');order.push(String(x.id))}});
  if(Object.keys(map).length||clientRecord?.Id)stagePipe={map,order};
  return {map,order};
@@ -3131,7 +3131,7 @@ if('serviceWorker'in navigator){navigator.serviceWorker.register('sw.js').catch(
 <script src="travel-intel-panel.js?v=4"></script>
 <script src="travel-copilot-panel.js?v=1"></script>
 <script src="lv-ecom-cache.js?v=2"></script>
-<script src="chats-commerce.js?v=4"></script>
+<script src="chats-commerce.js?v=5"></script>
 <script src="kmc-docs.js?v=5"></script>
 <script src="kmc-quote.js?v=5"></script>
 <script src="hscroll.js?v=1"></script>

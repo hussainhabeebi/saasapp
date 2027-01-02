@@ -127,7 +127,7 @@ const iso = m => new Date(Date.now() - m * 60000).toISOString();
 const conv = (id, name, phone) => ({ lead_id: id, client_id: 7, channel: 'whatsapp', name, phone, conv_id: String(500 + id), inbox_id: '9', status: 'open', handover: 'No', assignee_email: '', priority: 0, labels: '', labels_key: ',', pinned: 0, unread_count: 0, last_read_at: iso(9999), last_message_id: id, last_message_at: iso(id), last_message_preview: 'hello ' + id, last_message_dir: 'in', last_sender: 'customer', last_customer_at: iso(id), synced: 1, updated_at: iso(60) });
 async function phoneBoot(page, o = {}) {
   await page.setViewportSize({ width: 390, height: 800 }); const r = await boot(page, o);
-  const rows = [conv(10, 'Asha 10', '919876543210'), conv(12, 'Binu', '919876543212'), conv(6, 'Devi', '919800000002')];
+  const rows = [conv(10, 'Asha 10', '919876543210'), conv(12, 'Binu', '919876543212'), conv(6, 'Devi', '919800000002')].map(r => o.stage ? { ...r, stage: o.stage } : r);
   await page.route(u => u.protocol === 'file:' && /(\/chats\.html|\.js|\.css)$/.test(u.pathname), route => route.continue());
   await page.route(u => u.href.startsWith(WORKER) && /\/chats\/v2\//.test(u.pathname), route => { const u = new URL(route.request().url()), p = u.pathname;
     if (p.endsWith('/bootstrap')) return route.fulfill({ json: { version: 'v1', me: { email: OWNER, staff: false }, agents: [], labels: [], inboxes: [], canned: [], settings: {}, views: [], macros: [] } });
@@ -190,4 +190,24 @@ test('inbox on a computer: opening a chat hides the folders; the left edge or â˜
   await f.locator('#cmListHead .fold').hover(); await expect(dir).toBeVisible(); await dir.locator('.fd', { hasText: 'Unread' }).click(); await expect(dir.locator('.fd.on')).toContainText('Unread');
   await page.mouse.move(900, 400); await expect(dir).toBeHidden();
   await page.evaluate(() => tell('chats', { source: 'lv-dashboard', close: true })); await expect(dir).toBeVisible();      // no chat open: the folders stay
+});
+
+test('inbox of an account without a saved chat flow: rows show initials, last message and time, and a chat opens with its messages', async ({ page }) => {
+  for (const c of [{}, { custom_dashboard: '', industry: 'general' }]) {                                             // the FMCG inbox, then the plain inbox every other client has
+    const { errors } = await phoneBoot(page, { stage: 'contacted', client: { flow_json: null } }); await page.setViewportSize({ width: 1440, height: 860 });
+    let f;
+    if (c.industry) { await page.goto(file('chats.html') + '?client=7&token=t'); f = page; } else { await page.evaluate(() => go('inbox')); f = page.frameLocator('#frames iframe.on'); }
+    const row = f.locator('#list .contact', { hasText: 'Asha 10' });
+    await expect(row.locator('.avatar')).toHaveText(/^A/); await expect(row.locator('.preview')).toContainText('hello'); await expect(row.locator('.time')).not.toBeEmpty();
+    await row.click(); await expect(f.locator('#thread')).toContainText('Payment done'); await expect(f.locator('#botPill')).toHaveCount(1); expect(errors).toEqual([]);
+  }
+});
+test('inbox in a small window: the same inbox with the folders tucked away, not two rows of filters', async ({ page }) => {
+  await phoneBoot(page); await page.setViewportSize({ width: 1000, height: 700 }); await page.evaluate(() => go('inbox'));
+  const f = page.frameLocator('#frames iframe.on'), dir = f.locator('#cmFolders');
+  await expect(f.locator('#cmListHead')).toBeVisible(); await expect(f.locator('#filters')).toBeHidden(); await expect(f.locator('#cmRow')).toBeHidden(); await expect(dir).toBeHidden();
+  await f.locator('#cmListHead .fold').click(); await expect(dir).toBeVisible(); await dir.locator('.fd', { hasText: 'All' }).first().click(); await page.mouse.move(900, 400); await expect(dir).toBeHidden();
+  await f.locator('#list .contact', { hasText: 'Devi' }).click(); await expect(f.locator('#main.open')).toBeVisible(); await expect(f.locator('#infoPanel')).toBeHidden();       // the chat keeps its room
+  expect((await f.locator('#main').boundingBox()).width).toBeGreaterThan(560);
+  for (const w of [1000, 860]) { await page.setViewportSize({ width: w, height: 700 }); expect(await f.locator('#cmListHead').evaluate(h => h.scrollWidth <= h.clientWidth && [...h.querySelectorAll('.seg button')].every(b => b.getBoundingClientRect().right <= b.parentElement.getBoundingClientRect().right + 1))).toBe(true); }
 });

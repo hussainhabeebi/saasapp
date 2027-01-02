@@ -353,7 +353,11 @@
   }
 
   /* ── PC: full-width 4-column inbox (folders · chats · conversation · customer) ── */
-  const WIDE=matchMedia('(min-width:1100px)');
+  // ?fold=1 (the FMCG dashboard): the folders hide while a chat is open and come back over the list
+  // when the mouse reaches the left edge or ☰; ☰ also works by tap. On a smaller screen or a zoomed
+  // browser they always do, so the same inbox fits instead of the old one with two rows of filters.
+  const FOLD=new URLSearchParams(location.search).get('fold')==='1';
+  const ROOMY=matchMedia('(min-width:1100px)'), WIDE=FOLD?matchMedia('(min-width:701px)'):ROOMY;
   const H=document.documentElement;
   const isWide=()=>H.classList.contains('cm4');
   const svg=d=>`<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -383,6 +387,7 @@ html.cm4 #filters,html.cm4 #cmRow,html.cm4 .side-top{display:none!important}
 html.cm4 .sidebar .search-wrap{display:none}html.cm4.cm-search .sidebar .search-wrap{display:flex}
 #cmFolders{display:none}
 html.cm4.cm-fold #app{grid-template-columns:minmax(330px,380px) minmax(0,1fr)!important}
+@media(max-width:1099px){html.cm4.cm-fold #app{grid-template-columns:minmax(260px,34%) minmax(0,1fr)!important}html.cm4.cm-fold #cmListHead{gap:0;padding:0 4px}html.cm4 #cmListHead .seg{flex:none}html.cm4 #cmListHead .seg button{padding-left:9px;padding-right:9px}}
 html.cm4.cm-fold #cmFolders{position:fixed;left:0;top:0;bottom:0;width:232px;z-index:40;transform:translateX(-102%);visibility:hidden;transition:transform .18s ease,visibility .18s}
 html.cm4.cm-fold.cm-peek #cmFolders{transform:none;visibility:visible;box-shadow:12px 0 32px rgba(12,10,30,.18)}
 #cmEdge{display:none}html.cm4.cm-fold #cmEdge{display:block;position:fixed;left:0;top:0;bottom:0;width:12px;z-index:39}
@@ -448,14 +453,11 @@ html.cm4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
         :{view:+m[2],name:b.textContent,n:'',on:b.classList.contains('active')};
     }).filter(Boolean);
   }
-  // ?fold=1 (the FMCG dashboard): the folders hide while a chat is open and come back over the list
-  // when the mouse reaches the left edge or ☰; ☰ also works by tap.
-  const FOLD=new URLSearchParams(location.search).get('fold')==='1';
   let peekT=0;
   const peek=(on,ms)=>{ clearTimeout(peekT); peekT=setTimeout(()=>H.classList.toggle('cm-peek',on&&H.classList.contains('cm-fold')),ms); };
   function paintFold(){
     if(!FOLD) return;
-    const on=isWide()&&typeof current!=='undefined'&&!!current; if(on===H.classList.contains('cm-fold')) return;
+    const on=isWide()&&(!ROOMY.matches||typeof current!=='undefined'&&!!current); if(on===H.classList.contains('cm-fold')) return;
     H.classList.toggle('cm-fold',on); H.classList.remove('cm-peek');
   }
   function wireFold(f){
@@ -595,13 +597,13 @@ html.cm4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
   function setWide(){
     const on=WIDE.matches;
     H.classList.toggle('cm4',on);
-    if(on){ paintFolders(); paintListHead(); try{ if(typeof current!=='undefined'&&current) toggleInfo(true); }catch(_){} }
+    if(on){ paintFolders(); paintListHead(); if(ROOMY.matches) try{ if(typeof current!=='undefined'&&current) toggleInfo(true); }catch(_){} }
   }
 
   /* ── wiring ── */
   window.lvOnThread=lead=>{
     strip(lead); paintBotBar(); paintComposerMenu(lead);
-    if(isWide()){ try{ toggleInfo(true); }catch(_){} }
+    if(isWide()&&ROOMY.matches){ try{ toggleInfo(true); }catch(_){} }
   };
   function repaint(){
     paintRow(); paintFolders();
@@ -612,7 +614,7 @@ html.cm4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
     wrapGlobal('renderFilters',()=>{ paintFolders(); paintListHead(); });
     wrapGlobal('renderHeaderCtl',paintBotBar);
     wrapGlobal('renderInfo',paintInfoExtras);
-    setWide(); WIDE.addEventListener?.('change',setWide);
+    setWide(); WIDE.addEventListener?.('change',setWide); if(FOLD) ROOMY.addEventListener?.('change',setWide);
     paintRow(); load();
   };
   if(document.querySelector('.search-wrap')) ready(); else window.addEventListener('load',ready);
