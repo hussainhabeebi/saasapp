@@ -51,6 +51,13 @@ test('a full order form goes straight to the order; missing details are the only
   assert.equal(chat()(full.replace('Biriyani Masala 200g','Fish masala 1kg')).act,'unmatched');
 });
 
+test('website order message: every item or a person, and the same total', ()=>{
+  const msg=(second,total)=>`Name: Asha N\nPhone: 9876543210\nAddress: FLAT NO 1, ROSE VILLA, KOLLAM, KERALA, 691001\n\n*Order Details:*\n1 x Biriyani Masala (100g) - ₹150\n1 x ${second} (100g) - ₹150\n------------------------\nSubtotal: ₹300\nShipping: ₹50\n*GRAND TOTAL: ₹${total}*\n------------------------\nPlease send payment QR code.`;
+  let r=chat()(msg('Mandi Masala',350)); assert.equal(r.act,'create'); assert.deepEqual(r.st.lines.map(l=>[l.row,l.qty]),[[1,1],[4,1]]); assert.equal(r.st.details.pincode,'691001');
+  r=chat()(msg('Arabic Masala',350)); assert.equal(r.act,'unmatched'); assert.match(r.why,/Arabic Masala/); assert.deepEqual(r.say,[]);
+  r=chat()(msg('Mandi Masala',330)); assert.equal(r.act,'unmatched'); assert.match(r.why,/₹330.*₹350/);
+});
+
 test('questions go to the AI, complaints and trade enquiries to a person, thanks to nobody', ()=>{
   for(const t of ['biriyani masala price ethra?','delivery ethra divasam?','Is it spicy?','evide ninnanu shop?']) assert.equal(chat()(t).act,'ai',t);
   for(const t of ['dealership venam','order kittiyilla','കിട്ടിയില്ല','I want a refund','ingredients?','bulk order rate','Can I talk to the team']) assert.equal(chat()(t).act,'human',t);

@@ -382,6 +382,12 @@ html.cm4 #app{grid-template-columns:220px minmax(300px,360px) minmax(0,1fr)!impo
 html.cm4 #filters,html.cm4 #cmRow,html.cm4 .side-top{display:none!important}
 html.cm4 .sidebar .search-wrap{display:none}html.cm4.cm-search .sidebar .search-wrap{display:flex}
 #cmFolders{display:none}
+html.cm4.cm-fold #app{grid-template-columns:minmax(330px,380px) minmax(0,1fr)!important}
+html.cm4.cm-fold #cmFolders{position:fixed;left:0;top:0;bottom:0;width:232px;z-index:40;transform:translateX(-102%);visibility:hidden;transition:transform .18s ease,visibility .18s}
+html.cm4.cm-fold.cm-peek #cmFolders{transform:none;visibility:visible;box-shadow:12px 0 32px rgba(12,10,30,.18)}
+#cmEdge{display:none}html.cm4.cm-fold #cmEdge{display:block;position:fixed;left:0;top:0;bottom:0;width:12px;z-index:39}
+#cmListHead .fold{display:none}html.cm4.cm-fold #cmListHead .fold{display:grid}
+@media(prefers-reduced-motion:reduce){html.cm4.cm-fold #cmFolders{transition:none}}
 html.cm4 #cmFolders{display:flex;flex-direction:column;min-height:0;overflow:auto;background:#fff;border-right:1px solid var(--line);padding:8px 8px 16px;font-size:13.5px}
 #cmFolders .fh{display:flex;align-items:center;gap:8px;padding:4px 6px 10px;border-bottom:1px solid var(--line);margin-bottom:8px}
 #cmFolders .fh b{font-family:"Space Grotesk",Inter,sans-serif;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -442,13 +448,35 @@ html.cm4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
         :{view:+m[2],name:b.textContent,n:'',on:b.classList.contains('active')};
     }).filter(Boolean);
   }
+  // ?fold=1 (the FMCG dashboard): the folders hide while a chat is open and come back over the list
+  // when the mouse reaches the left edge or ☰; ☰ also works by tap.
+  const FOLD=new URLSearchParams(location.search).get('fold')==='1';
+  let peekT=0;
+  const peek=(on,ms)=>{ clearTimeout(peekT); peekT=setTimeout(()=>H.classList.toggle('cm-peek',on&&H.classList.contains('cm-fold')),ms); };
+  function paintFold(){
+    if(!FOLD) return;
+    const on=isWide()&&typeof current!=='undefined'&&!!current; if(on===H.classList.contains('cm-fold')) return;
+    H.classList.toggle('cm-fold',on); H.classList.remove('cm-peek');
+  }
+  function wireFold(f){
+    if(!FOLD) return;
+    const edge=document.createElement('div'); edge.id='cmEdge'; document.body.append(edge);
+    edge.addEventListener('mouseenter',()=>peek(true,120)); edge.addEventListener('mouseleave',ev=>{ if(!f.contains(ev.relatedTarget)) peek(false,250); });
+    f.addEventListener('mouseenter',()=>clearTimeout(peekT)); f.addEventListener('mouseleave',()=>peek(false,250));
+    const btn=ev=>ev.target.closest?.('#cmListHead .fold');
+    document.addEventListener('mouseover',ev=>{ if(btn(ev)&&matchMedia('(hover:hover)').matches) peek(true,120); });
+    document.addEventListener('mouseout',ev=>{ if(btn(ev)&&!f.contains(ev.relatedTarget)) peek(false,350); });
+    document.addEventListener('click',ev=>{ if(btn(ev)) peek(true,0); else if(!f.contains(ev.target)) peek(false,0); });
+    document.addEventListener('keydown',ev=>{ if(ev.key==='Escape'&&H.classList.contains('cm-peek')){ ev.stopPropagation(); peek(false,0); } },true);
+  }
   function paintFolders(){
+    paintFold();
     if(!isWide()) return;
     const app=document.getElementById('app'); if(!app) return;
     let f=document.getElementById('cmFolders');
     if(!f){
       f=document.createElement('nav'); f.id='cmFolders'; f.setAttribute('aria-label','Inbox folders');
-      app.insertBefore(f,app.firstChild);
+      app.insertBefore(f,app.firstChild); wireFold(f);
       f.addEventListener('click',ev=>{
         const b=ev.target.closest('button'); if(!b) return;
         if(b.dataset.menu!==undefined){ if(typeof toParent==='function') toParent('menu'); return; }
@@ -489,7 +517,7 @@ html.cm4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
     }
     let hf=''; try{ hf=handlerFilter; }catch(_){}
     const fl=!!document.querySelector('#fltCount:not(.hidden)');
-    const html=`<div class="seg" role="group" aria-label="Handled by"><button type="button" data-a="human" class="${hf==='human'?'on':''}">Human</button><button type="button" data-a="bot" class="${hf==='bot'?'on':''}">Bot</button></div><span class="sp"></span>
+    const html=`${FOLD?`<button type="button" class="ib fold" data-a="folders" title="Folders" aria-label="Folders">${IC.menu}</button>`:''}<div class="seg" role="group" aria-label="Handled by"><button type="button" data-a="human" class="${hf==='human'?'on':''}">Human</button><button type="button" data-a="bot" class="${hf==='bot'?'on':''}">Bot</button></div><span class="sp"></span>
       <button type="button" class="ib${H.classList.contains('cm-search')?' on':''}" data-a="search" title="Search" aria-label="Search chats">${IC.search}</button>
       <button type="button" class="ib" data-a="order" title="New order" aria-label="New order">${IC.cart}</button>
       <button type="button" class="ib" data-a="filter" title="Filters" aria-label="Filters">${IC.filter}${fl?'<i class="dot"></i>':''}</button>

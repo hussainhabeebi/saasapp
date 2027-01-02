@@ -179,3 +179,15 @@ test('General settings: only the settings, without the store workspace menu or a
   await expect(f.locator('.save-btn.sec', { hasText: 'Add Order' })).not.toHaveCSS('background-color', rgb);
   await page.evaluate(() => go('inbox')); await expect(f.locator('.empty-main')).toHaveCSS('border-bottom-color', rgb);
 });
+
+test('inbox on a computer: opening a chat hides the folders; the left edge or ☰ brings them back', async ({ page }) => {
+  await phoneBoot(page, { fold: true }); await page.setViewportSize({ width: 1440, height: 860 }); await page.evaluate(() => go('inbox'));
+  const f = page.frameLocator('#frames iframe.on'), dir = f.locator('#cmFolders'), box = async s => f.locator(s).evaluate(e => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; });
+  await expect(dir).toBeVisible(); await f.locator('#list .contact', { hasText: 'Devi' }).click();
+  await expect(dir).toBeHidden(); expect((await box('#sidebar'))[0]).toBe(0);                     // the list moves to the edge, the chat gets the room
+  await page.mouse.move(64 + 4, 400); await expect(dir).toBeVisible(); await page.mouse.move(64 + 120, 300); await page.waitForTimeout(400); await expect(dir).toBeVisible();
+  await page.mouse.move(900, 400); await expect(dir).toBeHidden();
+  await f.locator('#cmListHead .fold').hover(); await expect(dir).toBeVisible(); await dir.locator('.fd', { hasText: 'Unread' }).click(); await expect(dir.locator('.fd.on')).toContainText('Unread');
+  await page.mouse.move(900, 400); await expect(dir).toBeHidden();
+  await page.evaluate(() => tell('chats', { source: 'lv-dashboard', close: true })); await expect(dir).toBeVisible();      // no chat open: the folders stay
+});

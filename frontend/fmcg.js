@@ -78,7 +78,7 @@ const TITLES={dashboard:'Home',board:'Orders board',customers:'Customers',stock:
 const qsAuth=()=>`client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1&fcframe=1`;
 // ec: — a tab of ecom.html (one shared frame, moved with 'ecom:goto'); src: — its own page.
 const MODULES={
-  inbox:    {label:'Inbox',icon:'💬',src:()=>`chats.html?${qsAuth()}&skin=commerce`,frame:'chats',perm:'chats'},
+  inbox:    {label:'Inbox',icon:'💬',src:()=>`chats.html?${qsAuth()}&skin=commerce&fold=1`,frame:'chats',perm:'chats'},
   orders:   {label:'All orders',icon:'🧾',ec:'orders'}, products:{label:'Products',icon:'🏷️',ec:'products'}, forms:{label:'Order forms',icon:'📋',ec:'forms'},
   campaigns:{label:'Campaigns',icon:'📣',src:()=>'broadcast.html?embed=1&fcframe=1&view=campaigns',perm:'broadcast'},
   storeset: {label:'Store settings',icon:'🛒',ec:'settings'},
