@@ -9190,13 +9190,13 @@ window.addEventListener('message', e=>{
   document.querySelectorAll('.bnItem,.dnTab,.more-item').forEach(b=>b.classList.toggle('active', b.dataset.page===key));
 });
 
-// Same pattern as renderEcommerce — education.html is client_id-only, no session token needed.
+// Same pattern as renderEcommerce — education.html reads the login saved in this browser (lv-auth-fetch.js).
 function renderEducation(){
   const frame=$id('educationFrame');
   if(frame && !frame.getAttribute('src')) frame.src=`education.html?client=${clientId}&embed=1`;
 }
 
-// Same pattern as renderEducation — business-services.html is client_id-only, no session needed.
+// Same pattern as renderEducation — business-services.html reads the login saved in this browser (lv-auth-fetch.js).
 function renderBusinessServices(){
   const frame=$id('businessServicesFrame');
   if(frame && !frame.getAttribute('src')) frame.src=`business-services.html?client=${clientId}&embed=1`;
@@ -21453,18 +21453,9 @@ function renderBestTime(){
 async function renderBenchmark(){
   if(!$id('benchmarkChart'))return;
   try{
-    const data=await ncGet(`${CONFIG.NOCODB_BASE}/api/v2/tables/m2in19v8n7phitr/records?limit=2000`);
-    const rows=data.list||[];
-    const byClient={};
-    rows.forEach(r=>{
-      const cid=String(r.ClientId||'');
-      if(!byClient[cid])byClient[cid]={name:r.ClientName||cid,intents:[]};
-      byClient[cid].intents.push(r);
-    });
-    const me=byClient[String(clientId)]||{name:'You',intents:[]};
-    const others=Object.values(byClient).filter(c=>String(Object.keys(byClient).find(k=>byClient[k]===c))!==String(clientId));
-    const avgLeads=others.length?Math.round(others.map(c=>c.intents.length).reduce((a,b)=>a+b,0)/others.length):0;
-    const myLeads=me.intents.length;
+    const r=await fetch(`${CONFIG.WORKER_BASE}/analytics/benchmark`,{headers:ncAuthHeaders()});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const {my_leads:myLeads, avg_leads:avgLeads}=await r.json();
     const myConv=allLeads.length?Math.round(allLeads.filter(isWonLead).length/allLeads.length*100):0;
     $id('benchmarkChart').innerHTML=`
       <div class="bar-row"><div style="min-width:80px;font-size:11px">Your leads</div><div class="bar-bg"><div class="bar-fill" style="width:${Math.min(100,Math.round(myLeads/Math.max(myLeads,avgLeads)*100))}%"></div></div><div class="bar-val">${myLeads}</div></div>
@@ -28754,6 +28745,7 @@ async function deleteHospBooking(id){
 <script src="travel-intel-ui.js?v=4"></script>
 <!-- Hospitality Front Desk menu + new Home on desktop (hospitality-view.js) -->
 <script src="hospitality-view.js?v=1"></script>
+<script src="lv-auth-fetch.js?v=1"></script>
 <script src="lv-ecom-cache.js?v=2"></script>
 <script src="commerce-view.js?v=8"></script>
 <script src="staff-performance.js?v=1"></script>

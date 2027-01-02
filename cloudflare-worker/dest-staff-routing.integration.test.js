@@ -45,13 +45,21 @@ function stubFetch(sent){
   };
 }
 
+// These module routes need a login (tenant-guard.js).
+async function signed(cid){
+  const body=btoa(JSON.stringify({cid:String(cid), email:'owner@kh.test', exp:Math.floor(Date.now()/1000)+3600}));
+  const key=await crypto.subtle.importKey('raw', new TextEncoder().encode('k'), {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
+  const sig=await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body));
+  return `${body}.${btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}`;
+}
+
 test('Resorts V1 destination picked → the teammate, not the form; alert, intro from their number, then silent', async()=>{
-  const DB=new D1Database(), env={DB, NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'t'};
+  const DB=new D1Database(), env={DB, NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'t', SESSION_SIGNING_KEY:'k'};
   const sent=[], realFetch=globalThis.fetch;
   globalThis.fetch=stubFetch(sent);
   try{
     const c=client();
-    const add=async b=>{ const r=await worker.fetch(new Request('https://w.test/ta/properties',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id:'7',...b})}),env,{}); assert.equal(r.status,200,await r.clone().text()); };
+    const add=async b=>{ const r=await worker.fetch(new Request('https://w.test/ta/properties',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+await signed(7)},body:JSON.stringify({client_id:'7',...b})}),env,{}); assert.equal(r.status,200,await r.clone().text()); };
     await add({name:'Misty Hills Resort', location:'Munnar, Kerala', price_range_min:8000, price_range_max:15000});
     await add({name:'Lake Palace Houseboat', location:'Alleppey', property_type:'houseboat'});
     await add({name:'Beach Inn', location:'Kovalam'});
@@ -136,7 +144,7 @@ test('Resorts V1 destination picked → the teammate, not the form; alert, intro
 });
 
 test('a typed flight route goes to the teammate who handles it', async()=>{
-  const env={NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'t'};
+  const env={NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'t', SESSION_SIGNING_KEY:'k'};
   const sent=[], realFetch=globalThis.fetch;
   globalThis.fetch=stubFetch(sent);
   try{

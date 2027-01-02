@@ -78,6 +78,7 @@ beforeEach(()=>{
     let m;
     if(url.startsWith('https://nc.test')){
       const u=new URL(url);
+      if(u.pathname.endsWith('/tables/mvg6rcw0ia5qqrx/records/5'))return ok({Id:5,ClientId:'7',Name:'L'});
       if((m=u.pathname.match(/\/records\/(\d+)$/)))return ok(clients.find(c=>String(c.Id)===m[1])||{});
       const where=u.searchParams.get('where')||'';
       if(u.pathname.includes('mvg6rcw0ia5qqrx'))return ok({list:leads.filter(l=>where.includes(`(ClientId,eq,${l.ClientId})`))});

@@ -98,9 +98,15 @@ test('a client D1 doesn\'t hold still goes to NocoDB, which answers as before', 
   assert.equal(save.status, 404, 'unknown client → NocoDB answers as before');
 });
 
+async function signed(cid){
+  const body=btoa(JSON.stringify({cid:String(cid), email:'boss@x.com', exp:Math.floor(Date.now()/1000)+3600}));
+  const key=await crypto.subtle.importKey('raw', new TextEncoder().encode('k'), {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
+  const sig=await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body));
+  return `${body}.${btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}`;
+}
 test('a server-side save that calls NocoDB directly (Ecom settings) is D1-first too', async()=>{
   nc.down=true;
-  const r=await call('/ecom/client', {method:'PATCH', body:{client_id:'7', review_link:'https://g.page/acme'}});
+  const r=await call('/ecom/client', {method:'PATCH', token:await signed(7), body:{client_id:'7', review_link:'https://g.page/acme'}});
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal((await cmGet(env, 7)).review_link, 'https://g.page/acme');
   assert.ok(await cmPending(env, 7), 'waiting for NocoDB');

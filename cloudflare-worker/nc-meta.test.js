@@ -23,7 +23,7 @@ async function session(cid, email='boss@x.com'){
 let env, down, cols, calls, waits;
 beforeEach(()=>{
   _resetNcHealth(); _resetNcUse(); down=false; calls=[]; waits=[];
-  cols={tq:[{title:'Id', uidt:'ID'}, {title:'name', uidt:'SingleLineText'}]};
+  cols={tq:[{title:'Id', uidt:'ID'}, {title:'name', uidt:'SingleLineText'}, {title:'client_id', uidt:'SingleLineText'}]};
   env={DB:new D1(), SESSION_SIGNING_KEY:'k', NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'nc'};
   globalThis.fetch=async(url, init={})=>{
     url=String(url); const u=new URL(url); const method=init.method||'GET';
@@ -45,11 +45,11 @@ const layout=()=>call('/nocodb/api/v2/meta/tables/tq');
 
 test('a table layout is kept in D1: NocoDB down → the page still gets it', async()=>{
   const first=await layout();
-  assert.equal(first.status, 200); assert.equal(first.store, 'nocodb-layout');
+  assert.equal(first.status, 200); assert.deepEqual(calls.filter(c=>c.includes('/meta/tables/tq')).length, 1, 'read from NocoDB, once');
   down=true;
   const again=await layout();
   assert.equal(again.status, 200); assert.equal(again.store, 'd1-layout');
-  assert.deepEqual(again.data.columns.map(c=>c.title), ['Id', 'name']);
+  assert.deepEqual(again.data.columns.map(c=>c.title), ['Id', 'name', 'client_id']);
 });
 
 test('a layout from D1 does not wait on NocoDB: refreshed behind the answer once it is old', async()=>{

@@ -130,8 +130,8 @@ test("one account can never read or change another account's rows", async ()=>{
 
 test('requests D1 cannot answer for an account that is on are refused, never sent to the backup', async ()=>{
   await switchOn();
-  const odd=await call(`/nocodb/api/v2/tables/tp/records?where=(name,eq,Dubai 4N)`);
-  assert.equal(odd.status, 400);
+  const odd=await call(`/nocodb/api/v2/tables/tp/records?where=(name,regex,Dubai 4N)`);
+  assert.equal(odd.status, 503, 'a comparison D1 does not know');
   assert.equal((await call('/nocodb/api/v2/tables/tp/records', {method:'PATCH', body:{Id:999, name:'?'}})).status, 404);
   const huge=await call('/nocodb/api/v2/tables/tp/records', {method:'POST', body:{name:'big', client_id:'7', logo_url:'x'.repeat(2_000_000)}});
   assert.equal(huge.status, 413);
@@ -186,13 +186,13 @@ test('NocoDB "database is locked" is tried again before any error reaches the us
   globalThis.fetch=async(url, init={})=>{
     url=String(url);
     if(!url.startsWith('https://nc.test')) return Response.json({}, {status:404});
-    if(url.includes('/tables/zz/records') && init.method==='POST'){
+    if(url.includes('/tables/tp/records') && init.method==='POST'){
       posts++;
       if(locked-->0) return Response.json({msg:'The database is locked by another process or transaction.'}, {status:400});
     }
     return fakeNocodb(url, init);
   };
-  const r=await call('/nocodb/api/v2/tables/zz/records', {method:'POST', body:{name:'x', client_id:'7'}});
+  const r=await call('/nocodb/api/v2/tables/tp/records', {method:'POST', body:{name:'x', client_id:'7'}});
   assert.equal(r.status, 200);
   assert.equal(posts, 3, 'two locked answers, then saved');
 });

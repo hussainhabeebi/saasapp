@@ -198,6 +198,8 @@ test('leads: the owner sees the account, a teammate their own + unassigned, nobo
   assert.match((await tool(anu, 'update_lead', {lead_id:2, name:'Mine'})).error, /not found/);
   assert.match((await tool(boss, 'get_lead', {lead_id:4})).error, /not found/);
   assert.match((await tool(boss, 'update_lead', {lead_id:4, name:'Mine'})).error, /not found/);
+  // Claude's own token only opens its tools, never the dashboard's or the store's addresses (tenant-guard.js).
+  for(const p of [`/nocodb/api/v2/tables/${LEADS}/records`, '/ecom/client?client_id=7']) assert.equal((await call(p, {headers:{Authorization:'Bearer '+boss.access_token}})).status, 401, p);
   await cmPut(env, {Id:7, client_name:'Acme', industry:'general', authentik_email:OWNER, team_emails:`${ANU},${RAVI}`, lead_routing:JSON.stringify({enabled:true})});
   assert.deepEqual(names(await tool(anu, 'search_leads')), ['Asha Menon'], 'routing on: unassigned are not hers');
 });

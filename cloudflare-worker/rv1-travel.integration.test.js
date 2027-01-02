@@ -19,8 +19,16 @@ class D1Database {
   async batch(list){return Promise.all(list.map(s=>s.run()));}
 }
 
+// These module routes need a login (tenant-guard.js).
+async function signed(cid){
+  const body=btoa(JSON.stringify({cid:String(cid), email:'owner@kh.test', exp:Math.floor(Date.now()/1000)+3600}));
+  const key=await crypto.subtle.importKey('raw', new TextEncoder().encode('k'), {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
+  const sig=await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body));
+  return `${body}.${btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}`;
+}
+
 test('travel agency + Chat Style Resorts V1: destinations → details form → handover; AI in between', async()=>{
-  const DB=new D1Database(), env={DB, NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'t'};
+  const DB=new D1Database(), env={DB, NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'t', SESSION_SIGNING_KEY:'k'};
   const sent=[];
   const realFetch=globalThis.fetch;
   globalThis.fetch=async(url,opts={})=>{
@@ -39,7 +47,7 @@ test('travel agency + Chat Style Resorts V1: destinations → details form → h
     const c={Id:7, industry:'travel', client_name:'Kerala Holidays', language:'en', lt_chat_style:'resorts_v1',
       chatwoot_base:'https://cw.test', chatwoot_account_id:'1', chatwoot_token:'x'};
     // Agency → Resorts & Hotels (created through the real API).
-    const add=async b=>{ const r=await worker.fetch(new Request('https://w.test/ta/properties',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id:'7',...b})}),env,{}); assert.equal(r.status,200,await r.clone().text()); };
+    const add=async b=>{ const r=await worker.fetch(new Request('https://w.test/ta/properties',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+await signed(7)},body:JSON.stringify({client_id:'7',...b})}),env,{}); assert.equal(r.status,200,await r.clone().text()); };
     await add({name:'Misty Hills Resort', location:'Munnar, Kerala', price_range_min:8000, price_range_max:15000, price_from:8500, amenities:'Pool',
       photos_folder_url:'https://drive.google.com/drive/folders/abcdefghij12', video_url:'https://drive.google.com/file/d/vid123/view', pdf_url:'https://drive.google.com/file/d/pdf123/view'});
     await add({name:'Tea Valley Stay', location:'Munnar', price_range_min:4000, price_range_max:6000});
@@ -94,7 +102,7 @@ test('travel agency + Chat Style Resorts V1: destinations → details form → h
 });
 
 test('Resorts V1 details form submitted (WhatsApp Flow): Trip with partial details, handover, thanks', async()=>{
-  const DB=new D1Database(), env={DB, NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'t'};
+  const DB=new D1Database(), env={DB, NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'t', SESSION_SIGNING_KEY:'k'};
   const calls=[];
   const realFetch=globalThis.fetch;
   const tripCols=['Id','client_id','client_name','client_phone','package_name','destination','travel_month','adults','children','children_ages','departure_city','pax','status','source','lead_id','assigned_to','requested_at','status_changed_at','missing_info','lost_reason','duplicate_of','created_at','service','return_date','lead_trip_id','notes','departure_date','alerted_at','currency'];

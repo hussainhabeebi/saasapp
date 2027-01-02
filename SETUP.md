@@ -191,6 +191,32 @@ into the client's Chatwoot inbox (**Configuration → Webhooks**, event **Messag
   NocoDB. The n8n API key never touches the browser.
 - Set the onboard webhook CORS (already `*` in the JSON) to your page origin once it's hosted.
 
+## One account never sees another's data (`cloudflare-worker/tenant-guard.js`)
+
+The account always comes from the signed login, never from the request. A request that names another
+account gets 403; one that names none is filled in.
+
+- **`/nocodb/*`** — only the addresses the dashboard uses are open (rows, table layout, adding plain
+  columns, the modules' own tables). Every list is narrowed to the account, rows are checked before a
+  change and before the answer leaves. The clients table: the account's own row only, never a list.
+  A new module table must have a `client_id` column and be in `EC_CATALOGUE_KINDS`, or be named
+  `Appt_<Something>_<client id>`; any other table answers 404.
+- **Settings on the account's own row** can't be pointed at another account's tables, WhatsApp
+  number, inbox, webhook secret or login email. A Chatwoot account already used by another Leadvyne
+  account needs an access token that really opens it.
+- **Login needed**: `/ecom/client|products|categories|promotions|testimonials|wa-templates|shopify/…`,
+  `/bs/*`, `/attest/*`, `/ta/*`, `/edu/*`. Pages send it with `frontend/lv-auth-fetch.js`; a new page
+  that calls these must load that file first.
+- **No login**: `/ecom/public/*`, public booking and forms pages, chat and webhooks (their own secrets),
+  and `GET /ecom/products` with public fields only.
+- **Still open to anyone who knows a client number** (used by n8n, which has no login):
+  `/ecom/order-link`, `/ecom/order-lookup`, `/leads/booking-link`, `/engine/track`,
+  `/ai/objection-reply`, `/ai/order-signal`, `/ai/booking-signal`, `/hooks/chatwoot-message`.
+- **Logs**: `[tenant-guard] refused` (someone asked for what isn't theirs) and
+  `[tenant-guard] rows of another account removed` (a filter let something through: look at once).
+- **Release order**: the pages first, then the Worker. Pages opened before that get "Please refresh
+  the page and log in again" on these screens.
+
 ## Dashboard login (Authentik, OIDC)
 Login is delegated to a self-hosted Authentik instance instead of the old client-side
 `client_name`/`dashboard_password` comparison — that comparison ran entirely in the browser
@@ -4232,7 +4258,11 @@ catalogue into the AI prompt for it to search (slower, costlier, and the main so
 | `min_price` / `max_price` | Inclusive price range |
 | `in_stock=true` | Only `stock > 0` |
 | `include_inactive=true` | Skip the default `status != inactive` filter |
-| `sort` | One of `price_asc`, `price_desc`, `newest`, `oldest`, `stock_desc`, `name_asc` — a whitelist, not a raw passthrough, since this endpoint has no session of its own |
+| `sort` | One of `price_asc`, `price_desc`, `newest`, `oldest`, `stock_desc`, `name_asc` — a whitelist, not a raw passthrough |
+
+Without a login (n8n) this read still works but gives only what the public store page shows: active
+products and their public fields; `include_inactive` is ignored. With a login it gives the account's
+full rows. Adding, changing and deleting products always needs a login.
 
 Example: `GET /ecom/products?client_id=123&color=green&size=S&in_stock=true&sort=price_asc`
 
@@ -4301,10 +4331,8 @@ it opens the Drive link, and the ✕ removes it.
 `GET/POST/PATCH/DELETE /ecom/categories`, `POST/DELETE /ecom/categories/media` (legacy upload/
 delete, see above), `GET /ecom/category-media/*` (public serve, no auth — same trust model as
 `handleHospitalityMediaServe`: Chatwoot/WhatsApp's own media fetch and a plain `<img>` tag can't
-send an Authorization header, and the key itself isn't guessable). **Not `requireSession`-gated**
-— same client_id-based auth as every other `/ecom/*` route (`ecom.html` has no session token to
-send; see `ECOM_CLIENT_READ_FIELDS`'s own comment for why this is an accepted trade-off for this
-whole module), not a second, inconsistent trust model just for this feature.
+send an Authorization header, and the key itself isn't guessable). Reading and changing them needs
+a login, like every `/ecom/*` admin route (see "One account never sees another's data").
 
 ### Auto-send — `engineMaybeSendEcomCategoryMedia()`
 Called from `handleEngineWebhook` right alongside `engineMaybeSendHospitalityMedia`, after the
@@ -6516,10 +6544,8 @@ reset whichever Products/Orders/Shopify/Settings sub-tab the rep was on inside i
   (Home, Team, Human Deals, etc. all already use `.card`/`.stat`), a far larger blast radius than
   the Ecommerce tab itself. The iframe keeps `ecom.html`'s own working code 100% untouched and
   isolated.
-- **No auth-model change needed.** `ecom.html` was already client_id-based with no session token
-  (its `/ecom/*` Worker routes are deliberately no-session, same accepted trust model as the
-  automation-facing `/ecom/order-link` etc. routes documented elsewhere in this file) — the iframe
-  just passes `clientId` through the URL exactly as `ecom.html` already expected.
+- **Login.** The iframe passes `clientId` through the URL; `lv-auth-fetch.js` adds the login saved
+  in this browser to its `/ecom/*` requests (see "One account never sees another's data").
 - `ecom.html`'s only change: a new `embed=1` param (`isEmbedded`) hides its own header/"Back to
   CRM" button when opened this way, since `dashboard.html`'s own header/nav/notifications already
   surround it — everything else in that file is untouched.

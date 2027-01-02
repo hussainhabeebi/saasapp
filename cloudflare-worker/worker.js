@@ -15,7 +15,8 @@ import {ecrmHandleRoute,ecrmEnsure} from './ecom-crm.js';
 import {fmOn,fmTurn,fmObserve,fmOnStaff,fmCron,fmOnWebOrder,fmOnOrderStatus,fmRoute} from './ecom-fmcg-store.js';
 import {FD_SKIN, fdHandleRoute, fdAdminChose, fdEnabled, fdSharedBlob, fdFaresTick, fdContractsTick, fdUmrahTick, fdTravelledTick} from './fazil-routes.js';
 import {clnHandleRoute, clnTick, clnOn, clnOnPaymentPaid, clnBotContext} from './cleaning.js';
-import {ecMode,ecSetMode,ecServe,ecDrain,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
+import {tenantRoute,tenantBindRequest,tenantScopeNocodb,tenantFilterResponse,tenantOfTitle,tableIdsIn,tenantClaims,tenantHost,CLAIM_FIELDS} from './tenant-guard.js';
+import {ecTableInfo,ecMode,ecSetMode,ecServe,ecDrain,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
 import {hospBotPromptBlock} from './hospitality-bot-context.js';
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
@@ -3545,8 +3546,15 @@ async function createChatwootAgent(env, c, {name, email, password}){
 }
 // Shared by handleTeamCreateUser and handleTeamInvite — creates the teammate's matching Chatwoot
 // agent when Chatwoot is connected. Returns null when it isn't, else createChatwootAgent's result.
+// The platform token works on our own Chatwoot server, whatever server the account has saved. An
+// account on another server must not reach an account of the same number here that is someone else's.
+async function chatwootAccountIsOthers(env, c){
+  const ours=tenantHost(env.CHATWOOT_INSTANCE_BASE);
+  if(!env.DB || !ours || tenantHost(c.chatwoot_base)===ours) return false;
+  return (await cmAll(env)).some(o=>String(o.Id)!==String(c.Id) && o.active!=='No' && String(o.chatwoot_account_id||'')===String(c.chatwoot_account_id) && tenantHost(o.chatwoot_base)===ours);
+}
 async function provisionTeamChatwootAgent(env, c, clientId, {name, email, password}){
-  if(!c.chatwoot_account_id || !env.CHATWOOT_PLATFORM_TOKEN) return null;
+  if(!c.chatwoot_account_id || !env.CHATWOOT_PLATFORM_TOKEN || await chatwootAccountIsOthers(env, c)) return null;
   const chatwoot=await createChatwootAgent(env, c, {name, email, password});
   if(chatwoot.ok && chatwoot.user_id){
     // Persists which Chatwoot user belongs to this email so handleChannelsChatwootSso can mint
@@ -4320,7 +4328,7 @@ async function handleTeamChatwootAgent(request, env){
   if(emailNorm===ownerEmail) return json({error:'The account owner already uses the main Chatwoot login.'}, 400);
   const teamEmails=(c.team_emails||'').split(',').map(e=>e.trim().toLowerCase()).filter(Boolean);
   if(!teamEmails.includes(emailNorm)) return json({error:'That email is not part of this account.'}, 404);
-  if(!c.chatwoot_account_id || !env.CHATWOOT_PLATFORM_TOKEN) return json({error:'Chatwoot is not connected for this account (Integrations → Data Sync).'}, 400);
+  if(!c.chatwoot_account_id || !env.CHATWOOT_PLATFORM_TOKEN || await chatwootAccountIsOthers(env, c)) return json({error:'Chatwoot is not connected for this account (Integrations → Data Sync).'}, 400);
 
   let teamUsers={}; try{ teamUsers=JSON.parse(c.team_chatwoot_users||'{}'); }catch(e){}
   if(teamUsers[emailNorm]){
@@ -4614,7 +4622,161 @@ function ncPageSrc(request){
   try{ f=new URL(request.headers.get('Referer')||'').pathname.split('/').pop()||''; }catch(e){}
   return 'page:'+(/^[\w.-]{1,60}$/.test(f)?f:'unknown');
 }
+// ── Tenant guard (tenant-guard.js) for the passthrough ──
+// How the rows of a table are told apart. Tables every account shares are listed; anything else is
+// looked up. A table nothing is known about is treated as shared with a client_id column, so an
+// unexpected one gives no rows rather than everybody's.
+const TENANT_CLIENTID_TABLES=new Set([DEFAULT_LEADS_TABLE, 'm2in19v8n7phitr' /* bot analytics */]);
+const TENANT_SHARED_TABLES=new Set([EMAIL_CAMPAIGNS_TABLE, EMAIL_SENDS_TABLE, 'mjlc2vi6iqbp87c', 'mjqaeatoe88gay6' /* default products, orders */]);
+async function tenantLayout(env, tableId){
+  const path=`api/v2/meta/tables/${tableId}`;
+  if(env.DB){
+    await ncMetaEnsure(env);
+    const row=await env.DB.prepare(`SELECT json FROM nc_meta_copy WHERE path=?`).bind(path).first();
+    const txt=row?.json||await ncMetaRefresh(env, path);
+    return txt?JSON.parse(txt):null;
+  }
+  const {info}=await ncTableMeta(env, tableId);
+  return info;
+}
+async function tenantResolveTable(env, cid, tableId){
+  if(tableId===CLIENTS_TABLE) return {other:true};
+  // reserved: readable through its own screens, but never as some module's own table.
+  if(TENANT_CLIENTID_TABLES.has(tableId)) return {column:'ClientId', reserved:true, keepFields:tableId===DEFAULT_LEADS_TABLE};
+  if(TENANT_SHARED_TABLES.has(tableId)) return {column:'client_id'};
+  const known=await ecTableInfo(env, tableId);
+  if(known) return known.owner?(known.owner===String(cid)?{own:true}:{other:true}):{column:'client_id'};
+  const info=await tenantLayout(env, tableId).catch(()=>null);
+  const titled=tenantOfTitle(info?.title);
+  if(titled) return titled===String(cid)?{own:true}:{other:true};
+  const cols=new Set((info?.columns||[]).map(c=>c.title));
+  if(cols.has('client_id')) return {column:'client_id'};
+  if(cols.has('ClientId')) return {column:'ClientId'};
+  // No owner column to tell rows apart. Only a table this account's own settings already name:
+  // Appointments tables made by hand are the account's own when no other account names them.
+  const mine=await getClientById(env, cid).catch(()=>null);
+  let appt={}; try{ appt=JSON.parse(mine?.appt_table_ids||'{}')||{}; }catch(e){}
+  if(Object.values(appt).includes(tableId)){
+    if(!info?.columns) return {unavailable:true};
+    const all=env.DB?await cmAll(env).catch(()=>[]):[];
+    return all.some(c=>String(c?.Id)!==String(cid) && String(c?.appt_table_ids||'').includes(tableId))?{other:true}:{own:true};
+  }
+  if(!info?.columns) return {column:'client_id', unsure:true};
+  return tableIdsIn(mine).includes(tableId)?{column:'client_id'}:{other:true};
+}
+// May the account save these settings on its own row? null = yes. Compared with every other account.
+async function tenantClaimRefusal(env, cid, patch){
+  if(!CLAIM_FIELDS.some(k=>k in patch) || !env.DB) return null;
+  const before=await getClientById(env, cid).catch(()=>null);
+  if(!before) return {status:503, error:'The database is not answering — please try again in a minute.'};
+  const no=tenantClaims(before, patch, await cmAll(env));
+  if(!no?.account) return no;
+  // Two Leadvyne accounts can share one Chatwoot account; then this one has a login that opens it.
+  const a=no.account;
+  const r=a.token?await fetch(`${a.base.replace(/\/+$/, '')}/api/v1/accounts/${encodeURIComponent(a.id)}/inboxes`, {headers:{api_access_token:a.token}, signal:AbortSignal.timeout(8000)}).catch(()=>null):null;
+  return r?.ok?null:{error:no.error};
+}
+// Do all these rows belong to the account? true / false, null when it can't be read right now.
+async function tenantOwnsRows(env, cid, tableId, column, ids){
+  let left=[...ids];
+  if(tableId===DEFAULT_LEADS_TABLE && env.DB){
+    for(let i=0;i<ids.length;i+=90){
+      const part=ids.slice(i, i+90);
+      const rows=(await env.DB.prepare(`SELECT id, client_id FROM leads_d1 WHERE id IN (${part.map(()=>'?').join(',')})`).bind(...part).all().catch(()=>null))?.results||[];
+      if(rows.some(r=>String(r.client_id)!==String(cid))) return false;
+      const held=new Set(rows.map(r=>Number(r.id)));
+      left=left.filter(id=>!held.has(id));
+    }
+  }
+  for(let i=0;i<left.length;i+=100){
+    const part=left.slice(i, i+100);
+    const where=encodeURIComponent(`(${column},eq,${cid})~and(Id,in,${part.join(',')})`);
+    const r=await ncFetch(env, `api/v2/tables/${tableId}/records?where=${where}&fields=Id,${column}&limit=${part.length}`).catch(()=>null);
+    const list=r?.ok?(await r.json().catch(()=>null))?.list:null;
+    const found=new Set((Array.isArray(list)?list:[]).filter(x=>String(x?.[column]??'')===String(cid)).map(x=>Number(x.Id)));
+    const missing=part.filter(id=>!found.has(id));
+    // Not in the list (a lead NocoDB doesn't have yet, say): ask for the row itself.
+    if(missing.length>20) return Array.isArray(list)?false:null;
+    for(const id of missing){
+      const one=await ncFetch(env, `api/v2/tables/${tableId}/records/${id}`).catch(()=>null);
+      if(!one || one.status>=500 || one.status===429) return null;
+      const row=one.ok?await one.json().catch(()=>null):null;
+      if(String(row?.[column]??'')!==String(cid)) return false;
+    }
+  }
+  return true;
+}
 async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const cid=String(payload.cid), url=new URL(request.url), method=request.method;
+  const body=['GET','HEAD'].includes(method)?undefined:await request.text();
+  const scope=await tenantScopeNocodb({path:upstreamPath, method, qs:url.search.slice(1), body, cid, deps:{
+    clientsTable:CLIENTS_TABLE, sharedTables:Object.values(EC_CATALOGUE_KINDS),
+    resolve:id=>tenantResolveTable(env, cid, id),
+    ownsRows:(table, column, ids)=>tenantOwnsRows(env, cid, table, column, ids),
+    ownRow:()=>getClientById(env, cid).catch(()=>null),
+    claims:patch=>tenantClaimRefusal(env, cid, patch),
+    baseId:async()=>String((await tenantLayout(env, CLIENTS_TABLE).catch(()=>null))?.base_id||''),
+  }});
+  if(scope.status){
+    if(scope.status===403) console.warn('[tenant-guard] refused', JSON.stringify({cid, method, path:upstreamPath.slice(0, 120), why:scope.error}));
+    return json({error:scope.error, msg:scope.error, code:scope.code}, scope.status);
+  }
+  url.search=scope.qs?'?'+scope.qs:'';
+  const res=await nocodbPassthrough(new Request(url, {method, headers:request.headers, body:scope.body}), env, upstreamPath, ctx);
+  const leads=scope.check?.table===DEFAULT_LEADS_TABLE;
+  return tenantFilterResponse(res, scope.check, {
+    lenient:leads,   // the leads filter is always ours; a lead held only in D1 may not carry the column
+    verify:async id=>!!id && await tenantOwnsRows(env, cid, scope.check.table, scope.check.column, [id])===true,
+    onLeak:n=>console.error('[tenant-guard] rows of another account removed', JSON.stringify({cid, rows:n, path:upstreamPath.slice(0, 120)})),
+  });
+}
+// GET /analytics/benchmark — Reports → "Network avg". The page used to download every account's
+// analytics rows and work this out itself; now only the two numbers leave the Worker.
+async function handleAnalyticsBenchmark(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const r=await ncFetch(env, `api/v2/tables/${ENGINE_ANALYTICS_TABLE}/records?limit=2000&fields=Id,ClientId`).catch(()=>null);
+  if(!r?.ok) return json({error:'No benchmark data'}, 502);
+  const by=new Map();
+  for(const x of (await r.json().catch(()=>({})))?.list||[]){ const k=String(x.ClientId||''); by.set(k, (by.get(k)||0)+1); }
+  const others=[...by].filter(([k])=>k!==String(payload.cid)).map(([, n])=>n);
+  return json({my_leads:by.get(String(payload.cid))||0, avg_leads:others.length?Math.round(others.reduce((a, b)=>a+b, 0)/others.length):0});
+}
+// Login for the module routes in tenant-guard.js. {request} to go on with, or {res}.
+async function tenantGate(request, env, url){
+  // Reading a store's products without a login stays possible (automations documented in SETUP.md):
+  // what the public store page shows, nothing more.
+  if(url.pathname==='/ecom/products' && request.method==='GET' && !request.headers.get('Authorization')){
+    const open=new URL(url);
+    if(!/^\d+$/.test(open.searchParams.get('client_id')||'')) return {res:json({error:'client_id required'}, 400)};
+    open.searchParams.delete('include_inactive');
+    const r=await handleEcomList(new Request(open, {headers:request.headers}), env, 'products');
+    if(!r.ok) return {res:r};
+    const d=await r.json().catch(()=>({}));
+    return {res:json({list:(d.list||[]).filter(x=>x.status!=='inactive').map(x=>ecomPublicPick(x, ECOM_PUBLIC_PRODUCT_FIELDS))})};
+  }
+  const payload=await requireSession(request, env);
+  if(!payload) return {res:json({error:'Please refresh the page and log in again.', code:'LOGIN_REQUIRED'}, 401)};
+  const bound=await tenantBindRequest(request, payload.cid);
+  if(bound.status){
+    if(bound.status===403) console.warn('[tenant-guard] refused', JSON.stringify({cid:String(payload.cid), method:request.method, path:url.pathname}));
+    return {res:json({error:bound.error}, bound.status)};
+  }
+  // The store's own tables are a setting: they may not point at another account's data.
+  if(url.pathname==='/ecom/client' && request.method==='PATCH'){
+    const b=await bound.request.clone().json();
+    const ids=tableIdsIn(b), now=ids.length?new Set(tableIdsIn(await getClientById(env, payload.cid).catch(()=>null)||{})):null;
+    for(const id of ids) if(!now.has(id)){
+      const t=await tenantResolveTable(env, payload.cid, id);
+      if(t.other || t.reserved) return {res:json({error:'This table can not be used here.'}, 403)};
+      if(t.unavailable || t.unsure) return {res:json({error:'This table could not be checked — please try again in a minute.'}, 503)};
+    }
+  }
+  return {request:bound.request};
+}
+async function nocodbPassthrough(request, env, upstreamPath, ctx=null){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
 
@@ -15680,18 +15842,11 @@ const RZP_DEPS={
 
 /* ── ECOMMERCE (ecom.html) — the master NocoDB token used to live directly in
    ecom.html's JS, giving anyone who viewed page source full read/write access
-   to every table in the base (not just ecom data — the whole clients table,
-   leads, everything). ecom.html has no login/session of its own (just a
-   client_id in the URL), so these endpoints can't check "is this really that
-   client" the way session-based routes do — but they do confine every
-   operation to (a) only the client's own configured products/orders table,
-   (b) only rows whose client_id column matches, since that table is shared
-   across all clients and rows are separated only by that column, and (c) only
-   a small whitelist of non-secret client fields for the settings endpoints.
-   That closes "read/write the entire database" down to "read/write one
-   client's own ecom data" — full protection against someone else's client_id
-   being guessed would need real per-client authentication, which ecom.html
-   doesn't have today. ── */
+   to every table in the base. These endpoints replaced it. Since Jan 2027 they also need a login:
+   tenantGate (tenant-guard.js) runs first and sets client_id from the signed session, so the
+   client_id each handler below reads is always the caller's own account. The handlers still
+   confine every operation to (a) the client's own configured products/orders table, (b) rows whose
+   client_id column matches, and (c) a small whitelist of non-secret client fields. ── */
 // shopify_shop_domain/connected_at are read-only here — only the OAuth callback sets them.
 // shopify_access_token is deliberately excluded (never reaches the browser).
 // cross_sell_rules read-only here (not in ECOM_CLIENT_WRITE_FIELDS below) — ecom.html only
@@ -16043,9 +16198,7 @@ async function handleEcomClientUpdate(request, env){
   return json(result.data, result.status);
 }
 
-// client_id-based like the rest of /ecom/* (see the comment on handleEcomList below) — ecom.html
-// has no Authentik session of its own, so the Shopify Notifications page's template picker needs
-// a route it can call directly instead of going through session-authed /wa/templates. Same Graph
+// The Shopify Notifications page's template picker. Login checked in tenantGate, like /ecom/*. Same Graph
 // API call as handleWaTemplatesGet, just keyed by client_id instead of a session token, and with
 // no n8n hop (unlike the existing "Order Delivery Notifications" section's loadWaTemplates()).
 async function handleEcomWaTemplatesGet(request, env){
@@ -16701,9 +16854,8 @@ async function handleEcomDelete(request, env, kind){
    get auto-sent to chat once a customer names it (engineMaybeSendEcomCategoryMedia below) —
    separate from and in addition to the existing per-product image-on-enquiry send. D1-backed
    (env.DB), not NocoDB: a genuinely new data shape with no existing NocoDB reader, same reasoning
-   as the Hospitality module's units/bookings. Same client_id-based auth as the rest of /ecom/*
-   (ecom.html has no session token to send) — not requireSession-gated, matching this file's own
-   existing (weaker, already-accepted) trust model rather than introducing a second one. ── */
+   as the Hospitality module's units/bookings. Login needed, like the rest of /ecom/*
+   (tenantGate). ── */
 async function handleEcomCategoriesList(request, env){
   const url=new URL(request.url);
   const clientId=String(url.searchParams.get('client_id')||'');
@@ -17839,7 +17991,7 @@ async function handleBsServiceDelete(request, env){
    ATTESTATION MODULE (D1-backed, auto-schema)
    Document attestation services catalog for travel agencies — MEA, Embassy, MOFA, Apostille,
    HRD, State, Notary, CoC, Police Clearance, Birth/Marriage/Degree certificate attestation.
-   Client-id-based auth (no session token). Bot auto-sends service PDF when customer enquires.
+   Login needed; the account comes from it (tenantGate). Bot auto-sends service PDF when customer enquires.
    ════════════════════════════════════════════════════════════════════════════════════════════════ */
 
 let _attestSchemaEnsured=false;
@@ -18168,7 +18320,7 @@ async function travelMaybeSendPropertyMedia(env, c, clientId, convId, {userText,
 /* ════════════════════════════════════════════════════════════════════════════════════════════════
    EDUCATION MODULE (migrations/0060-0065)
    All education data lives in D1 — courses, enrollments, categories, promotions, stories.
-   Client-id-based auth (no session token) — same trust model as /ecom/*.
+   Login needed; the account comes from it (tenantGate) — same as /ecom/*.
    education.html embeds as an iframe in dashboard.html.
    ════════════════════════════════════════════════════════════════════════════════════════════════ */
 
@@ -62503,6 +62655,12 @@ export default {
       if(url.pathname.startsWith('/admin/') && url.pathname!=='/admin/login') adminGuard=await adminConsoleGuard(request, env, url, ADMIN_CONSOLE_DEPS);
       if(adminGuard?.deny) res=adminGuard.deny;
       else if(adminConsoleOwnsPath(url.pathname)) res=await adminConsoleHandleRoute(request, env, ADMIN_CONSOLE_DEPS, url, adminGuard);
+      // 🔒 Module data and settings: a login is required and the account comes from it (tenant-guard.js).
+      if(!res && tenantRoute(url.pathname)){
+        const g=await tenantGate(request, env, url);
+        if(g.res) res=g.res;
+        else{ request=g.request; url.search=new URL(request.url).search; }
+      }
     }catch(e){ res=json({error:e.message||'Internal error'}, 500); }
     if(!res) try{
       if(url.pathname.startsWith('/healthcare/')||url.pathname.startsWith('/hc/book')) await hcEnsureOperationsSchema(env);
@@ -62675,6 +62833,7 @@ export default {
       else if(url.pathname==='/live-travel/service-requests' && ['GET','POST','PATCH'].includes(request.method)){ res=await handleLtServiceRequests(request, env); }
       else if(url.pathname==='/live-travel/agents' && ['GET','POST','PATCH'].includes(request.method)){ res=await handleLtAgents(request, env); }
       else if(url.pathname==='/live-travel/commissions' && ['GET','POST','PATCH'].includes(request.method)){ res=await handleLtCommissions(request, env); }
+      else if(url.pathname==='/analytics/benchmark' && request.method==='GET'){ res=await handleAnalyticsBenchmark(request, env); }
       else if(url.pathname.startsWith('/nocodb/')){ res=await handleNocodbPassthrough(request, env, url.pathname.slice('/nocodb/'.length), ctx); }
       else if(url.pathname==='/chat/messages' && request.method==='GET'){ res=await handleGetChatMessages(request, env, ctx); }
       else if(url.pathname==='/chats/history-import' && request.method==='POST'){ res=await handleChatsHistoryImport(request, env); }

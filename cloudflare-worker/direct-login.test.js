@@ -170,3 +170,14 @@ test('staging may sign in through Authentik but still not change anyone', ()=>{
   assert.equal(d('/api/v3/flows/executor/default-authentication-flow/?query='),'pass'); assert.equal(d('/api/v3/core/users/me/'),'pass');
   for(const p of ['/api/v3/core/users/','/api/v3/core/users/1/set_password/','/api/v3/core/users/me/x','/api/v3/flows/executor/default-recovery-flow/']) assert.equal(d(p),'block');
 });
+test('the login given at sign-in opens that account and no other (tenant-guard.js)', async()=>{
+  await cmPut(env, {Id:8, client_name:'Rival', authentik_email:'rival@x.com'});
+  const r=await signIn('boss@x.com','old-password');
+  const t=r.data?.session_token||r.session_token;
+  assert.ok(t, JSON.stringify(r));
+  const get=async p=>(await worker.fetch(new Request('https://w.test'+p,{headers:{Authorization:'Bearer '+t}}),env,{waitUntil(){}})).status;
+  assert.equal(await get('/nocodb/api/v2/tables/mxl33bg4wi70fqj/records/7'),200);
+  assert.equal(await get('/nocodb/api/v2/tables/mxl33bg4wi70fqj/records/8'),403);
+  assert.equal(await get('/nocodb/api/v2/tables/mxl33bg4wi70fqj/records'),403);
+  assert.equal(await get('/ecom/client?client_id=8'),403);
+});

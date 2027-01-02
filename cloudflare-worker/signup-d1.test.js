@@ -143,3 +143,21 @@ test('first-login provisioning makes the account in D1 too, once per email', asy
   const b=await provisionNewClientRecord(env, 'first@x.com');
   assert.equal(b.rec.Id, a.rec.Id, 'a second call never makes a second account');
 });
+
+test('a new signup can log in to its own account only: own settings, empty leads, own products (tenant-guard.js)', async()=>{
+  await signup('new@x.com');
+  const body=btoa(JSON.stringify({cid:'41', email:'new@x.com', exp:Math.floor(Date.now()/1000)+3600}));
+  const key=await crypto.subtle.importKey('raw', new TextEncoder().encode('k'), {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
+  const sig=btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body))))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  const call=async(path, init={})=>{ const r=await worker.fetch(new Request('https://w.test'+path, {...init, headers:{Authorization:`Bearer ${body}.${sig}`, 'Content-Type':'application/json'}}), env, {waitUntil(){}}); return {status:r.status, data:await r.json().catch(()=>null)}; };
+  const row=`/nocodb/api/v2/tables/${CLIENTS}/records`;
+  const own=await call(row+'/41');
+  assert.equal(own.status, 200); assert.equal(own.data.authentik_email, 'new@x.com');
+  assert.equal((await call(row, {method:'PATCH', body:JSON.stringify({Id:41, client_name:'New Shop'})})).status, 200, 'first settings save');
+  assert.equal((await cmGet(env, 41)).client_name, 'New Shop');
+  assert.equal((await call('/nocodb/api/v2/tables/mvg6rcw0ia5qqrx/records?where=(ClientId,eq,41)')).status, 200);
+  assert.equal((await call('/ecom/products?client_id=41')).status, 200);
+  assert.equal((await call(row+'/40')).status, 403);
+  assert.equal((await call(row)).status, 403);
+  assert.equal((await call('/ecom/products?client_id=40')).status, 403);
+});

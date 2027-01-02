@@ -113,6 +113,13 @@ async function clients(env, fresh=false){
 }
 export async function ecState(env, clientId, kind){ return (await clients(env)).state.get(`${clientId}|${kind}`)?.state||'off'; }
 export async function ecIsOn(env, clientId, kind){ return (await ecState(env, clientId, kind))==='on'; }
+// A table this store knows: {kind, owner}. owner = the one account a dedicated table belongs to ('' for
+// shared tables, whose rows carry client_id). null = not one of ours. Used by the tenant guard.
+export async function ecTableInfo(env, tableId){
+  if(!env?.DB) return null;
+  const c=await clients(env), kind=c.tables.get(String(tableId));
+  return kind?{kind, owner:c.owner.get(kind)||''}:null;
+}
 
 // ── NocoDB request parsing ───────────────────────────────────────────────────────────────────────
 export function ecParsePath(path){
