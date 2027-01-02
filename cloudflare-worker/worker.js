@@ -77,6 +77,7 @@ import {B2B_STYLE,B2B_STATE_TTL_MS,b2bIsStyle,b2bAgencyName,b2bNormalizeConfig,b
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
 import {airAnswerLang,airAnswerLive,airAnswerQuestions,airAnswerSensitive,airAnswerWordings,airAnswersBlock,airCleanStyle,airLearnPrompt,airParseLearned,airParseStyle,airRankAnswers,airStylePrompt,AIR_ANSWER_LANGS,AIR_ANSWER_TTL_MS,AIR_STYLE_MIN_MESSAGES} from './airindia-learn.js';
 import {airIntentOf,airIsAfterSale,airIntelPrompt,airIntelParse,airIntelRows,airOptionsText,airOptionPick,airOptionsWaiting} from './airindia-intel.js';
+import {tcOn,tcKindIn,tcBareKind,tcUnstick,tcOptionsText,tcListPick} from './tripcod.js';
 import {airSameQuestion,airOwnFaresText,AIR_PRICE_CAP,airPackagePick,airWithoutHome,airIsQuestionLike,airWithDestinations,airHumanNote,airTripSlots,airAskNeedRows,AIR_ASK_NEED_TEXT,AIR_ASK_NEED_GAP_MS,airBuildUnderstandPrompt,airFixFlightWords,airTravelAsk,airIsKnownCode,AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airIsGreetingOnly,airChatOngoing,airGreetBack,AIR_ONGOING_MS,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,airVisaUnlistedText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airIsChatReply,AIR_BACK_REF,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {ltFareRoute,LT_PACKAGE_KINDS,ltPackageKindAsk,LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltTripPlaces,ltVisaMatchRows,LT_VISA_KINDS,ltVisaKindAsk,LT_MENU_MAX_ROWS} from './live-travel-wa-menu.js';
@@ -6072,6 +6073,12 @@ async function chatHandoverCore(env, payload, lead_id, takeover){
       const c=await getClientById(env, payload.cid);
       if(c && (c.hospitality_enabled==='Yes' || c.industry==='hospitality')) patch.Stage='contacted';
     }catch(e){}
+  }
+  // Tripcod (tripcod.js): the same — the Airindia flow stays silent on that stage, so a handed-back
+  // chat got no reply to the customer's next messages.
+  if(!takeover && lead.Stage==='human_handover' && !patch.Stage){
+    const c=await getClientById(env, payload.cid).catch(()=>null);
+    if(tcOn(c)) patch.Stage='contacted';
   }
   // Leadvyne v2: on hand-back, what was agreed during the takeover becomes Customer Facts.
   if(!takeover && engineManualTakeoverActive(lead)){
@@ -32463,7 +32470,9 @@ async function ltPortalListings(env,c,clientId,source,cache=new Map()){
       const kind={packages:'packages',umrah:'umrah_groups',visas:'visas',cars:'cars',group_fares:'group_fares',special_fares:'special_fares'}[source];
       const table=kind&&taResolveTable(c,kind);
       if(!table||!env.NOCODB_BASE)return [];
-      const r=await ncFetch(env,`api/v2/tables/${table}/records?where=(client_id,eq,${clientId})&limit=200`);
+      const read=()=>ncFetch(env,`api/v2/tables/${table}/records?where=(client_id,eq,${clientId})&limit=200`);
+      let r=await read().catch(e=>{if(tcOn(c))return null;throw e;});
+      if(!r?.ok&&tcOn(c)){await new Promise(x=>setTimeout(x,400));r=await read();} // a failed read must not look like "nothing listed"
       if(!r.ok)return [];
       const records=(await r.json().catch(()=>({})))?.list||[];
       let outCarIds=new Set();
@@ -34546,7 +34555,7 @@ async function airTokenUserId(c){
 // No sender = the WhatsApp Business app on the phone. Text from the token's own user is checked
 // against the bot's recent sends (it may be the bot's own reply); its photos / files are not counted.
 export async function airTrackStaffOutgoing(env,c,clientId,body){
-  const convId=String(body?.conversation?.id||'');
+  const convId=String(body?.conversation?.id||''),at=new Date().toISOString();
   if(!convId||body.private||body.message_type!=='outgoing'||body.sender?.type==='agent_bot')return;
   if(engineIsTemplateMessage(body))return;
   let person=!body.sender;
@@ -34558,7 +34567,8 @@ export async function airTrackStaffOutgoing(env,c,clientId,body){
       person=!engineIsBotEcho(body.content,await engineRecentBotSends(env,clientId,convId));
     }
   }
-  if(person)await airStaffMark(env,clientId,convId);
+  // Tripcod: the time it was written, not after the wait above — else a hand-back in between is undone.
+  if(person)await airStaffMark(env,clientId,convId,tcOn(c)?{at}:{});
 }
 
 // ── Partners / suppliers (Extras → partners) ───────────────────────────────
@@ -34660,7 +34670,18 @@ async function airOnHandBack(env,clientId,lead){
   const convId=String(lead.ConversationID||'');
   await airStaffMark(env,clientId,convId,{handback:true});
   const phone=String(lead.Phone||'');
-  if(!phone||!convId||(await airPartnerGet(env,clientId,phone))?.status==='partner')return;
+  const partner=phone?(await airPartnerGet(env,clientId,phone))?.status:'';
+  if(!phone||!convId||partner==='partner')return;
+  if(tcOn(c)){
+    // Everything else that kept the bot quiet in this chat ends too: a "partner?" guess nobody
+    // confirmed, options waiting for a pick, a half-done booking request.
+    if(partner==='suggested')await airPartnerSet(env,clientId,phone,{status:'customer',by:'hand-back'});
+    const s0=await airLoad(env,clientId,phone).catch(()=>null);
+    if(s0){
+      const {opts,pick,nudgeAt,unknownCount,unknownSince,flightNoteAt,flightCheckAt,staffLinkSent,enquiry,prevStep,...rest}=s0;
+      await airSave(env,clientId,phone,{...rest,step:rest.step==='enquiry'?(prevStep||'menu'):rest.step}).catch(()=>{});
+    }
+  }
   const {results}=await env.DB.prepare(`SELECT role,content,ts FROM lead_messages WHERE lead_id=? ORDER BY ts DESC LIMIT 1`).bind(Number(lead.Id)).all().catch(()=>({results:[]}));
   const last=results?.[0];
   if(!last||last.role!=='user'||!String(last.content||'').trim()||Date.now()-Date.parse(last.ts||0)>23*3600000)return;
@@ -35001,6 +35022,8 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   // recording that couldn't be transcribed, or a photo / file, gets no reply at all — never the
   // normal bot (it would improvise: "voice notes aren't coming through…"). The team gets a note.
   if(!airIsStyle(c))return null;
+  const tc=tcOn(c); // Tripcod only (tripcod.js)
+  if(tc)tcUnstick(c,state);
   const unreadable=!['text','voice'].includes(mediaType)||(mediaType==='voice'&&/^\(SYSTEM NOTE/i.test(String(userText||'')));
   if(unreadable){
     if(state.stage==='human_handover'||state.lead?.Handover==='Yes')return {silent:true};
@@ -35015,7 +35038,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   // One of the options sent for an earlier question (airindia-intel.js): its action, or its question
   // asked in the customer's place. Chats keeps the option's title.
   let st=await airLoad(env,clientId,phone).catch(()=>null);
-  const picked=airOptionPick(st?.opts,text),pickedQ=!!picked?.q;
+  const picked=(tc&&tcListPick(st?.pick,text))||airOptionPick(st?.opts,text),pickedQ=!!picked?.q;
   if(picked)text=picked.q||picked.value;
   const convId=state.convId,today=airLocalToday(c),human=c.handover_enabled!=='No';
   // Malayalam / Manglish / Hindi / Arabic travel words and common misspellings in plain English —
@@ -35031,13 +35054,19 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   if(st&&('greet' in st||'greetAt' in st)){const {greet,greetAt,...rest}=st;st=Object.keys(rest).some(k=>k!=='at')?rest:null;}
   // Handed to the team (agent request, repeated question, no portal link): the bot stays silent —
   // no reply and no flow — until the team hands the chat back.
-  if(state.stage==='human_handover'||state.lead?.Handover==='Yes')return {silent:true};
+  // Tripcod: what the customer asks the bot for by name or by tapping — a package group, a menu row,
+  // a listed item — is still answered when the chat went to the team by itself, or a teammate wrote
+  // lately. Only "Take over" in Chats stops it.
+  const tcTap=tc&&(/^(?:TPORTAL|TENQUIRE|TMENU|AIR):/i.test(text)||!!airTapValue(text,{human})||(airIsMenuWord(text)&&!airIsGreetingOnly(text)));
+  const tcAsks=tcTap||(tc&&!!tcKindIn(text)&&!airIsAfterSale(flightText));
+  const handedOver=state.stage==='human_handover'||state.lead?.Handover==='Yes';
+  if(handedOver&&(!tcAsks||engineManualTakeoverActive(state.lead)))return {silent:true};
   // A partner / supplier (payments, settlements, ticket counts, forwarded fares) never gets the
   // booking flow: a note and ledger entries for the team instead. A newly spotted one waits for a
   // person's ✓ ("/partner" or Travel Settings → 🤝 Partners) — the bot stays quiet meanwhile.
   if(airExtraOn(c,'partners')&&phone){
     const pr=await airPartnerGet(env,clientId,phone);
-    if(pr&&pr.status!=='customer')return await airPartnerTurn(env,c,clientId,state,phone,text,{known:pr});
+    if(pr&&pr.status!=='customer'&&!(tcAsks&&pr.status==='suggested'))return await airPartnerTurn(env,c,clientId,state,phone,text,{known:pr});
     if(!pr&&!picked&&!/^[A-Z_]{2,12}:/.test(text)&&airLooksPartnerTalk(text)){
       const chk=await airPartnerCheck(env,c,state,text).catch(()=>null);
       if(chk?.partner)return await airPartnerTurn(env,c,clientId,state,phone,text,{check:chk});
@@ -35046,9 +35075,9 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   // A teammate wrote in this chat within the quiet hours (Extras → staff_quiet): they have it.
   // Exception: a package / item the customer clearly names ("year end farm trip") is still sent —
   // that is known, never improvised. Anything else stays with the teammate.
-  let staffOk=false;
-  if(await airStaffActiveAt(env,c,clientId,{convId,leadId:state.leadId,lead:state.lead})){
-    if(/^(?:TPORTAL|TENQUIRE):/i.test(text))staffOk=true;
+  let staffOk=handedOver;
+  if(!handedOver&&await airStaffActiveAt(env,c,clientId,{convId,leadId:state.leadId,lead:state.lead})){
+    if(tcAsks||/^(?:TPORTAL|TENQUIRE):/i.test(text))staffOk=true;
     else if(!picked&&!airIsChatReply(text)&&!airIsGreetingOnly(text)){
       const cache=new Map(),entries=[];
       for(const source of Object.keys(LT_PORTAL_SOURCES)){
@@ -35076,8 +35105,8 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   const greetBack=!menuItem&&airIsGreetingOnly(text)&&airChatOngoing(st&&{t:st.at||st.t},null);
   const d0=menuItem?{type:'menu_item'}:pickedQ?{type:'ai'}:airDecide(st,text,{human,today,isPlace:airPlaceKnown,isCountry:v=>!!airPlaceCountry(v),localText:ltLocalTravelText,...AIR_EXACT});
   // A teammate is active: only the named item (or a tapped one) — no welcome, AI or flow step.
-  const d=staffOk&&!['portal','enquire'].includes(d0.type)?{type:'staff_item'}:d0;
-  const base={route:'travel_airindia',next:state.stage||'new',preserveCrmStage:true,lang,historyUserText:picked?picked.title:text,qualAnswers:state.qualAnswers||{},...(c._airLang?{_airLang:c._airLang}:{})};
+  const d=staffOk&&!['portal','enquire'].includes(d0.type)&&!tcTap&&!(tc&&menuItem)?{type:'staff_item'}:d0;
+  const base={route:'travel_airindia',next:state.stage||'new',preserveCrmStage:true,lang,historyUserText:picked?picked.title:text,qualAnswers:state.qualAnswers||{},...(c._airLang?{_airLang:c._airLang}:{}),...(tc&&staffOk?{_staffOk:true}:{})};
   const picker=(t,rows,o={})=>()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,t,rows,o);
   // A short answer now, the current step again AIR_FLOW_DELAY_MS later.
   const stamp=Date.now();
@@ -35086,6 +35115,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   // a message we can't answer leaves them waiting (hold) and gets no reply.
   const waiting=!picked&&airOptionsWaiting(st?.opts),hold=st?.opts?{opts:st.opts}:{};
   if(keep.opts)keep.opts={...keep.opts,done:true};
+  delete keep.pick; // a number picks only from the list sent last
   const backTurn=async(answer)=>{
     await airSave(env,clientId,phone,{...keep,t:stamp});
     return {turn:{...base,text:answer,deliver:async()=>{
@@ -35201,6 +35231,9 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     const rows=kinds.map(({kind:k,n})=>({title:`${LT_PACKAGE_KINDS[k].emoji} ${LT_PACKAGE_KINDS[k].title}`,value:`${LT_PORTAL_PREFIX}packages:kind-${k}`,...(kinds.length>3?{description:`${n} ${n===1?'option':'options'}`}:{})}));
     return {turn:{...b,text:q,deliver:picker(q,rows)}};
   };
+  // Tripcod: details go as text, whole — as written in the catalogue (a translation is cut short), never
+  // as a voice note only, and again when asked again (the repeat guards drop the same text for 2 minutes).
+  const tcSend=t=>{if(c._voiceOnce)c._voiceOnce.used=true;return engineDeliverReply(env,{...c,_airLang:'',_tcRepeat:true},clientId,convId,t,{mediaType:'text',langCode:lang});};
   const catalogueTurn=async(source,{all:everything=false,kind='',from=0}={})=>{
     const meta=LT_PORTAL_SOURCES[source];
     if(!meta)return null;
@@ -35259,6 +35292,16 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     if(left>10)options.push({title:`➡️ More (${left-9})`,value:`${LT_PORTAL_PREFIX}${source}:more-${start+9}`});
     const interactive={type:'list',body:{text:reply.slice(0,1024)},action:{button:'View list',sections:[{title:engineTruncateButtonTitle(vk?vk.title:meta.label,24),
       rows:options.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24),...(o.description?{description:engineTruncateButtonTitle(o.description,72)}:{})}))}]}};
+    // Tripcod: farm stays, safaris and dhow cruises are written out with their details, not only behind
+    // "View list"; a tap or the number picks one.
+    if(tc&&pkind&&pkind!=='other'){
+      const cards=tcOptionsText(rows),q=reply.replace(/\nTap \*View list\*.*$/,'\nTap *View list* or reply with the number to choose one.');
+      await airSave(env,clientId,phone,{...keep,t:stamp,asked:source,askedAt:stamp,list,pick:options.slice(0,rows.length).map(({title,value})=>({title,value}))});
+      return {turn:{...base,text:`${cards}\n\n${q}`,serviceCategory:meta.category,deliver:async()=>{
+        await tcSend(cards);
+        return ltSendPicker(env,c,clientId,convId,phone,inboxId,q,options,{interactive:{...interactive,body:{text:q}}});
+      }}};
+    }
     return {turn:{...base,text:reply,serviceCategory:meta.category,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,reply,options,{interactive})}};
   };
   // A package's own booking link (dashboard → Packages → Booking link); '' for anything else.
@@ -35283,8 +35326,11 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
         // WhatsApp delivers uploaded files more slowly than text: each text after the files waits a
         // moment, so neither the details nor the booking question arrive before the PDF / video.
         const gap=()=>new Promise(r=>setTimeout(r,Math.max(0,Number(env.AIRINDIA_MEDIA_GAP_MS??4000))));
-        const m=row.media?.length&&convId?await airSendCatalogueMedia(env,c,clientId,convId,row,{details:detail}):{captioned:false};
-        if(!m.captioned){if(row.media?.length)await gap();await engineDeliverReply(env,c,clientId,convId,detail,{mediaType:'text',langCode:lang});}
+        // Tripcod: the details first, as their own message — as a caption they were lost whenever WhatsApp
+        // refused the file after Chatwoot had accepted it.
+        if(tc)await tcSend(detail);
+        const m=row.media?.length&&convId?await airSendCatalogueMedia(env,c,clientId,convId,row,{details:tc?'':detail}):{captioned:false};
+        if(!tc&&!m.captioned){if(row.media?.length)await gap();await engineDeliverReply(env,c,clientId,convId,detail,{mediaType:'text',langCode:lang});}
         if(row.media?.length)await gap();
         if(bookUrl)await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,bookUrl,inboxId,taPackageBookingCta(pkg));
         else await ltSendPicker(env,c,clientId,convId,phone,inboxId,AIR_BOOK_PROMPT,[{title:'✅ Book Now',value:`${LT_ENQUIRE_PREFIX}${source}:${row.id}`},{title:'📋 Menu',value:`${AIR_PREFIX}menu`}]);
@@ -35322,6 +35368,20 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     const q=airMatchQuestion(m.options,m.typo);
     return itemsTurn(q,m.options);
   };
+  // Tripcod: "Desert Safari" / "Farm Stay" / "Dhow Cruise" anywhere in a message, in any language (a
+  // voice note's transcript) → that group with its details, or the one item clearly named.
+  const tcKindTurn=async()=>{
+    const bare=tcBareKind(text),kind=bare||tcKindIn(text);
+    if(!kind||picked||tcTap||menuItem||airIsAfterSale(flightText)||AIR_PRICE_CAP.test(text)||/\b(?:cheap\w*|lowest)\b/i.test(text))return null;
+    if(d.type==='enquiry_details'&&!bare)return null; // "safari, 12 Dec, 2 adults" are booking details
+    if(!bare&&keep.lastItem&&airChatOngoing(st,state.lastMsgAt)&&AIR_BACK_REF.test(text))return null;
+    if(keep.step==='enquiry'){keep.step=keep.prevStep||'menu';keep.enquiry=null;keep.prevStep=null;}
+    if(!bare){
+      const m=airMatchCatalogue(await ltPortalListings(env,c,clientId,'packages',new Map()),airWithoutHome(text));
+      if(m?.sure)return portalTurn('packages',m.sure.id);
+    }
+    return catalogueTurn('packages',{kind});
+  };
   // Catalogue items to choose from: one → buttons; more → a list with each one's place, nights and
   // price as saved in the catalogue (buttons cut the names and show no details).
   const itemsTurn=(q,items)=>{
@@ -35331,6 +35391,10 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
       rows:rows.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24),...(o.description?{description:engineTruncateButtonTitle(o.description,72)}:{})}))}]}}:null;
     return {turn:{...base,text:q,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,q,rows,interactive?{interactive}:{})}};
   };
+  if(tc&&['ai','welcome','slots','enquiry_details','staff_item'].includes(d.type)){
+    const t=await tcKindTurn().catch(e=>{reportOpsError(env,'Tripcod package group failed',e,{clientId}).catch(()=>{});return null;});
+    if(t)return t;
+  }
   // A route is known: what is still missing is asked, or the flights are searched.
   const detailsTurn=async(details)=>{
       // A country with several airports ("UAE") → which city, keeping everything else they said.
@@ -39002,7 +39066,7 @@ async function engineSendChatwootReplyPart(env, c, clientId, convId, trimmed, in
     // went to this chat < 2 min ago — usually a second webhook answering the same message.
     // 🧠 Understand previous answers turns the same guard on for this account: the customer sending
     // the same question twice must not get the same answer (or the same split part) twice.
-    if(!await hfReplyClaim(env, clientId||c.Id, convId, trimmed, {force:guardForce})){ botTrace(c,'duplicate_reply_blocked',{}); return true; }
+    if(!c._tcRepeat && !await hfReplyClaim(env, clientId||c.Id, convId, trimmed, {force:guardForce})){ botTrace(c,'duplicate_reply_blocked',{}); return true; }
     const sent=await cwSendText(c, convId, trimmed, inReplyTo);
     if(sent.quoted) botTrace(c,'human_like_quote',{in_reply_to:String(inReplyTo)});
     // Chatwoot down, slow or overloaded right now → keep the reply and send it as soon as Chatwoot
@@ -41658,7 +41722,7 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
     if(np!==finalText){ botTrace(c, 'pc_no_price', {before:finalText, after:np}); finalText=np; }
   }
   let quoteId=smart.wa_quote?engineBpTakeQuote(convId):'';
-  if(rqConfig(c).any){
+  if(rqConfig(c).any && !c._tcRepeat){
     // finalText, never the draft: what was taken out above (HANDOVER: / CHECK: lines, prices) stays out.
     const g=await engineRqGuardOutgoing(env, c, clientId, convId, finalText, {langCode, quickReplies});
     if(g.drop) return false;
@@ -42340,7 +42404,11 @@ export async function engineHandoverSilenceTurn(env, c, clientId, body, state, p
       state.hilloraFresh=true;
     }
   }
+  tcUnstick(c,state); // Tripcod: handed back, but left on the "needs agent" stage
   const handedOver=!!state.lead && (state.lead.Handover==='Yes' || state.stage==='human_handover');
+  // Tripcod on the Airindia flow: the flow itself stays silent for a handed-over chat, except for what
+  // the customer names or taps (engineHandleAirIndiaCore).
+  if(handedOver && tcOn(c) && !state.lead?.DsrStaff && airIsStyle({...c,...await ltTravelSettingsStored(env,clientId,c).catch(()=>({}))})) return null;
   // Sahara: the bot is silent for a handed-over chat until staff close its Handover card (or hand
   // the chat back), not just for healthcare's usual 5 hours.
   const healthcare=engineHealthcareHandoverSilenceActive(c,state,startMs) || (saharaIsStyle(c) && handedOver);
