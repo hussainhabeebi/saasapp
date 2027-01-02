@@ -282,6 +282,37 @@ test.describe('Chats for travel agencies (skin=travel)', () => {
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
   });
 
+  test('labels: a button in the chat header adds and removes them', async ({ page }) => {
+    await openChats(page);
+    const acts = [], row = conv(2, 'Asha', '919800000002');
+    let labels = ['VIP'];
+    await page.route('**/chats/v2/bootstrap', r => r.fulfill({ json: { version: 'v1', travel: true, me: { email: 'o@x.test', staff: false }, agents: [], labels: ['VIP', "Don't call"], inboxes: [], canned: [], settings: {}, views: [], macros: [] } }));
+    const now = () => ({ ...row, labels: labels.join(', '), labels_key: ',' + labels.map(x => x.toLowerCase()).join(',') + ',' });
+    await page.route('**/chats/v2/list*', r => r.fulfill({ json: { rows: r.request().url().includes('updated_since') ? [] : [now()], cursor: null } }));
+    await page.route('**/chats/v2/act', r => {
+      const b = r.request().postDataJSON(); acts.push(b);
+      labels = b.op === 'label_add' ? [...labels, b.args.label] : labels.filter(x => x !== b.args.label);
+      return r.fulfill({ json: { rows: [now()] } });
+    });
+    await page.evaluate(() => localStorage.clear());   // the settings kept from the first load
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('#list .contact', { hasText: 'Asha' }).click();
+    const btn = page.locator('#lblBtn'), pick = t => page.locator('#ddMenu button', { hasText: t });
+    await expect(btn).toBeInViewport({ ratio: 1 });
+    await expect(btn.locator('svg')).toHaveCount(1);
+    await expect(btn).toHaveText(/Labels\s*1/);
+    await btn.click(); await pick("Don't call").click();
+    await expect.poll(() => acts.at(-1)).toMatchObject({ op: 'label_add', ids: [2], args: { label: "Don't call" } });
+    await expect(btn).toHaveText(/Labels\s*2/);
+    await btn.click(); await pick('VIP').click();
+    await expect.poll(() => acts.at(-1)).toMatchObject({ op: 'label_remove', args: { label: 'VIP' } });
+    await expect(btn).toHaveAttribute('title', /Labels: Don't call/);
+    if (process.env.SHOT_L) { await btn.click(); await page.screenshot({ path: process.env.SHOT_L }); }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await btn.scrollIntoViewIfNeeded();
+    await expect(btn).toBeInViewport({ ratio: 1 });
+  });
+
   test('inside the Flight CRM (wide screen): opening a chat folds the folders; the first letter hides the side panels', async ({ page }) => {
     await page.setViewportSize({ width: 1900, height: 900 });
     await openChats(page, 'travel', { qs: '&embed=1&fcframe=1' });

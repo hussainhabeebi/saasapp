@@ -2547,9 +2547,9 @@ function renderHeaderCtl(){
  const el=$('hdrCtl');if(!el||!current)return;const l=current,human=takenOver(l),needs=l.Handover==='Yes'&&!human;
  const owner=lc(l.Owner),st=l._v2?.status||(l.ConvResolved==='Yes'?'resolved':'open'),done=st==='resolved'||st==='snoozed';
  // Six things in the header: name + number (with the reply-window timer and who else is viewing in
- // that line), Bot / Human, the assignee, the travel category, call and ⋮. Share, labels, priority,
+ // that line), Bot / Human, the assignee, the travel category and labels, call and ⋮. Share, labels, priority,
  // resolve / snooze, contact details and search are in the ⋮ menu (menuHtml).
- el.innerHTML=`<button class="hdr-pill ${human?'human':needs?'needs':''}" id="botPill" title="${human?'A person is handling this chat — click to hand it back to the bot':'Click to take over from the bot'}" onclick="toggleHandover()">${human?'👤':isPersonal(l)?'🔕':'🤖'} <span class="t">${human?'Human':isPersonal(l)?'Personal · no reply':needs?'Bot · needs you':'Bot active'}</span></button><button class="hdr-btn" id="assignBtn" title="Assign" onclick="openAssign(this)">${owner?`<span class="asg">${esc(agentInitials(owner))}</span><span class="t">${esc(agentName(owner))}</span>`:'👤 <span class="t">Assign</span>'}</button>${isTravelInbox()?`<button class="hdr-btn" id="catBtn" title="Service category" onclick="openCategoryPicker(this)">🗂 <span class="t">${esc(catOf(l)||'Category')}</span></button>`:''}`;
+ el.innerHTML=`<button class="hdr-pill ${human?'human':needs?'needs':''}" id="botPill" title="${human?'A person is handling this chat — click to hand it back to the bot':'Click to take over from the bot'}" onclick="toggleHandover()">${human?'👤':isPersonal(l)?'🔕':'🤖'} <span class="t">${human?'Human':isPersonal(l)?'Personal · no reply':needs?'Bot · needs you':'Bot active'}</span></button><button class="hdr-btn" id="assignBtn" title="Assign" onclick="openAssign(this)">${owner?`<span class="asg">${esc(agentInitials(owner))}</span><span class="t">${esc(agentName(owner))}</span>`:'👤 <span class="t">Assign</span>'}</button>${isTravelInbox()?`<button class="hdr-btn" id="catBtn" title="Service category" onclick="openCategoryPicker(this)">🗂 <span class="t">${esc(catOf(l)||'Category')}</span></button>${labelBtnHtml(l)}`:''}`;
  const sm=$('subMeta');if(sm)sm.innerHTML=`${done?`<span class="sub-done">${st==='snoozed'?'💤 Snoozed':'✓ Resolved'}</span>`:''}${windowChip(l)}${viewersChip(l)}`;
 }
 function closeDd(){$('ddMenu')?.remove();syncBackdrop()}
@@ -2621,10 +2621,12 @@ function viewersChip(l){
  const typing=v.filter(x=>x.typing&&Date.now()-x.typing<6000);
  return `<span class="viewers" title="${esc(v.map(x=>x.name).join(', '))}">${typing.length?'✍️ '+esc(typing.map(x=>x.name).join(', '))+' typing…':'👁 '+esc(v.map(x=>x.name).join(', '))}</span>`;
 }
+// Travel header: labels one click away (also in ⋮ and on a right-click in the list).
+function labelBtnHtml(l){const mine=labelsOf(l);return `<button class="hdr-btn" id="lblBtn" title="${mine.length?'Labels: '+esc(mine.join(', '))+' — click to add or remove':'Add a label'}" onclick="openLabelPicker(this)">🏷 <span class="t">Labels</span>${mine.length?` <b class="lbl-n">${mine.length}</b>`:''}</button>`}
 function openLabelPicker(btn){
  const l=current;if(!l)return;
  const draw=q=>{const mine=labelsOf(l),all=[...new Set([...(boot2?.labels||[]),...mine])].sort((a,b)=>a.localeCompare(b));const list=all.filter(x=>!q||x.toLowerCase().includes(q));const exact=all.some(x=>x.toLowerCase()===q);
-  return list.map(x=>{const on=mine.some(y=>lc(y)===lc(x));return `<button class="${on?'on':''}" onclick="toggleLabel('${esc(x).replace(/'/g,'&#39;')}',${on})"><span class="ckbox">${on?'✓':''}</span>${esc(x)}</button>`}).join('')+(q&&!exact?`<button onclick="toggleLabel(document.getElementById('lblQ').value.trim(),false)">＋ Create “${esc(q)}”</button>`:'')||'<div class="hint">Type to create a label</div>'};
+  return list.map(x=>{const on=mine.some(y=>lc(y)===lc(x));return `<button class="${on?'on':''}" onclick="toggleLabel(${esc(JSON.stringify(x))},${on})"><span class="ckbox">${on?'✓':''}</span>${esc(x)}</button>`}).join('')+(q&&!exact?`<button onclick="toggleLabel(document.getElementById('lblQ').value.trim(),false)">＋ Create “${esc(q)}”</button>`:'')||'<div class="hint">Type to create a label</div>'};
  const d=openDd(btn,`<input id="lblQ" placeholder="Search or create a label" autocomplete="off" maxlength="40"><div id="lblList">${draw('')}</div>`);
  const q=d.querySelector('#lblQ');q.oninput=()=>{d.querySelector('#lblList').innerHTML=draw(q.value.trim().toLowerCase())};q.onkeydown=e=>{if(e.key==='Enter'&&q.value.trim()){e.preventDefault();toggleLabel(q.value.trim(),labelsOf(l).some(y=>lc(y)===lc(q.value.trim())))}};q.focus();
 }

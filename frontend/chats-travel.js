@@ -468,6 +468,7 @@
     bot:svg('<rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 4.5V8"/><circle cx="9.3" cy="13.3" r="1.1"/><circle cx="14.7" cy="13.3" r="1.1"/>'),
     person:svg('<circle cx="12" cy="8" r="3.6"/><path d="M5 20c.8-3.8 3.6-6 7-6s6.2 2.2 7 6"/>'),
     mute:svg('<path d="M6 9v6h3l5 4V5L9 9z"/><path d="M17 9.5l4 5M21 9.5l-4 5"/>'),
+    tag:svg('<path d="M4 5.5A1.5 1.5 0 015.500 4h6.200a2 2 0 011.400.600l6.500 6.500a1.800 1.800 0 010 2.500l-6 6a1.800 1.800 0 01-2.500 0L4.600 13.100A2 2 0 014 11.700z"/><circle cx="8.300" cy="8.300" r="1.200"/>'),
     folder:svg('<path d="M3.5 6.5a1.5 1.5 0 011.5-1.5h4l2 2.2h8a1.5 1.5 0 011.5 1.5V18a1.5 1.5 0 01-1.5 1.5H5A1.5 1.5 0 013.5 18z"/>'),
     spark:svg('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>'),
     smile:svg('<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14.5c.9 1.3 2.1 2 3.5 2s2.6-.7 3.5-2"/><path d="M9.2 9.8v.01M14.8 9.8v.01"/>'),
@@ -611,6 +612,7 @@ html.tv4 .chat-top{height:60px;gap:12px}
 html.tv4 .chat-top .chat-name{font-size:15.5px;font-weight:600;letter-spacing:-.01em}
 html.tv4 .chat-top .chat-sub{font-size:12.5px}
 html.tv4 .main:has(#infoPanel:not(.hidden)) :is(#wnHdr,#fuChip,#catBtn){display:none!important}
+html.tv4 .main:has(#infoPanel:not(.hidden)) #lblBtn .t{display:none}
 html.tv4 .chat-actions{display:flex;align-items:center;gap:2px}
 html.tv4 .chat-actions #callBtn{order:1}html.tv4 .chat-actions #waBtn{order:2}
 html.tv4 .chat-actions #tvHeadBtns{order:4;border-left:1px solid var(--line);margin-left:6px;padding-left:6px}
@@ -1369,7 +1371,7 @@ html.fc-wa #tvStrip .qa{margin-top:0}html.fc-wa #tvStrip .lv-hs{margin-top:7px}
     const sw=(id,ic)=>{ const b=document.getElementById(id), n=b?.firstChild; if(n&&n.nodeType===3&&/\S/.test(n.nodeValue)){ const s=document.createElement('span'); s.style.display='contents'; s.innerHTML=ic; b.replaceChild(s,n); } };
     const pill=document.getElementById('botPill');
     if(pill){ const t=pill.firstChild?.nodeValue||''; sw('botPill',t.includes('👤')?IC.person:t.includes('🔕')?IC.mute:IC.bot); }
-    sw('assignBtn',IC.person); sw('catBtn',IC.folder);
+    sw('assignBtn',IC.person); sw('catBtn',IC.folder); sw('lblBtn',IC.tag);
     document.querySelectorAll('#subMeta, #tvStrip').forEach(el=>{ if(/[⏳⌛]/u.test(el.innerHTML)) el.innerHTML=el.innerHTML.replace(/[⏳⌛]\uFE0F?/gu,MI['⏱']); });
     let l=null; try{ l=current; }catch(_){}
     const av=document.querySelector('#main .chat-top>.avatar');
