@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker, { engineHandleAirIndia, engineHandoverSilenceTurn, airTrackStaffOutgoing, engineTranscribeVoiceNote } from './worker.js';
-import { tcOn, tcKindIn, tcBareKind, tcListPick, tcListRows, tcListText, tcRowKind, tcVideoType, tcHeard } from './tripcod.js';
+import { tcOn, tcKindIn, tcBareKind, tcListPick, tcListRows, tcListText, tcRowKind, tcVideoType, tcHeard, tcAdOpener, tcAdMatch } from './tripcod.js';
 
 class D1Statement {
   constructor(db,sql,args=[]){this.db=db;this.sql=sql;this.args=args;}
@@ -59,9 +59,9 @@ async function harness({name='Tripcod Travels and Solutions',packages=[SAFARI,..
   };
   h.done=()=>{globalThis.fetch=real;};
   // One customer message, as the webhook runs it; returns what went out.
-  h.say=async(text,media='text')=>{
+  h.say=async(text,media='text',adRef=null)=>{
     const n=h.sent.length,m=h.meta.length;
-    const state={convId:'88',leadId:501,stage:h.lead.Stage,lead:{...h.lead},history:[],activeHistory:[]};
+    const state={convId:'88',leadId:501,stage:h.lead.Stage,lead:{...h.lead},history:[],activeHistory:[],...(adRef?{adRef}:{})};
     const r=await engineHandleAirIndia(env,h.c,7,state,h.lead.Phone,'',text,media);
     if(r?.turn?.deliver)await r.turn.deliver();
     if(r?.turn?.next==='human_handover')Object.assign(h.lead,{Stage:'human_handover',Handover:'Yes'});
@@ -278,6 +278,75 @@ test('weekday / weekend fares: both in the list and the details, this account on
       assert.match((await h.say('4')).texts.join('\n'),/💰 \*AED 350\* per person/);
     }finally{h.done();}
   }
+});
+
+describe('a customer from an ad', ()=>{
+  const KAZ={Id:31,client_id:'7',name:'Kazakastan 4N/5D',destination:'Almaty',nights:4,currency:'AED',sell_price:1500,notes:'Shymbulak, Medeu, city tour',pdf_url:'https://files.test/safari.pdf'};
+  const packages=[SAFARI,...FARMS,MIX,KAZ],ASK='Hello! Can I get more info on this?';
+  const AD={source_type:'ad',source_id:'120200000000001',ctwa_clid:'clid1',headline:'Chat with us',welcome_message:{text:'Hi ! Thanks for checking out Tripcod’s Kazakhstan (Almaty) trip from UAE (Jan 14–18) starting at 1,500 AED. How can we help?'}};
+  test('what counts as asking about the ad', ()=>{
+    for(const x of [ASK,'Can I get more info on this?','more details please','Details','I am interested','price?','How much is this','I want to know more about this','send me the details','مرحبًا! هل يمكنني الحصول على مزيد من المعلومات حول هذا؟'])assert.ok(tcAdOpener(x),x);
+    for(const x of ['Dubai to Kochi flight','visa price for Georgia','Desert Safari details','I want farm stay','ok thanks','my booking status'])assert.ok(!tcAdOpener(x),x);
+  });
+  test('the ad text finds its package, misspelt or not', ()=>{
+    const rows=[{title:'Kazakastan 4N/5D',terms:['Kazakastan 4N/5D']},{title:'Baku 4N/5D',terms:['Baku 4N/5D','Baku']},{title:'Dubai City Tour',terms:['Dubai City Tour','Dubai']}];
+    assert.deepEqual(tcAdMatch(['Kazakhstan trip from Dubai'],rows).rows.map(r=>r.title),['Kazakastan 4N/5D']);
+    assert.deepEqual(tcAdMatch(['Chat with us','Explore Baku with us'],rows).rows.map(r=>r.title),['Baku 4N/5D']);
+    assert.equal(tcAdMatch(['Farm Stay from AED 200'],rows).kind,'farm');
+    assert.equal(tcAdMatch(['Chat with us'],rows),null);
+  });
+  for(const [what,ref,msg] of [['its greeting',AD,ASK],['its headline',{...AD,welcome_message:undefined,headline:'Kazakhstan Trip'},ASK],['a plain hi',AD,'Hi'],['its body text',{source_id:'9',body:'❄️ Almaty winter trip, Jan 14-18. Limited seats'},'I am interested']])
+    test(`the package's details and file are sent (${what})`, async()=>{
+      const h=await harness({packages});
+      try{
+        const r=await h.say(msg,'text',ref);
+        assert.match(r.texts.join('\n'),/Kazakastan 4N\/5D[\s\S]*Shymbulak/);
+        assert.equal(r.files.length,1);
+        assert.doesNotMatch(JSON.stringify(r.lists),/Which of these/);
+      }finally{h.done();}
+    });
+  test('only the ad id: its name from the ads report', async()=>{
+    const h=await harness({packages});
+    try{
+      h.env.DB.db.exec(`CREATE TABLE meta_ads_daily (client_id INTEGER,day TEXT,ad_id TEXT,ad_name TEXT,adset_name TEXT,campaign_name TEXT);INSERT INTO meta_ads_daily VALUES (7,'2027-01-01','55','Kazakhstan reel','UAE','Jan')`);
+      assert.match((await h.say(ASK,'text',{source_id:'55'})).texts.join('\n'),/Shymbulak/);
+    }finally{h.done();}
+  });
+  test('a farm stay ad: the farm list', async()=>{
+    const h=await harness({packages});
+    try{assert.match(JSON.stringify((await h.say(ASK,'text',{headline:'Farm Stay offers'})).lists),/4 farm stays/);}finally{h.done();}
+  });
+  test('no ad text at all: the packages to choose from, not the general options', async()=>{
+    const h=await harness({packages});
+    try{
+      const l=JSON.stringify((await h.say(ASK)).lists);
+      assert.match(l,/Which package would you like/);assert.match(l,/Kazakastan/);
+    }finally{h.done();}
+  });
+  test('later in the chat "price?" is about the item being discussed; a named package wins over the ad', async()=>{
+    const h=await harness({packages});
+    try{
+      await h.say(ASK,'text',AD);
+      const a=await h.say('Desert Safari','text',AD);
+      assert.match(a.texts.join('\n'),/Dune bashing/);
+      const b=await h.say('price?','text',AD);
+      assert.doesNotMatch((b.texts||[]).join('\n'),/Shymbulak/);
+    }finally{h.done();}
+  });
+  test('through the whole webhook: the ad on the conversation, as Chatwoot sends it', async()=>{
+    const h=await harness({packages,client:{active:'Yes',engine_webhook_secret:'sec'}});
+    h.env.DB.db.exec(`CREATE TABLE fp_config (client_id INTEGER, admin_phone_numbers TEXT);`+readFileSync(new URL('./migrations/0011_engine_message_dedup.sql',import.meta.url),'utf8'));
+    try{
+      const sender={id:5,name:'Asha',phone_number:h.lead.Phone,type:'contact'};
+      await worker.fetch(new Request('https://w.test/engine/webhook/sec',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({event:'message_created',id:901,source_id:'wamid.901',message_type:'incoming',private:false,content:ASK,
+        sender,account:{id:1},inbox:{id:3},conversation:{id:88,inbox_id:3,channel:'Channel::Whatsapp',meta:{sender},additional_attributes:{referral:AD}}})}),h.env,{waitUntil(){}});
+      assert.match(h.sent.map(x=>x.text).join('\n'),/Shymbulak/);
+    }finally{h.done();}
+  });
+  test('another account is unchanged', async()=>{
+    const h=await harness({name:'ABC Travels',packages});
+    try{const r=await h.say(ASK,'text',AD);assert.doesNotMatch((r.texts||[]).join('\n')+JSON.stringify(r.lists),/Shymbulak|Which package would you like/);}finally{h.done();}
+  });
 });
 
 describe('hand back to bot', ()=>{
