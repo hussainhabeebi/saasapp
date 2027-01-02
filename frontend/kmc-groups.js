@@ -54,16 +54,17 @@ function openGroup(id){
 // where it may be one traveller, who is then booked as an ordinary passenger.
 function newGroup(pre={}){
   const from=pre.from?paxOf(pre.from):null; if(!K.departures.length) return toast('Create a trip and a departure batch first (Trips & Batches).','err');
-  const paid=from?.money?.total_paid||0, {lead,any,...given}=pre, v={adults:any?1:'',rate:'',departure_id:F.dep||'',plan:K.settings?.plans?.[0]||'',share:true,...Object.fromEntries(Object.entries(given).filter(([,x])=>x))}; let pick=null;
+  const paid=from?.money?.total_paid||0, {lead,any,...given}=pre, v={adults:any?1:'',rate:'',departure_id:F.dep||'',plan:K.settings?.plans?.[0]||'',share:true,room:from?.room||'',...Object.fromEntries(Object.entries(given).filter(([,x])=>x))}; let pick=null;
   const m=formModal({title:from?`👥 Make ${esc(from.name)} a group leader`:any?'🎒 New booking':'👥 New group booking', values:v, saveLabel:from?'Make it a group':any?'Save booking':'Create group', wide:true, fields:[
     ...(from?[]:[{k:'departure_id',label:'Departure batch',type:'select',req:true,span:true,options:depOptions()},{k:'name',label:any?'Name (main contact)':'Group leader (main contact)',req:true},{k:'phone',label:any?'Phone':'Leader’s phone',type:'tel'}]),
     ...paxFields(),
     ...(from?[]:[{k:'plan',label:'Package / plan',list:K.settings?.plans||[]},{k:'email',label:any?'Email':'Leader’s email',type:'email'}]),
+    roomField,
     ...nameFields(from?'Names of the other adults (can be added later)':'Names of the other adults, without the leader (can be added later)'),
     ...(paid||from?.money?.pending?[{k:'share',label:`Share what ${from.name} already paid (${money(paid+(from.money.pending||0))}) between everyone in the group`,type:'check',span:true}]:[]),
     {k:'notes',label:'Notes',type:'textarea',span:true}],
     onSave:async x=>{ const w=paxValues(x), one=any&&w.adults+w.children+w.infants===1, lead_id=pick?pick.id():pre.lead_id;
-      if(one){ const t=PAX.find(p=>w[p[2]]); const r=await kmc('/passengers',{departure_id:w.departure_id,name:w.name,phone:w.phone,email:w.email,plan:w.plan,notes:w.notes,package_cost:w[t[3]]??'',pax_type:t[0],lead_id,confirm_full:w.confirm_full}); await loadKmc(); render(); buildNav(); openPassenger(r.id); toast(`Booked: ${r.booking_no}`); return; }
+      if(one){ const t=PAX.find(p=>w[p[2]]); const r=await kmc('/passengers',{departure_id:w.departure_id,name:w.name,phone:w.phone,email:w.email,plan:w.plan,notes:w.notes,package_cost:w[t[3]]??'',pax_type:t[0],room:w.room,lead_id,confirm_full:w.confirm_full}); await loadKmc(); render(); buildNav(); openPassenger(r.id); toast(`Booked: ${r.booking_no}`); return; }
       const r=await kmc('/groups',{...w,from_passenger_id:from?.id,lead_id,share_payments:!!x.share}); await grpDone(r.id,`Group ${r.group_no} created`); }});
   if(!from) pick=contactPicker(m,lead);
   paxRows(m); const own=from&&PAX.find(p=>p[0]===(from.pax_type||'adult'))[3];
@@ -72,7 +73,7 @@ function newGroup(pre={}){
 // From an enquiry: the last quotation already says how many and at what rate.
 async function groupFromLead(l,x={}){
   let q={}; try{ q=(await kmc('/quote/list?lead_id='+l.Id)).mine?.[0]?.q||{}; }catch(e){}
-  const phone=leadPhone(l)==='Instagram'?'':leadPhone(l); newGroup({...x,lead:l,name:x.any?String(l.Name||'').trim():leadName(l),phone,lead_id:l.Id,email:l.Email||'',adults:q.pax>1?q.pax:'',rate:q.rate||''});
+  const phone=leadPhone(l)==='Instagram'?'':leadPhone(l); newGroup({...x,lead:l,name:x.any?String(l.Name||'').trim():leadName(l),phone,lead_id:l.Id,email:l.Email||'',adults:q.pax>1?q.pax:'',rate:q.rate||'',room:q.room});
 }
 function addToGroup(id){
   const g=grpOf(id); if(!g) return; const free=K.passengers.filter(p=>p.status==='active'&&!p.group_id&&p.departure_id===g.departure_id);
@@ -91,11 +92,11 @@ function nameSeats(id){
 }
 function editGroup(id){
   const g=grpOf(id); if(!g) return;
-  formModal({title:`✏️ Edit group ${esc(g.group_no)}`, values:g, fields:[
+  const m=formModal({title:`✏️ Edit group ${esc(g.group_no)}`, values:g, fields:[
     {k:'leader_id',label:'Group leader',type:'select',blank:false,span:true,options:grpPax(g).filter(p=>p.status==='active'||p.id===g.leader_id).map(p=>[p.id,`${p.name}${p.status==='active'?'':' (cancelled)'}`])},
     {k:'departure_id',label:'Departure batch (moves the whole group)',type:'select',blank:false,span:true,options:depOptions(g.departure_id)},
-    {k:'rate',label:'Rate per adult',type:'number',req:true,hint:'Changes every adult who is still on the old rate'},...PAX.slice(1).filter(p=>g.money?.[p[2]]||g[p[3]]!=null).map(p=>({k:p[3],label:`Rate per ${p[0]}`,type:'number'})),{k:'notes',label:'Notes',type:'textarea',span:true}],
-    onSave:async v=>{ await kmc('/groups/update',{id:g.id,...v}); await grpDone(g.id,'Group saved'); }});
+    {k:'rate',label:'Rate per adult',type:'number',req:true,hint:'Changes every adult who is still on the old rate'},...PAX.slice(1).filter(p=>g.money?.[p[2]]||g[p[3]]!=null).map(p=>({k:p[3],label:`Rate per ${p[0]}`,type:'number'})),{...roomField,label:'Room sharing (everyone in the group)'},{k:'notes',label:'Notes',type:'textarea',span:true}],
+    onSave:async v=>{ await kmc('/groups/update',{id:g.id,...v,room:R.value()}); await grpDone(g.id,'Group saved'); }}), R=roomSync(m,()=>grpPax(g).filter(p=>p.status==='active'));
 }
 
 /* ── Cancelling one passenger, and their money ── */

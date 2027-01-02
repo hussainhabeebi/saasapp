@@ -841,7 +841,7 @@ function paxTable(list,{dep=true,full=false,ctx=''}={}){
   const rows=list.map(p=>{ const m=p.money||{}; const d=depOf(p.departure_id); const off=p.status==='cancelled';
     if(!off&&M){ tot.cost+=Number(p.package_cost)||0; tot.paid+=m.total_paid||0; tot.bal+=m.balance||0; ins.forEach(i=>tot.by[i.key]=(tot.by[i.key]||0)+(m.by_instalment?.[i.key]||0)); }
     const rcpts=M?K.payments.filter(x=>x.passenger_id===p.id&&x.status==='verified').map(x=>x.receipt_no):[];
-    return `<tr class="${M?'click':''} ${off?'off':''}" data-pax="${p.id}"><td>${T?tickBox(p):''}<b>${esc(p.name)}</b>${paxPill(p)}${off?' <span class="pill gray">Cancelled</span>':p.named===0?' <span class="pill amber">Name to add</span>':''}<div class="small muted">${esc(p.booking_no)}${p.plan?' · '+esc(p.plan):''}${p.group_id?` · 👥 ${esc(grpOf(p.group_id)?.group_no||'')}`:''}</div></td>
+    return `<tr class="${M?'click':''} ${off?'off':''}" data-pax="${p.id}"><td>${T?tickBox(p):''}<b>${esc(p.name)}</b>${paxPill(p)}${off?' <span class="pill gray">Cancelled</span>':p.named===0?' <span class="pill amber">Name to add</span>':''}<div class="small muted">${esc(p.booking_no)}${p.plan?' · '+esc(p.plan):''}${p.room?' · 🛏️ '+esc(roomName(p.room)):''}${p.group_id?` · 👥 ${esc(grpOf(p.group_id)?.group_no||'')}`:''}</div></td>
       ${dep?`<td class="nowrap small">${esc(fmtShort(d?.depart_date))}<div class="b">${esc(d?.code||'')}</div></td>`:''}<td class="small nowrap">${esc(p.phone||'')}</td>
       ${M?`<td class="num">${money(p.package_cost)}</td>${full?ins.map(i=>`<td class="num">${money(m.by_instalment?.[i.key],{zero:false})}</td>`).join(''):''}<td class="num">${money(m.total_paid)}${m.pending?`<div class="small" style="color:var(--amber)">+${money(m.pending)} to verify</div>`:''}</td><td class="num b">${money(m.balance)}${m.overpaid?`<div class="small" style="color:var(--violet)">${money(m.overpaid)} over</div>`:''}${m.refundable>0?`<div class="small" style="color:var(--red)">${money(m.refundable)} to settle</div>`:''}</td>`:''}
       <td>${statusPill(m.payment_status)}${!M&&m.balance_due?'':''}</td>
@@ -874,7 +874,7 @@ function editPassenger(id,pre={}){
   const m=formModal({title:id?`✏️ Edit ${esc(p.name)} · ${esc(p.booking_no)}`:'➕ New passenger', values:p, fields:[
     {k:'departure_id',label:'Departure batch',type:'select',req:true,options:deps.map(d=>[d.id,`${tripOf(d.trip_id)?.name||''} — ${d.code} · ${fmtDate(d.depart_date)}`]),span:true},
     {k:'name',label:'Passenger name',req:true},{k:'phone',label:'Phone number',type:'tel'},
-    paxTypeField,{k:'email',label:'Email',type:'email'},{k:'plan',label:'Package / plan',list:K.settings?.plans||[]},
+    paxTypeField,roomField,{k:'email',label:'Email',type:'email'},{k:'plan',label:'Package / plan',list:K.settings?.plans||[]},
     {k:'package_cost',label:'Total package cost',type:'number',req:true,hint:'Agreed price for this passenger'},
     {k:'notes',label:'Notes / expense note',type:'textarea',span:true}],
     note:id?'':'A unique booking ID is given on save. Payments are recorded separately, one transaction per instalment.',
@@ -908,7 +908,7 @@ function openPassenger(id){
       <div><span>Status</span><b>${statusPill(m.payment_status)}</b></div>${m.pending?`<div><span>Awaiting verification</span><b style="color:var(--amber)">${money(m.pending)}</b></div>`:''}${m.overpaid?`<div><span>Overpaid</span><b style="color:var(--violet)">${money(m.overpaid)}</b></div>`:''}</div>
     ${p.status==='cancelled'?settleCard(p):''}<div class="card"><div class="card-h"><h3>Instalments</h3></div><div class="kv">${K.instalments.map(i=>`<div><span>${esc(i.label)}</span><b>${money(m.by_instalment?.[i.key],{zero:true})}</b></div>`).join('')}</div></div>
     <div class="card"><div class="card-h"><h3>💳 Payment history</h3>${can('record')&&p.status!=='cancelled'?`<button class="btn sm sun" data-act="newPay" data-pax="${p.id}">💳 Record payment</button>`:''}</div>${pays.length?payTable(pays,{pax:false}):`<div class="muted small">${p.group_id?'No payment of their own.':'No payments yet.'}</div>`}</div>${sharesCard(p)}${p.status==='cancelled'?'':settleCard(p)}
-    <div class="card"><div class="card-h"><h3>Details</h3></div><div class="kv"><div><span>Traveller ID</span><b>${esc(p.traveller_no||'—')}</b></div><div><span>Phone</span><b>${esc(p.phone||'—')}</b></div><div><span>Email</span><b>${esc(p.email||'—')}</b></div><div><span>Plan</span><b>${esc(p.plan||'—')}</b></div><div><span>Passenger type</span><b>${esc(PAX.find(x=>x[0]===p.pax_type)?.[1]||'Adult')}</b></div>
+    <div class="card"><div class="card-h"><h3>Details</h3></div><div class="kv"><div><span>Traveller ID</span><b>${esc(p.traveller_no||'—')}</b></div><div><span>Phone</span><b>${esc(p.phone||'—')}</b></div><div><span>Email</span><b>${esc(p.email||'—')}</b></div><div><span>Plan</span><b>${esc(p.plan||'—')}</b></div><div><span>Room sharing</span><b>${esc(roomName(p.room)||'—')}</b></div><div><span>Passenger type</span><b>${esc(PAX.find(x=>x[0]===p.pax_type)?.[1]||'Adult')}</b></div>
       <div><span>Created</span><b class="small">${esc(fmtDT(p.created_at))} · ${esc(staffName(p.created_by))}</b></div>${p.updated_at!==p.created_at?`<div><span>Last change</span><b class="small">${esc(fmtDT(p.updated_at))} · ${esc(staffName(p.updated_by))}</b></div>`:''}</div>
       ${p.notes?`<div class="notice" style="margin-top:10px">${esc(p.notes)}</div>`:''}${p.cancel_reason?`<div class="notice bad" style="margin-top:10px">Cancelled: ${esc(p.cancel_reason)}</div>`:''}
       ${lead?`<div style="margin-top:10px"><button class="btn sm" data-lead="${lead.Id}">🧭 Enquiry: ${esc(stageLabel(stageOf(lead)))}</button></div>`:''}</div>`,
@@ -989,12 +989,13 @@ function recordPayment(paxId,groupId){
       {k:'method',label:'Payment method',type:'select',req:true,blank:false,options:K.settings?.methods||['UPI','Cash']},
       {k:'reference',label:'Transaction / reference no.',hint:'UTR, cheque no.… Required unless cash. The same reference can\'t be entered twice.'},
       {k:'received_by',label:'Received by',type:'select',blank:false,options:team().map(t=>[t.email,t.name])},
+      {...roomField,hint:'Printed on the receipt'},
       {k:'notes',label:'Notes',type:'textarea',span:true},
       ...(can('verify')?[{k:'verify',label:'I have checked this payment in the bank / cash — mark verified and issue the receipt',type:'check',span:true}]:[])],
     note:'Record only money actually received. A payment link sent or a customer saying they paid is not a payment until it is verified.',
     saveLabel:'Save payment',
     onSave:async v=>{
-      const to=pick(v.passenger_id), r=await kmc('/payments',{...v, passenger_id:to.p?.id, group_id:to.g?.id});
+      const to=pick(v.passenger_id), r=await kmc('/payments',{...v, room:R.value(), passenger_id:to.p?.id, group_id:to.g?.id});
       await loadKmc(); render(); buildNav();
       const px=to.g?paxOf(to.g.leader_id):paxOf(to.p.id);
       if(r.status==='verified'){ toast(`Verified · receipt ${r.receipt_no}`); accToast(r.accounts); afterVerified(px); setTimeout(()=>{ sendReceipt(r.id); },120); }
@@ -1002,13 +1003,13 @@ function recordPayment(paxId,groupId){
       reopen(px,to.g?.id);
     }});
   // Show the passenger's balance under the picker.
-  const sel=m.querySelector('[data-k="passenger_id"]'), hint=document.createElement('div'); hint.className='hint'; sel.after(hint);
+  const sel=m.querySelector('[data-k="passenger_id"]'), R=roomSync(m,()=>{ const x=pick(sel.value); return x.g?grpPax(x.g).filter(q=>q.status==='active'):[x.p]; }), hint=document.createElement('div'); hint.className='hint'; sel.after(hint);
   if(active.length>1){ const many=document.createElement('button'); many.type='button'; many.className='btn sm'; many.style.marginTop='6px'; many.style.alignSelf='flex-start'; many.textContent='👥 One payment for several passengers';
     many.onclick=()=>{ const {p:one}=pick(sel.value); m.remove(); payMany(one?[one.id]:[]); }; hint.after(many); }
   const amt=m.querySelector('[data-k="amount"]'), show=()=>{ const {g}=pick(sel.value), x=g?null:paxOf(sel.value), n=Number(amt.value)||0;
     if(g) return void(hint.innerHTML=`${g.money.pax} passengers · total ${money(g.money.package_total)} · received ${money(g.money.received)} · <b>balance ${money(g.money.balance)}</b>${g.money.pending?` · ${money(g.money.pending)} awaiting verification`:''}<br>${n>0?`<b>${money(n)}</b> is shared equally: about ${money(Math.floor(n*100/g.money.pax)/100)} for each passenger`:'Shared equally between the passengers.'}`);
     hint.innerHTML=x?`Package ${money(x.package_cost)} · paid ${money(x.money?.total_paid)} · <b>balance ${money(x.money?.balance)}</b>${x.money?.pending?` · ${money(x.money.pending)} awaiting verification`:''}`:''; };
-  sel.addEventListener('change',show); amt.addEventListener('input',show); show();
+  sel.addEventListener('change',()=>{ show(); R.draw(true); }); amt.addEventListener('input',show); show();
 }
 // The advance is in: the enquiry moves to Confirmed (sales drips stop), as the manual asks.
 function afterVerified(p){
@@ -1081,6 +1082,7 @@ async function printReceipt(id){
       <tr><th>Traveller ID / booking ID</th><td><b>${esc(r.traveller_no||'')}</b> · ${esc(r.passenger.booking_no)}</td></tr>
       <tr><th>Trip / package</th><td>${esc(r.trip?.name||'')}${r.passenger.plan?' — '+esc(r.passenger.plan):''}</td></tr>
       <tr><th>Departure date / batch</th><td>${esc(fmtDate(r.departure?.depart_date))} · ${esc(r.departure?.code||'')}</td></tr>
+      ${r.room?`<tr><th>Room sharing</th><td><b>${esc(r.room)}</b></td></tr>`:''}
       ${r.joint?`<tr><th>Paid together</th><td><b>${esc(r.joint.no)}</b> · one payment for ${r.joint.pax} passengers${r.joint.paid_by?` · paid by ${esc(r.joint.paid_by)}`:''}</td></tr>`:''}
       ${r.group?`<tr><th>Group booking</th><td><b>${esc(r.group.group_no)}</b> · ${r.group.pax} passengers${r.group.each?` · ${money(r.group.each)} each from this payment`:''}</td></tr>`:''}
       <tr><th>${r.group?'Group package cost':'Package cost'}</th><td>${money(r.package_cost)}</td></tr>
@@ -1123,9 +1125,9 @@ function reportData(kind){
   }
   if(kind==='passengers'){
     const list=filteredPax({withCancelled:F._cancelled});
-    return ['Passenger-wise report',['Booking ID','Passenger','Departure date','Batch','Trip','Phone','Package / plan','Package cost',...ins.map(i=>i.label),'Total paid','Balance','Payment status','Receipts','Notes','Booking status','Group','Transfers in','Cancellation charges','Refunded','Still to settle','Passenger type'],
+    return ['Passenger-wise report',['Booking ID','Passenger','Departure date','Batch','Trip','Phone','Package / plan','Package cost',...ins.map(i=>i.label),'Total paid','Balance','Payment status','Receipts','Notes','Booking status','Group','Transfers in','Cancellation charges','Refunded','Still to settle','Passenger type','Room sharing'],
       list.map(p=>{ const d=depOf(p.departure_id), m=p.money||{}; return [p.booking_no,p.name,d?.depart_date||'',d?.code||'',tripOf(d?.trip_id)?.name||'',p.phone||'',p.plan||'',Number(p.package_cost)||0,
-        ...ins.map(i=>m.by_instalment?.[i.key]||0),m.total_paid||0,m.balance||0,m.payment_status||'',K.payments.filter(x=>x.passenger_id===p.id&&x.status==='verified').map(x=>x.receipt_no).join(', '),p.notes||'',p.status==='cancelled'?'Cancelled':'Active',grpOf(p.group_id)?.group_no||'',m.moved_in||0,m.charges||0,m.refunded||0,m.refundable||0,PAX.find(x=>x[0]===p.pax_type)?.[1]||'Adult']; })];
+        ...ins.map(i=>m.by_instalment?.[i.key]||0),m.total_paid||0,m.balance||0,m.payment_status||'',K.payments.filter(x=>x.passenger_id===p.id&&x.status==='verified').map(x=>x.receipt_no).join(', '),p.notes||'',p.status==='cancelled'?'Cancelled':'Active',grpOf(p.group_id)?.group_no||'',m.moved_in||0,m.charges||0,m.refunded||0,m.refundable||0,PAX.find(x=>x[0]===p.pax_type)?.[1]||'Adult',roomName(p.room)]; })];
   }
   if(kind==='payments'){
     const pax=new Set(filteredPax({withCancelled:true,anyStatus:true}).map(p=>p.id));

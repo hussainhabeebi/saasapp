@@ -617,6 +617,7 @@ export function kmcReceiptPdf({receipt:r,settings:s}){
   let y=690;
   const row=(k,v,bold)=>{ t(44,y,k,9.5,false,'0.42 0.46 0.5'); t(220,y,clip(v,68),10,bold); y-=18; };
   row('Traveller',r.passenger.name,true); row('Traveller ID',r.traveller_no||'',true); row('Phone',r.passenger.phone||'-'); row('Booking ID',r.passenger.booking_no);
+  if(r.room) row('Room sharing',r.room,true);
   if(r.joint) row('Paid together',`${r.joint.no} | ${r.joint.pax} passengers${r.joint.paid_by?` | paid by ${r.joint.paid_by}`:''}`,true);
   if(r.group) row('Group booking',`${r.group.group_no} | ${r.group.pax} passengers${r.group.each?` | ${money(r.group.each)} each from this payment`:''}`,true);
   row('Trip',`${r.trip?.name||''}${r.passenger.plan?` - ${r.passenger.plan}`:''}`); row('Departure',`${day(r.departure?.depart_date)}  ${r.departure?.code||''}`);
