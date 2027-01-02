@@ -125,6 +125,7 @@ import {tiHandleRoute,tiSyncAllTravelClients} from './travel-insights-routes.js'
 import {tiRunDueFollowups,tiFieldsFromLead,tiAirportCountry} from './travel-insights.js';
 import {xiHandleRoute,xiRunAll} from './travel-intel-routes.js';
 import {handleMcpRoute,isMcpPath} from './mcp-server.js';
+import {mcpRevokeLogin} from './mcp-oauth.js';
 import {akPasswordLogin,akResetTargets,newResetCode,saveResetCode,takeResetCode,restoreResetCode,markPasswordReset,sessionBeforeReset} from './direct-login.js';
 import {vdIsHeardVoice,vdPromptBlock,vdMayStartCollector} from './voice-direct.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
@@ -4291,6 +4292,8 @@ async function handleTeamSetPassword(request, env){
     const pwData=await pwR.json().catch(()=>({}));
     return json({error:'Authentik rejected the new password: '+(pwData?.password?.[0]||pwData?.detail||'HTTP '+pwR.status)}, 502);
   }
+
+  await mcpRevokeLogin(env, emailNorm).catch(e=>reportOpsError(env, 'mcp revoke after set-password', e, {clientId:payload.cid}));
 
   // Best-effort: also update the matching Chatwoot agent's password so both logins stay in sync —
   // same createChatwootAgent-adjacent pattern as handleTeamCreateUser. Never fails the overall
@@ -62416,7 +62419,7 @@ const FAZIL_DEPS={json, requireSession, getClient:getClientByIdD1First, nccLates
 // Claude connector — mcp-server.js / mcp-oauth.js. The session its tools work with is the person's own,
 // for 5 minutes, and only ever used inside this Worker.
 const mcpDeps=(env, ctx, self)=>({
-  json, requireSession, getClientById, sessionBeforeReset, checkRateLimit, ensureLeadsColumns, sign:hmacSignB64, reportError:reportOpsError,
+  json, requireSession, getClientById, sessionBeforeReset, sessionTtl:SESSION_TTL_SECONDS, checkRateLimit, ensureLeadsColumns, sign:hmacSignB64, reportError:reportOpsError,
   teamEmails:presentStaffEmails, seesAll:seesAllChannelLeads, sharedWith:leadSharedWithMe, agents:chatsV2Agents, board:chatsV2Board, boardStage:chatsV2BoardStage, boardPatch:fbTravelStatusPatch,
   fullInboxes:(c, email)=>tmInboxesAt(tmChannelPerms(c, email), 'full'), leadsTable:DEFAULT_LEADS_TABLE,
   session:async(env, cid, email)=>{ const body=btoa(JSON.stringify({cid:String(cid), email, exp:Math.floor(Date.now()/1000)+300})); return `${body}.${await hmacSignB64(env, body)}`; },

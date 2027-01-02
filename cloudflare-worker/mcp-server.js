@@ -4,8 +4,9 @@
 // A tool never reads the database itself. It calls the same Worker routes the dashboard calls
 // (deps.dispatch), with a 5-minute session of the connected person, so the account boundary, roles,
 // lead / channel / category access and read-only settings are the ones already in those routes.
-// Two dashboard rules live only in the browser and are repeated here:
+// Three dashboard rules live only in the browser and are repeated here:
 //   canSeeLead      a teammate never sees a lead owned by someone else (dashboard.html leadVisibilityFilter)
+//   canUse          a page hidden from a teammate in User Management hides its tools too (applyUserModulePermissions)
 //   assignTarget    only the owner / admins give leads to somebody else (as chats-v2.js 'assign')
 //
 // Stateless JSON, no dependencies. Speaks the 2026-07-28 protocol (version in every request's _meta)
@@ -103,7 +104,8 @@ const taskOut=t=>tidy({task_id:Number(t.Id||t.id), title:t.title, description:cl
 /* ── Tools ──
    Claude's directory wants each change tool to do one job and carry destructiveHint, and descriptions
    that only describe (docs/claude-directory-listing.md).
-   write:true → only offered to, and only run for, a connection made with "View and make changes". */
+   write:true → only offered to, and only run for, a connection made with "View and make changes".
+   pages → needs one of these dashboard pages; same for offering and running. */
 const str=(description, extra={})=>({type:'string', description, ...extra});
 const int=(description, minimum, maximum, extra={})=>({type:'integer', description, minimum, maximum, ...extra});
 const LEAD_ID=int('The lead\'s id (also its chat\'s id)', 1, 1e12);
@@ -114,7 +116,7 @@ const TOOLS=[
     run:async x=>({business:x.c.client_name||'', industry:x.c.industry||'general', signed_in_as:x.email, role:x.owner?'owner':x.full?'admin':'staff', claude_access:x.write?'view and make changes':'view only',
       sees:x.full?'all leads':x.routed?'only their own and shared leads':'their own, shared and unassigned leads', team:x.deps.agents(x.c), stages:mcpStages(x.c, x.board), time_now:new Date().toISOString()})},
 
-  {name:'leadvyne_get_summary', title:'Business summary', description:'The Home numbers: leads today, yesterday and this month, won and lost, conversion, the last 6 months by source, the pipeline by stage, each teammate\'s results, hot leads and follow-ups due.',
+  {name:'leadvyne_get_summary', pages:['home'], title:'Business summary', description:'The Home numbers: leads today, yesterday and this month, won and lost, conversion, the last 6 months by source, the pipeline by stage, each teammate\'s results, hot leads and follow-ups due.',
     props:{refresh:{type:'boolean', description:'Recount now (at most every 10 minutes) instead of using the last stored numbers, which can be 6 hours old'}},
     run:async (x, a)=>{ const d=await x.api('GET', `/home/summary${a.refresh?'?refresh=1':''}`); return d.ready===false?fail(`The summary is not available yet: ${d.reason||'try again later'}.`):d; }},
 
@@ -158,7 +160,7 @@ const TOOLS=[
   {name:'leadvyne_get_lead', title:'Open a lead', description:'Everything saved on one lead: contact details, stage, owner, deal value, answers and team notes. The messages themselves are not included.', props:{lead_id:LEAD_ID}, required:['lead_id'],
     run:async (x, a)=>leadOut(x, await leadById(x, a.lead_id), {full:true})},
 
-  {name:'leadvyne_list_chats', title:'List chats', description:'The inbox. Views: all, unread, needs (handed to a human and still open), mine, unassigned, pending, snoozed, resolved. Sort "waiting" gives customers waiting longest for a reply. For more, pass next_cursor back as cursor.',
+  {name:'leadvyne_list_chats', pages:['chats'], title:'List chats', description:'The inbox. Views: all, unread, needs (handed to a human and still open), mine, unassigned, pending, snoozed, resolved. Sort "waiting" gives customers waiting longest for a reply. For more, pass next_cursor back as cursor.',
     props:{view:str('Which chats', {enum:['all','unread','needs','mine','unassigned','pending','snoozed','resolved'], default:'all'}), sort:str('Order', {enum:['newest','oldest','waiting'], default:'newest'}), assigned_to:str('A teammate\'s email'), limit:int('How many', 1, 50, {default:20}), cursor:str('next_cursor from the last call')},
     run:async (x, a)=>{
       const q=new URLSearchParams({view:a.view, sort:a.sort, limit:String(a.limit), ...(a.assigned_to?{assignee:teamEmail(x, a.assigned_to)}:{}), ...(a.cursor?{cursor:a.cursor}:{})});
@@ -166,17 +168,17 @@ const TOOLS=[
       return {chats:(d.rows||[]).map(r=>chatOut(x, r)), next_cursor:d.cursor||null};
     }},
 
-  {name:'leadvyne_search_chats', title:'Search chats', description:'Find chats by customer name, phone, or words in the messages. Up to 60 results.', props:{query:str('What to look for', {minLength:2, maxLength:80})}, required:['query'],
+  {name:'leadvyne_search_chats', pages:['chats'], title:'Search chats', description:'Find chats by customer name, phone, or words in the messages. Up to 60 results.', props:{query:str('What to look for', {minLength:2, maxLength:80})}, required:['query'],
     run:async (x, a)=>({chats:((await x.api('GET', `/chats/v2/search?q=${encodeURIComponent(a.query)}`)).rows||[]).map(r=>chatOut(x, r))})},
 
-  {name:'leadvyne_get_chat', title:'Read a chat', description:'The messages of one chat, oldest first, ending with the latest. For earlier ones, pass earlier_cursor back as before.', props:{lead_id:LEAD_ID, limit:int('How many messages', 1, 100, {default:30}), before:str('earlier_cursor from the last call')}, required:['lead_id'],
+  {name:'leadvyne_get_chat', pages:['chats'], title:'Read a chat', description:'The messages of one chat, oldest first, ending with the latest. For earlier ones, pass earlier_cursor back as before.', props:{lead_id:LEAD_ID, limit:int('How many messages', 1, 100, {default:30}), before:str('earlier_cursor from the last call')}, required:['lead_id'],
     run:async (x, a)=>{ const d=await thread(x, a.lead_id, `&limit=${a.limit}${a.before?`&before=${encodeURIComponent(a.before)}`:''}`);
       return {chat:chatOut(x, d.conversation||{lead_id:a.lead_id}), messages:(d.messages||[]).map(messageOut), earlier_cursor:d.before||null}; }},
 
-  {name:'leadvyne_list_meetings', title:'List meetings', description:'The account\'s meetings of the last 90 days and those coming up, with the results so far.', props:{},
+  {name:'leadvyne_list_meetings', pages:['meetingscalendar','settings'], title:'List meetings', description:'The account\'s meetings of the last 90 days and those coming up, with the results so far.', props:{},
     run:async x=>{ const d=await x.api('GET', '/meetings/list'); return {upcoming:(d.upcoming||[]).map(meetingOut), agreed_without_a_time:(d.agreed||[]).map(meetingOut), waiting_for_outcome:(d.needs_outcome||[]).map(meetingOut), recent:(d.recent||[]).slice(0,20).map(meetingOut), stats:d.stats}; }},
 
-  {name:'leadvyne_list_tasks', title:'List tasks', description:'Team tasks, soonest due first. Finished ones are left out unless status is "done".',
+  {name:'leadvyne_list_tasks', pages:['tasks'], title:'List tasks', description:'Team tasks, soonest due first. Finished ones are left out unless status is "done".',
     props:{status:str('Only this status', {enum:TASK_STATUS}), assigned_to:str('A teammate\'s email, or "me"'), lead_id:LEAD_ID, due_by:str('Due on or before YYYY-MM-DD', {pattern:DATE}), limit:int('How many', 1, 100, {default:30}), offset:int('Where to start', 0, 1e6, {default:0})},
     run:async (x, a)=>{
       const who=a.assigned_to?(lc(a.assigned_to)==='me'?x.email:teamEmail(x, a.assigned_to)):'';
@@ -240,17 +242,17 @@ const TOOLS=[
   {name:'leadvyne_add_note', write:true, title:'Add a team note', description:'Add an internal note to a lead. Only the team sees it, never the customer.', props:{lead_id:LEAD_ID, text:str('The note', {minLength:1, maxLength:4000})}, required:['lead_id','text'],
     run:async (x, a)=>{ await leadById(x, a.lead_id); await x.api('POST', '/chats/v2/note', {lead_id:a.lead_id, text:a.text}); return {ok:true}; }},
 
-  {name:'leadvyne_set_chat_status', write:true, idempotent:true, title:'Set a chat\'s status', description:'Mark one chat resolved, open, pending, snoozed until a time, or read.',
+  {name:'leadvyne_set_chat_status', pages:['chats'], write:true, idempotent:true, title:'Set a chat\'s status', description:'Mark one chat resolved, open, pending, snoozed until a time, or read.',
     props:{lead_id:LEAD_ID, status:str('New status', {enum:['resolved','open','pending','snoozed','read']}), until:str('For snoozed: date and time with time zone, e.g. 2027-01-05T09:00:00+04:00')}, required:['lead_id','status'],
     run:async (x, a)=>{
       if(a.status==='snoozed'&&!/T.*(Z|[+-]\d{2}:?\d{2})$/.test(a.until||'')) fail('snoozed needs "until" with a time zone.');
       return chatAct(x, a.lead_id, {resolved:'resolve', open:'reopen', pending:'pending', snoozed:'snooze', read:'mark_read'}[a.status], a.status==='snoozed'?{until:a.until}:{});
     }},
 
-  {name:'leadvyne_assign_chat', write:true, idempotent:true, title:'Assign a chat', description:'Give one chat, and its lead, to a teammate, or leave it unassigned.', props:{lead_id:LEAD_ID, email:str('Teammate\'s email, or "" for nobody')}, required:['lead_id','email'],
+  {name:'leadvyne_assign_chat', pages:['chats'], write:true, idempotent:true, title:'Assign a chat', description:'Give one chat, and its lead, to a teammate, or leave it unassigned.', props:{lead_id:LEAD_ID, email:str('Teammate\'s email, or "" for nobody')}, required:['lead_id','email'],
     run:async (x, a)=>chatAct(x, a.lead_id, 'assign', {email:a.email&&teamEmail(x, a.email)})},
 
-  {name:'leadvyne_label_chat', write:true, idempotent:true, title:'Label a chat', description:'Add or remove labels on one chat.',
+  {name:'leadvyne_label_chat', pages:['chats'], write:true, idempotent:true, title:'Label a chat', description:'Add or remove labels on one chat.',
     props:{lead_id:LEAD_ID, add:{type:'array', description:'Labels to add', items:{type:'string', maxLength:40}, maxItems:10}, remove:{type:'array', description:'Labels to remove', items:{type:'string', maxLength:40}, maxItems:10}}, required:['lead_id'],
     run:async (x, a)=>{
       if(!a.add?.length&&!a.remove?.length) fail('Say which labels to add or remove.');
@@ -259,10 +261,10 @@ const TOOLS=[
       return r;
     }},
 
-  {name:'leadvyne_set_chat_handler', write:true, idempotent:true, title:'Bot or person', description:'Choose who answers one chat: "human" stops the bot so a person replies, "bot" lets the bot answer again.', props:{lead_id:LEAD_ID, handler:str('Who answers', {enum:['human','bot']})}, required:['lead_id','handler'],
+  {name:'leadvyne_set_chat_handler', pages:['chats'], write:true, idempotent:true, title:'Bot or person', description:'Choose who answers one chat: "human" stops the bot so a person replies, "bot" lets the bot answer again.', props:{lead_id:LEAD_ID, handler:str('Who answers', {enum:['human','bot']})}, required:['lead_id','handler'],
     run:async (x, a)=>chatAct(x, a.lead_id, 'handler', {mode:a.handler})},
 
-  {name:'leadvyne_send_message', write:true, openWorld:true, title:'Send a message to a customer', description:'Send a WhatsApp or Instagram text to the customer now. It can\'t be taken back. WhatsApp allows free text only within 24 hours of the customer\'s last message; after that an approved template has to be sent from Leadvyne.',
+  {name:'leadvyne_send_message', pages:['chats'], write:true, openWorld:true, title:'Send a message to a customer', description:'Send a WhatsApp or Instagram text to the customer now. It can\'t be taken back. WhatsApp allows free text only within 24 hours of the customer\'s last message; after that an approved template has to be sent from Leadvyne.',
     props:{lead_id:LEAD_ID, text:str('The exact message', {minLength:1, maxLength:4000})}, required:['lead_id','text'],
     run:async (x, a)=>{
       const r=(await thread(x, a.lead_id, '&limit=1')).conversation||{};
@@ -273,18 +275,18 @@ const TOOLS=[
       return {sent:true, to:r.name||r.phone, via:d.data?.via};
     }},
 
-  {name:'leadvyne_schedule_meeting', write:true, openWorld:true, title:'Schedule a meeting', description:'Put a meeting with a lead on the calendar. By default the customer is not told; with notify_customer they get a WhatsApp confirmation now and reminders before it.',
+  {name:'leadvyne_schedule_meeting', pages:['chats','meetingscalendar','settings'], write:true, openWorld:true, title:'Schedule a meeting', description:'Put a meeting with a lead on the calendar. By default the customer is not told; with notify_customer they get a WhatsApp confirmation now and reminders before it.',
     props:{lead_id:LEAD_ID, start_at:str('Date and time with time zone, e.g. 2027-01-05T15:00:00+04:00', {pattern:'^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:?\\d{2})$'}), duration_min:int('Minutes', 5, 480, {default:30}), title:str('Title', {maxLength:120}), location:str('Place', {maxLength:200}), join_url:str('Video call link', {maxLength:500}), note:str('Note for the team', {maxLength:2000}), notify_customer:{type:'boolean', description:'Message the customer about it', default:false}}, required:['lead_id','start_at'],
     run:async (x, a)=>{ await leadById(x, a.lead_id);
       const d=await x.api('POST', '/meetings/manual', {status:'scheduled', lead_id:a.lead_id, start_at:a.start_at, duration_min:a.duration_min, title:a.title, location:a.location, join_url:a.join_url, note:a.note, owner:x.email, notify:a.notify_customer});
       return tidy({meeting_id:d.id, customer_notified:!!d.notified, notify_error:d.notify_error}); }},
 
-  {name:'leadvyne_create_task', write:true, title:'Add a task', description:'Add a task for the team. The assignee is the signed-in user unless you name someone; they may get Leadvyne\'s usual reminder.',
+  {name:'leadvyne_create_task', pages:['tasks'], write:true, title:'Add a task', description:'Add a task for the team. The assignee is the signed-in user unless you name someone; they may get Leadvyne\'s usual reminder.',
     props:{title:str('What to do', {minLength:1, maxLength:300}), description:str('Details', {maxLength:4000}), assigned_to:str('Teammate\'s email'), due_date:str('YYYY-MM-DD', {pattern:DATE}), priority:str('Priority', {enum:PRIORITY, default:'medium'}), lead_id:LEAD_ID}, required:['title'],
     run:async (x, a)=>{ const l=a.lead_id?await leadById(x, a.lead_id):null;
       return taskOut(await x.api('POST', '/pm/tasks', {title:a.title, description:a.description||'', status:'todo', priority:a.priority, assignee_email:a.assigned_to?teamEmail(x, a.assigned_to):x.email, due_date:a.due_date||'', ai_created:1, ...(l?{lead_id:Number(l.Id), lead_name:l.Name||''}:{})})); }},
 
-  {name:'leadvyne_update_task', write:true, idempotent:true, title:'Update a task', description:'Change a task, or finish it with status "done". Only the fields you send change.',
+  {name:'leadvyne_update_task', pages:['tasks'], write:true, idempotent:true, title:'Update a task', description:'Change a task, or finish it with status "done". Only the fields you send change.',
     props:{task_id:int('From leadvyne_list_tasks', 1, 1e12), title:str('What to do', {minLength:1, maxLength:300}), description:str('Details', {maxLength:4000}), status:str('Status', {enum:TASK_STATUS}), priority:str('Priority', {enum:PRIORITY}), assigned_to:str('Teammate\'s email'), due_date:str('YYYY-MM-DD', {pattern:DATE})}, required:['task_id'],
     run:async (x, a)=>{ const {task_id, assigned_to, ...f}=a; if(assigned_to) f.assignee_email=teamEmail(x, assigned_to);
       if(!Object.keys(f).length) fail('Say what to change.');
@@ -292,7 +294,13 @@ const TOOLS=[
 ];
 const publicTool=t=>({name:t.name, title:t.title, description:t.description, inputSchema:{type:'object', properties:t.props, ...(t.required?{required:t.required}:{}), additionalProperties:false},
   annotations:{title:t.title, readOnlyHint:!t.write, destructiveHint:!!t.write, idempotentHint:!t.write||!!t.idempotent, openWorldHint:!!t.openWorld}});
-export const mcpTools=write=>TOOLS.filter(t=>write||!t.write).map(publicTool);
+// Leads tools name no page: Leads is open to everyone (ALWAYS_ON_MODULES in dashboard.html).
+function canUse(t, c, email){
+  if(!t.pages||lc(email)===lc(c?.authentik_email)) return true;
+  const mine=Object.entries(parse(c?.team_permissions, {})||{}).find(([k])=>lc(k)===lc(email))?.[1]?.modules;
+  return !Array.isArray(mine)||t.pages.some(p=>mine.includes(p));
+}
+export const mcpTools=(write, c, email)=>TOOLS.filter(t=>(write||!t.write)&&canUse(t, c, email)).map(publicTool);
 
 // Checks the arguments against the schema above and fills in defaults; the message is for the model.
 export function checkArgs(schema, args){
@@ -338,6 +346,7 @@ async function callTool(env, deps, auth, params){
   let error='';
   try{
     if(t.write&&!x.write) fail('This connection can only view. To make changes, the user has to disconnect Leadvyne in Claude and connect it again with "View and make changes".');
+    if(!canUse(t, x.c, x.email)) fail('This user has no access to that part of Leadvyne. The account owner can change it in User Management.');
     const out=await t.run(x, checkArgs(publicTool(t).inputSchema, params.arguments));
     return {content:[{type:'text', text:JSON.stringify(out)}]};
   }catch(e){
@@ -384,7 +393,7 @@ async function mcpEndpoint(request, env, deps, url){
   const write=auth.grant.scope.includes('leadvyne.write');
   // private: which tools are listed depends on the access the person gave
   const cache=modern?{ttlMs:3600000, cacheScope:'private'}:{};
-  if(m.method==='tools/list') return done({tools:mcpTools(write), ...cache});
+  if(m.method==='tools/list') return done({tools:mcpTools(write, auth.client, auth.grant.email), ...cache});
   if(m.method==='tools/call'){
     const r=await callTool(env, deps, auth, m.params);
     return r?done(r):rpcError(m.id, -32602, `Unknown tool: ${clip(m.params?.name, 80)}`, modern?400:200);

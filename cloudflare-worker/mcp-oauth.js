@@ -84,6 +84,12 @@ async function readToken(deps, env, token, kind){
 }
 const grantRow=(env, id)=>env.DB.prepare(`SELECT * FROM mcp_grants WHERE id=? AND revoked_at IS NULL AND expires_at>?`).bind(id, now()).first();
 const revokeGrant=(env, id)=>env.DB.prepare(`UPDATE mcp_grants SET revoked_at=? WHERE id=? AND revoked_at IS NULL`).bind(now(), id).run();
+// Ends every connection of one login, and any approval not yet picked up (a new password was set for it).
+export async function mcpRevokeLogin(env, email){
+  await ensure(env);
+  await env.DB.prepare(`DELETE FROM mcp_auth WHERE email=? AND grant_id IS NULL`).bind(lc(email)).run();
+  await env.DB.prepare(`UPDATE mcp_grants SET revoked_at=? WHERE email=? AND revoked_at IS NULL`).bind(now(), lc(email)).run();
+}
 async function tokenReply(deps, env, g){
   return open({access_token:await accessToken(deps, env, g.id, now()+ACCESS_TTL), token_type:'Bearer', expires_in:ACCESS_TTL, refresh_token:await refreshToken(deps, env, g.id, g.gen), scope:g.scope});
 }
@@ -152,6 +158,8 @@ async function person(request, env, deps){
   const s=await deps.requireSession(request, env);
   if(!s||!lc(s.email)) return {refuse:deps.json({error:'Please sign in again.'}, 401)};
   if(s.imp) return {refuse:deps.json({error:'Claude can\'t be connected from a support session.'}, 403)};
+  // A browser signed in before the person's password reset must not start a connection that outlives it.
+  if(await deps.sessionBeforeReset(env, lc(s.email), Number(s.exp)-deps.sessionTtl)) return {refuse:deps.json({error:'Your password was changed. Please sign in again.'}, 401)};
   const c=await deps.getClientById(env, s.cid);
   if(!c?.Id||!deps.teamEmails(c).has(lc(s.email))) return {refuse:deps.json({error:'You no longer have access to this account.'}, 403)};
   await ensure(env);

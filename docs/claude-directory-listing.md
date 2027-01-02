@@ -44,7 +44,7 @@ Everything to paste into <https://claude.ai/directory/manage> → Submit new →
 > With your permission, Claude can also add and edit leads, write team notes, sort and assign chats, schedule meetings, manage tasks and reply to customers.
 >
 > You stay in control:
-> • Each person connects with their own Leadvyne login, and Claude sees only what that person can see.
+> • Each person connects with their own Leadvyne login, and Claude sees only what that person can see. Pages you hide from a teammate stay hidden in Claude.
 > • You choose View only or View and make changes when you connect.
 > • Claude can't delete anything.
 > • You can disconnect at any time in Leadvyne.

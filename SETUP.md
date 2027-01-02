@@ -10779,8 +10779,8 @@ page opens. Changing `SESSION_SIGNING_KEY` disconnects everybody.
 
 **What Claude can do:** a tool calls the same Worker routes as the dashboard, as the person who connected
 (a 5-minute session that never leaves the Worker). So it sees what they see, and a change to their role,
-channels or lead access applies to Claude at once. Two dashboard rules that live only in the browser are
-repeated in `mcp-server.js` (`canSeeLead`, `assignTarget`): change them in both places.
+channels or lead access applies to Claude at once. Three dashboard rules that live only in the browser are
+repeated in `mcp-server.js` (`canSeeLead`, `canUse` for pages hidden in User Management, `assignTarget`): change them in both places.
 
 - *View only* (the default): account, Home numbers, leads, chats, meetings, tasks.
 - *View and make changes*: also add and edit leads, team notes, chat status and assignment, meetings,
@@ -10790,9 +10790,11 @@ repeated in `mcp-server.js` (`canSeeLead`, `assignTarget`): change them in both 
 
 - Only Claude's own callback addresses and localhost can receive a sign-in code (`mcpRedirectAllowed`).
   Opening this to other apps would let a stranger's site ask customers for access with a real Leadvyne link.
-- Access ends at once on Disconnect, on removal from the team and after a password reset; otherwise
+- Access ends at once on Disconnect, on removal from the team and after a password reset or a new
+  password from User Management; otherwise
   after 90 days without use. Admin's "Log in as client" session can't connect Claude.
 - Limits: 120 calls a minute per connection. Logs hold the tool name, client and time, never what was asked.
 
-**Adding a tool:** add an entry to `TOOLS`, with `write:true` if it changes anything, and a test in
+**Adding a tool:** add an entry to `TOOLS`, with `write:true` if it changes anything and `pages` if it shows a
+dashboard page other than Leads, and a test in
 `mcp.test.js`. Use `x.api(...)` to call a route, and `whereValue()` around any text put in a `where`.

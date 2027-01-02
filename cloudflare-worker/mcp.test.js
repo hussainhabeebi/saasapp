@@ -11,6 +11,7 @@ import { chatsV2AfterInsert, chatsV2Ready } from './chats-v2.js';
 import { ldResetCaches } from './leads-d1.js';
 import { checkArgs, mcpStages, mcpTools, whereValue } from './mcp-server.js';
 import { mcpRedirectAllowed } from './mcp-oauth.js';
+import { sessionBeforeReset } from './direct-login.js';
 
 function d1(db){
   const prepare=(sql)=>{ let args=[]; const st={
@@ -61,6 +62,7 @@ before(async()=>{ env={DB:d1db, SESSION_SIGNING_KEY:'k'}; await call('/pm/tasks'
 const post=(path, body, headers={})=>call(path, {method:'POST', headers:{'Content-Type':'application/json', ...headers}, body:JSON.stringify(body)});
 const form=(path, body)=>call(path, {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:new URLSearchParams(body)});
 function session(cid, email, more={}){ const b=btoa(JSON.stringify({cid:String(cid), email, exp:Math.floor(Date.now()/1000)+3600, ...more})); return `${b}.${createHmac('sha256','k').update(b).digest('base64url')}`; }
+const SESSION_TTL=30*24*3600;   // SESSION_TTL_SECONDS in worker.js
 const verifier='v'.repeat(50), challenge=createHash('sha256').update(verifier).digest('base64url');
 async function begin(over={}){
   const reg=await (await post('/oauth/register', {client_name:'Claude', redirect_uris:[CALLBACK]})).json();
@@ -249,6 +251,37 @@ test('read-only lead access set in Team also holds here', async()=>{
   const anu=await connect(7, ANU);
   assert.match((await tool(anu, 'update_lead', {lead_id:1, name:'X'})).error, /read-only access/);
   assert.match((await tool(anu, 'create_lead', {name:'X', phone:'+919800000077'})).error, /read-only access/);
+});
+
+test('a page hidden from a teammate is hidden and refused in Claude too', async()=>{
+  const base={Id:7, client_name:'Acme', industry:'general', authentik_email:OWNER, team_emails:`${ANU},${RAVI}`};
+  await cmPut(env, {...base, team_permissions:JSON.stringify({[ANU]:{role:'custom', modules:['leads']}, [OWNER]:{modules:['leads']}})});
+  const anu=await connect(7, ANU), names=async t=>(await (await rpc(t, 'tools/list')).json()).result.tools.map(x=>x.name.slice(9));
+  assert.deepEqual((await names(anu)).sort(), ['add_note','create_lead','get_account','get_lead','search_leads','update_lead']);
+  for(const [n, a] of [['get_summary'],['list_chats'],['search_chats',{query:'hi'}],['get_chat',{lead_id:1}],['send_message',{lead_id:1, text:'x'}],['list_tasks'],['create_task',{title:'x'}],['list_meetings'],['schedule_meeting',{lead_id:1, start_at:'2030-01-05T10:00:00Z'}]])
+    assert.match((await tool(anu, n, a)).error, /no access to that part/, n);
+  const all=mcpTools(true).length;
+  assert.equal((await names(await connect(7, RAVI))).length, all, 'nothing hidden');
+  assert.equal((await names(await connect())).length, all, 'the owner is never limited');
+  // Changing it works at once on a connection that is already there.
+  await cmPut(env, {...base, team_permissions:JSON.stringify({[ANU]:{modules:['leads','tasks']}})}); _resetClientsMirror();
+  assert.equal((await tool(anu, 'list_tasks')).total, 0);
+});
+
+test('a new password ends the connection, and a browser from before it can\'t make one', async()=>{
+  const now=Math.floor(Date.now()/1000), t=await connect(7, ANU), boss=await connect();
+  const nc=globalThis.fetch;
+  Object.assign(env, {AUTHENTIK_BASE:'https://ak.test', AUTHENTIK_API_TOKEN:'x'});
+  globalThis.fetch=(url, init)=>String(url).startsWith('https://ak.test')?Promise.resolve(Response.json({results:[{pk:1, email:ANU}]})):nc(url, init);
+  const set=await post('/team/set-password', {email:ANU, password:'new-password-1'}, {Authorization:'Bearer '+session(7, OWNER)});
+  assert.equal(set.status, 200, await set.text());
+  assert.equal((await rpc(t, 'ping')).status, 401); assert.equal((await rpc(boss, 'ping')).status, 200);
+  assert.equal((await form('/oauth/token', {grant_type:'refresh_token', refresh_token:t.refresh_token, client_id:t.client_id})).status, 400);
+  await sessionBeforeReset(env, ANU, now);   // makes the table
+  db.prepare('INSERT INTO login_reset_codes (email, reset_at) VALUES (?,?)').run(ANU, now);
+  const b=await begin(), ask=iat=>post('/oauth/decision', {id:b.req, allow:true}, {Authorization:'Bearer '+session(7, ANU, {exp:iat+SESSION_TTL})});
+  assert.equal((await ask(now-60)).status, 401);
+  assert.equal((await ask(now+1)).status, 200);
 });
 
 test('travel: the Status Board stage, its history and Stage move together', async()=>{
