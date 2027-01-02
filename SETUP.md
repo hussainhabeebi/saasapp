@@ -10688,6 +10688,40 @@ order shows a 🛍 name for who took it. A teammate without full access still se
   (`GET /ecom/orders/index`), at most every 15 minutes.
 - Search stays inside the filters that are on, and finds a number pasted with spaces, +91 or a leading 0.
 
+## 🌶️ FMCG / Food & Beverages: WhatsApp order flow and dashboard (`fmcg.html`)
+
+Two separate things: the **dashboard skin** (`custom_dashboard` = `fmcg`) and the **order flow**, which
+stays off until it is switched on in the skin under **Order flow settings**. The account needs the Ecom
+module, Bot Auto-Reply on, and products with a price and stock. Put the size in the product name
+("Biriyani Masala 200g") or in the size field: products with the same name become one product with sizes.
+
+**To start a store**
+1. Edit client → Custom dashboard → FMCG / Food & Beverages.
+2. Order flow settings: upload the payment QR, UPI ID, shipping, Google review link, delivery information.
+3. Templates → **Create for me** for "Did you receive it?", wait for WhatsApp's approval, choose it.
+4. Switch on "The bot takes orders on WhatsApp".
+5. Optional, recommended: "Read customer photos with AI" for the client, so the amount and reference on
+   payment screenshots are read. Without it a screenshot is accepted and marked to check.
+
+**The flow:** product → size → packs → one add-on → name, address, pincode → summary → Confirm → order on
+the Orders page, stock down, payment QR. A typed message ("2 biriyani 200g") fills several steps; a full
+order form (chat or website) goes straight to the QR. Totals are worked out in code, never by AI.
+
+**Stages** (`FM_STAGES`), set on the lead by themselves: `new` → `order_placed` → `payment_done`
+(screenshot or reference) → `shipped` (staff send courier/tracking in the chat, or the Mark shipped
+button) → `delivered` (the customer confirms; asked after 7 days) → `review_requested`.
+
+**Silence:** a question the store's facts do not answer gets no reply and is listed under "Needs your
+team". Complaints, refunds, dealership, bulk orders and ingredient questions hand the chat over. One
+reminder after 1 hour, never a second. While the flow is on, classic follow-ups are skipped; leave
+Follow-up V3 off for the account, as it is not.
+
+**On phones:** the Orders tab is one stage at a time (starts on "To do"; tap or swipe), an open chat takes
+the whole screen with its order's next step above it, and Back closes the window or chat first.
+
+**Files:** `ecom-fmcg.js` (decisions, no I/O), `ecom-fmcg-store.js` (D1, routes `/fmcg/*`, minute cron),
+`FMCG_DEPS` in `worker.js`, `migrations/0169_ecom_fmcg.sql` (also created on first use), `frontend/fmcg.*`.
+
 ## 🧹 Cleaning management (`cleaning.html`, `cleaning-staff.html`)
 
 For cleaning companies: what staff log becomes the bill. Two ways to use it, on the same data:

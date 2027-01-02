@@ -155,13 +155,24 @@ async function submitOrder(){
       <div class="card success">
         <div class="ic">✅</div>
         <h2>Order placed!</h2>
-        <p>${escHtml(bizInfo.client_name||'The business')} has received your order and will be in touch shortly.</p>
+        ${data.payment?payBox(data.payment):`<p>${escHtml(bizInfo.client_name||'The business')} has received your order and will be in touch shortly.</p>`}
       </div>`;
   }catch(e){
     msg.textContent = 'Error: ' + e.message;
     msg.className = 'msg err';
     btn.disabled = false;
   }
+}
+
+// Stores on the FMCG order flow: what to pay and the payment QR, right after the order.
+function payBox(p){
+  const amount = (p.currency==='INR'?'₹':escHtml(p.currency||'')+' ') + Number(p.total||0).toLocaleString('en-IN');
+  const upi = p.upi_id && p.currency==='INR' ? 'upi://pay?'+new URLSearchParams({pa:p.upi_id, pn:p.upi_name||'', am:String(p.total), cu:'INR', tn:p.order_no||''}).toString().replace(/\+/g,'%20') : '';
+  return `<p>Order <b>${escHtml(p.order_no||'')}</b> · pay <b>${amount}</b> to confirm it.</p>
+    ${p.qr?`<img src="${escHtml(WORKER_BASE+p.qr)}" alt="Payment QR" style="display:block;width:min(260px,100%);margin:14px auto;border-radius:12px">`:''}
+    ${p.upi_id?`<p>UPI ID: <b>${escHtml(p.upi_id)}</b></p>`:''}
+    ${upi?`<p style="margin:12px 0"><a class="btn" href="${escHtml(upi)}" style="display:inline-block;text-decoration:none">Pay with a UPI app</a></p>`:''}
+    <p>${p.sent?'We sent these details on WhatsApp too. ':''}After paying, send the screenshot to us on WhatsApp.</p>`;
 }
 
 async function load(){
