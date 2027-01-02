@@ -10546,6 +10546,12 @@ account: Leadvyne Admin → Edit client → **Custom dashboard → Travel Agency
   A refund, PNR or visa-status question never gets a product list or a new flight search. Chit-chat, partner
   chats and chats with the team stay silent. While on, it replaces the "chat with your assigned
   staff" link and the "How can we help you?" question. Off: as before.
+- **Airindia — finding the answer**: the AI gets the start of the bot prompt plus the parts of the prompt, the
+  full knowledge base (text, saved Q&A and summary — not only the ~1,900-character summary) and the catalogue
+  that fit the question (`airPickText` / `airClosestItems` in `airindia-intel.js`), and the closest listed items
+  with all their details. Voice notes are answered like typed messages; listed item names help the transcription.
+  Several questions in one message get one line each (four at most); what can't be answered is told to the
+  customer and noted for the team. A voice note nobody could transcribe gets "Our team will listen" and the options.
 - **Its own pages** (`travel-skin.js`): Dashboard (enquiries, trips, balance to collect, what the bot
   did in the last 7 days, questions it skipped), Enquiries, Follow-ups.
 - **Enquiries** use the Status Board's statuses (`TravelStatus` + `Stage`, renamed or added stages

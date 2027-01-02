@@ -227,7 +227,7 @@ describe('voice notes', ()=>{
       for(const x of ['blue elephants sing loudly','the moon is made of cheese','blue elephants sing loudly'])assert.ok((await h.say(x,'voice')).turn,x);
     }finally{h.done();}
   });
-  test('still silent: the team has the chat, a teammate just wrote, another account', async()=>{
+  test('still silent: the team has the chat, a teammate just wrote, another account with options off', async()=>{
     let h=await harness({lead:{Stage:'human_handover',Handover:'Yes'}});
     try{ assert.ok((await h.say(FAILED,'voice')).silent); }finally{h.done();}
     h=await harness();
@@ -236,6 +236,8 @@ describe('voice notes', ()=>{
       assert.ok((await h.say(FAILED,'voice')).silent);
     }finally{h.done();}
     h=await harness({name:'ABC Travels'});
+    try{ assert.match((await h.say(FAILED,'voice')).turn.text,/Our team will listen/,'other accounts: their own reply (airindia-intel.js)'); }finally{h.done();}
+    h=await harness({name:'ABC Travels'});h.c.lt_airindia_smart_options=false;
     try{ assert.equal((await h.say(FAILED,'voice')).reason,'unreadable'); }finally{h.done();}
   });
   test('Sarvam and Gemini both fail → Workers AI listens, for this account only', async()=>{
