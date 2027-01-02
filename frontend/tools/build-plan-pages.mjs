@@ -316,7 +316,7 @@ ${p.extra ? `    <h2 style="margin-top:72px">${p.extra[0]}</h2>
 `;
 
 for (const p of PLANS) writeFileSync(path.join(OUT, p.slug + '.html'), page(p));
-const urls = ['/', ...PLANS.map(p => '/' + p.slug), '/about.html', '/privacy.html', '/terms.html', '/refund-policy.html'];
+const urls = ['/', ...PLANS.map(p => '/' + p.slug), '/about.html', '/claude-connector.html', '/privacy.html', '/terms.html', '/refund-policy.html'];
 writeFileSync(path.join(OUT, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urls.map(u => `  <url><loc>${SITE}${u}</loc></url>`).join('\n')}

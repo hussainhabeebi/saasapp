@@ -284,8 +284,13 @@ test('chats: list, read, note, resolve, send; nothing to another teammate\'s or 
   assert.equal(r.sent, true, JSON.stringify(r)); assert.equal(out().length, 1); assert.match(out()[0].url, /conversations\/55\/messages/);
   assert.equal((await tool(anu, 'add_note', {lead_id:1, text:'Call back Monday'})).ok, true);
   assert.match(JSON.stringify((await tool(anu, 'get_lead', {lead_id:1})).team_notes), /Call back Monday/);
-  assert.equal((await tool(anu, 'update_chat', {lead_id:1, action:'resolve'})).chat?.status, 'resolved');
-  assert.match((await tool(anu, 'update_chat', {lead_id:1, action:'snooze'})).error, /until/);
+  assert.equal((await tool(anu, 'set_chat_status', {lead_id:1, status:'resolved'})).chat?.status, 'resolved');
+  assert.match((await tool(anu, 'set_chat_status', {lead_id:1, status:'snoozed'})).error, /until/);
+  assert.match(JSON.stringify((await tool(anu, 'label_chat', {lead_id:1, add:['vip']})).chat.labels), /vip/);
+  assert.doesNotMatch(JSON.stringify((await tool(anu, 'label_chat', {lead_id:1, remove:['vip']})).chat.labels||''), /vip/);
+  assert.equal((await tool(anu, 'set_chat_handler', {lead_id:1, handler:'human'})).chat.handled_by, 'human');
+  assert.equal((await tool(boss, 'assign_chat', {lead_id:1, email:RAVI})).chat.assigned_to, RAVI);
+  assert.ok((await tool(anu, 'assign_chat', {lead_id:1, email:ANU})).error, 'no longer hers');
 });
 
 test('tasks and meetings', async()=>{
@@ -312,6 +317,7 @@ test('tool list: described, named, and its checks', ()=>{
   assert.equal(new Set(all.map(t=>t.name)).size, all.length);
   for(const t of all){
     assert.match(t.name, /^leadvyne_[a-z_]{3,50}$/); assert.ok(t.description.length>20);
+    assert.ok(t.title&&t.annotations.readOnlyHint!==t.annotations.destructiveHint, t.name);
     for(const k of t.inputSchema.required||[]) assert.ok(t.inputSchema.properties[k], t.name+'.'+k);
   }
   const s={properties:{a:{type:'integer', minimum:1, maximum:5, default:2}, b:{type:'string', enum:['x']}}, required:['b']};

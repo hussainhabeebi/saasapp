@@ -10771,6 +10771,8 @@ if they allow it, change them.
 - **Claude Code:** `claude mcp add --transport http leadvyne https://leadvyne-api-proxy.leadvyne.workers.dev/mcp`, then `/mcp` to sign in.
 - **In Leadvyne:** Settings → Integrations → Claude shows the address, who has connected, and Disconnect.
 
+**Help page:** `frontend/claude-connector.html`. **Claude's public directory:** texts and steps in `docs/claude-directory-listing.md`.
+
 **Setup:** none. No new secret: tokens are signed with `SESSION_SIGNING_KEY`. The two tables
 (`migrations/0171_mcp_connect.sql`) are also made on first use. `APP_BASE_URL` decides where the consent
 page opens. Changing `SESSION_SIGNING_KEY` disconnects everybody.

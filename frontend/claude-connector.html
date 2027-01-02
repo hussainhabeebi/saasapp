@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Use Leadvyne in Claude · Leadvyne</title>
+<meta name="description" content="Connect your Leadvyne CRM to Claude: setup, example questions, what Claude can see and change, and how to fix common problems.">
+<link rel="icon" type="image/webp" href="http://aiingo.com/wp-content/uploads/2026/01/cropped-Aiingo-1.png.webp">
+<link rel="manifest" href="site-manifest.json">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="theme-color" content="#0D9C93">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --green:#0D9C93; --green-light:#2DD4BF; --dark:#081C30; --dark2:#0F2C4C;
+  --ink:#0F1F1A; --muted:#5B6B65; --bg:#F0F5F2; --line:#D7E0DC;
+  --disp:"Space Grotesk",system-ui,sans-serif; --body:"Inter",system-ui,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased}
+nav{position:sticky;top:0;z-index:100;padding:16px 24px;display:flex;align-items:center;justify-content:space-between;background:var(--dark);border-bottom:1px solid rgba(255,255,255,.07)}
+.brand{font-family:var(--disp);font-weight:800;font-size:20px;color:#fff;text-decoration:none;letter-spacing:-.02em}
+.brand span{color:#3DD9C8}
+nav a.back{font-size:13px;font-weight:600;color:rgba(255,255,255,.65);text-decoration:none}
+main{max-width:760px;margin:0 auto;padding:56px 24px 80px}
+h1{font-family:var(--disp);font-weight:800;font-size:clamp(28px,4vw,40px);letter-spacing:-.02em;margin-bottom:8px}
+.updated{color:var(--muted);font-size:13px;margin-bottom:40px}
+h2{font-family:var(--disp);font-weight:700;font-size:20px;margin:36px 0 12px}
+p,li{font-size:15px;line-height:1.75;color:#2C3B36}
+p+p{margin-top:12px}
+ul{margin:12px 0 0 20px}
+li+li{margin-top:6px}
+ol{margin:12px 0 0 20px}
+code{background:#fff;border:1px solid var(--line);border-radius:6px;padding:2px 6px;font-size:13.5px;overflow-wrap:anywhere}
+h3{font-family:var(--disp);font-size:16px;margin:20px 0 4px}
+main a{color:#0A7F78}
+footer{background:var(--dark);padding:32px 24px;text-align:center}
+footer p{font-size:13px;color:rgba(255,255,255,.4)}
+footer a{color:rgba(255,255,255,.6);text-decoration:none;margin:0 8px}
+</style>
+</head>
+<body>
+
+<nav>
+  <a class="brand" href="index.html">Leadvyne<span>.</span></a>
+  <a class="back" href="index.html">← Back to home</a>
+</nav>
+
+<main>
+  <h1>Use Leadvyne in Claude</h1>
+  <p class="updated">Last updated: January 2, 2027</p>
+
+  <p>Connect your Leadvyne account to Claude and ask about your leads, WhatsApp and Instagram chats, meetings and tasks in plain words. If you allow it, Claude can also update them for you.</p>
+
+  <h2>What you need</h2>
+  <ul>
+    <li>A Leadvyne account. Each teammate connects with their own login.</li>
+    <li>A Claude account that can add custom connectors. On a Claude Team or Enterprise plan, the Claude owner adds Leadvyne first, then each person connects.</li>
+  </ul>
+
+  <h2>Connect</h2>
+  <ol>
+    <li>In Claude, open Settings → Connectors → Add custom connector.</li>
+    <li>Paste this address: <code>https://leadvyne-api-proxy.leadvyne.workers.dev/mcp</code></li>
+    <li>Press Connect and sign in to Leadvyne.</li>
+    <li>Choose <strong>View only</strong> or <strong>View and make changes</strong>, then press Allow.</li>
+  </ol>
+  <p>In Claude Code, run <code>claude mcp add --transport http leadvyne https://leadvyne-api-proxy.leadvyne.workers.dev/mcp</code>, then type <code>/mcp</code> to sign in.</p>
+
+  <h2>Things to ask</h2>
+  <ul>
+    <li>"How many leads came in this month, and which source brings the most?"</li>
+    <li>"Which customers have been waiting longest for a reply?"</li>
+    <li>"Summarise my chat with Asha and suggest a reply."</li>
+    <li>"Show my hot leads with no follow-up date."</li>
+    <li>"Mark Ravi's lead as won, and add a task to send the invoice on Friday." <em>(needs View and make changes)</em></li>
+  </ul>
+
+  <h2>What Claude can see and change</h2>
+  <p>Claude sees what you see in Leadvyne, and nothing more. If your admin limits your leads or channels, the same limits apply in Claude.</p>
+  <h3>View only</h3>
+  <p>Home numbers, leads, chats, meetings, tasks, and the names and emails of your team.</p>
+  <h3>View and make changes</h3>
+  <p>All of that, plus: add and edit leads, add team notes, set a chat's status, labels and owner, switch between bot and person, schedule meetings, add and edit tasks, and reply to customers on WhatsApp or Instagram. Claude can't delete anything.</p>
+  <p>A reply goes to your customer straight away and can't be taken back, so read it before you approve it. AI can make mistakes: check anything important, such as health, legal, insurance or money matters, before a customer relies on it.</p>
+
+  <h2>Disconnect</h2>
+  <p>In Leadvyne, open Settings → Integrations → Claude and press Disconnect. Access also ends when you leave the team, reset your password, or don't use it for 90 days.</p>
+
+  <h2>Fix a problem</h2>
+  <h3>"Couldn't find an MCP server at this URL"</h3>
+  <p>Check that you pasted the whole address, including <code>/mcp</code> at the end.</p>
+  <h3>"This request has run out"</h3>
+  <p>The sign-in page waits 15 minutes. Go back to Claude and press Connect again.</p>
+  <h3>Claude says the connection can only view</h3>
+  <p>Disconnect Leadvyne in Claude, connect it again, and choose View and make changes.</p>
+  <h3>A lead or chat is missing</h3>
+  <p>It may belong to a teammate. Check whether you can open it in Leadvyne with the same login.</p>
+  <h3>A WhatsApp reply is refused after 24 hours</h3>
+  <p>WhatsApp allows free text only within 24 hours of the customer's last message. After that, send an approved template from Leadvyne.</p>
+  <h3>Claude asks you to connect again</h3>
+  <p>Your password may have been reset, or the connection wasn't used for 90 days. Connect again.</p>
+
+  <h2>Privacy and help</h2>
+  <p>See <a href="privacy.html#claude">what is shared when you connect Claude</a>. For help, write to <a href="mailto:info@aiingo.com">info@aiingo.com</a>.</p>
+</main>
+
+<footer>
+  <p>© 2026 Leadvyne · Powered by <a href="https://aiingo.com" target="_blank" rel="noopener">Aiingo</a></p>
+</footer>
+
+<script>if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(()=>{});}</script>
+</body>
+</html>
