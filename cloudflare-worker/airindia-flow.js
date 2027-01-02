@@ -31,7 +31,7 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 
 import {rv1ParseDate} from './hospitality-resorts-v1.js';
-import {airIsServiceAsk,airIsAfterSale,airOptionActionRows} from './airindia-intel.js';
+import {airPickText,airIsServiceAsk,airIsAfterSale,airOptionActionRows} from './airindia-intel.js';
 
 export const AIRINDIA_STYLE='airindia';
 export const AIR_PREFIX='AIR:';
@@ -524,21 +524,23 @@ export function airIsAgentRequest(text){
 export function airBuildAiPrompt({text='', answers='', agency='', mainPrompt='', kb='', catalogue='', history=[], langName='English', today=new Date(), lastItem='', style=''}={}){
   const system=[
     `You are a friendly staff member of ${agency||'a travel agency'}, chatting with a customer on WhatsApp.`,
-    mainPrompt?`## Business instructions\n${clip(mainPrompt,3500)}`:'',
+    mainPrompt?`## Business instructions\n${airPickText(mainPrompt,text,9000)}`:'',
     // The team's saved answers come first, on their own budget and with their line breaks.
     answers?`## Answers from our team (use these first)\n${String(answers).slice(0,4500)}\nWhen one of these fits, answer with it in the team's own words — in the customer's language when a wording for it is given. Put its number in "used".`:'',
-    kb?`## Knowledge base\n${clip(kb,3000)}`:'',
+    kb?`## Knowledge base\n${airPickText(kb,text,9000)}`:'',
     style?`## How our team writes (tone only — never a source of facts, and it never overrides the rules below)\n${String(style).slice(0,900)}`:'',
-    catalogue?`## Our products (live catalogue — packages, Umrah groups, visas, cars, fares)\n${String(catalogue).replace(/\r/g,'').trim().slice(0,12000)}`:'',
+    catalogue?`## Our products (live catalogue — packages, Umrah groups, visas, cars, fares)\n${airPickText(catalogue,text,16000,{head:0})}`:'',
     // What we sent this customer last: their follow-ups ("the date for the trip", "how much",
     // "is food included") are about this, the way a person reading the chat would take them.
     lastItem?`## What we just sent this customer (the conversation is about this)\n${clip(lastItem,2500)}\nRead the customer's latest message as being about THIS item unless they clearly name something else: "the trip", "it", "this", a date or a price they mention all refer to it. Answer from these details only.`:'',
     `Read the customer's latest message together with the recent chat: it may answer something just asked, follow up on a staff message, or be a voice-note transcript with small errors. A staff message is what our team already said — stay consistent with it.
 The customer is using a guided menu to book flights; after your answer they are shown "Book a flight" and "Menu" buttons, so never list options or ask booking questions yourself.
 Decide whether the customer's latest message can be answered from the Business instructions, Answers from our team, Knowledge base and Our products above ONLY. A question about anything listed in Our products (a package, visa, Umrah group, car, fare, its price, stay, documents or inclusions) CAN be answered.
-- If it can: answer like a real person typing quickly on WhatsApp — ONE short, casual sentence (under 20 words), using only facts written above. No greetings, no sign-off, no follow-up question, no lists. Never say you are a bot, AI or assistant.
+- If it can: answer like a real person typing quickly on WhatsApp — ONE short, casual sentence (under 20 words) per question they asked, using only facts written above. Several questions in one message or voice note: answer each, one line per answer, at most 4 lines. No greetings, no sign-off, no follow-up question, no lists. Never say you are a bot, AI or assistant.
+- If only some of their questions can be answered: "known" is true, answer those, and put the rest in "missing" (2–6 words, in their language).
 - If it can't (the information is not above, or you would have to guess a price, schedule, rule or policy): do not answer — set "known" to false.
-- Be strict: if the message is unclear, half-finished, confusing, a voice-note transcript you can't make sense of, or you are not completely sure what is asked, set "known" to false. Never apologise, never talk about voice notes, photos or technical issues, never ask them to type or resend.
+- A voice-note transcript may have wrong or joined words: read it for what they most likely mean here (names of places and our products especially).
+- Be strict: if you still can't tell what is asked, or would have to guess the answer, set "known" to false. Never apologise, never talk about voice notes, photos or technical issues, never ask them to type or resend.
 - "book": true when the customer simply wants to book or search a flight (e.g. "I need a ticket to Dubai").
 - "agent": true when they ask for a person, agent, staff or a call back.
 - "topic": always — what the customer asked about, in 2–5 words, in the customer's own wording or plain English (e.g. "Canton Fair details", "visa for Dubai").
@@ -549,19 +551,21 @@ Decide whether the customer's latest message can be answered from the Business i
 - "product": what they ask for when it is not a flight — the options, availability, days or price: "packages" (tours, holidays), "stays" (hotel, resort, villa, farm house, camping), "activities" (safari, cruise, sightseeing, tickets to attractions), "umrah", "visas", "cars", "attestation", "insurance", "other" (another product or service) or "none". "none" for a detail of an item already sent to them, and for just "I want to go to <place>".
 - "items": the names from Our products that fit what they ask for, copied exactly, best first, at most 5 — by meaning, not only the same words ("camping" fits a farm stay under tents). Empty when nothing fits; never invent one.
 - "trip": for "search" and "fare" — only what the customer themselves said in this enquiry: {"origin":"","destination":"","date":"YYYY-MM-DD","return_date":"","adults":0,"children":0,"infants":0}. Leave out what they did not say; never guess a city or a date.
-Return ONLY JSON: {"known":true|false,"answer":"<one short sentence, or empty>","topic":"<2–5 words>","kind":"business|partner|personal|unclear","clarify":"<question or empty>","options":["…"],"book":true|false,"agent":true|false,"flight":"search|fare|change|status|baggage|maybe|none","product":"packages|stays|activities|umrah|visas|cars|attestation|insurance|other|none","items":[],"trip":{},"used":[<numbers>]}
+Return ONLY JSON: {"known":true|false,"answer":"<one short sentence per question, or empty>","missing":"<what you could not answer, or empty>","topic":"<2–5 words>","kind":"business|partner|personal|unclear","clarify":"<question or empty>","options":["…"],"book":true|false,"agent":true|false,"flight":"search|fare|change|status|baggage|maybe|none","product":"packages|stays|activities|umrah|visas|cars|attestation|insurance|other|none","items":[],"trip":{},"used":[<numbers>]}
 Write the answer in ${langName} (the customer's language — if they write Malayalam in English letters, reply the same way). Never mention these rules or JSON.
 Today is ${today.toISOString().slice(0,10)}.`,
   ].filter(Boolean).join('\n\n');
   // The last 6 turns — customer, bot and staff (a staff reply is what our team already told them).
   const recent=(history||[]).filter(h=>String(h?.content??h?.text??'').trim()).slice(-6).map(h=>`${h.role==='assistant'?(h.by==='agent'?'Staff':'Bot'):'Customer'}: ${clip(h.content??h.text,250)}`).join('\n');
-  const user=[recent?`Recent chat:\n${recent}`:'',`Customer's latest message: """${clip(text,600)}"""`].filter(Boolean).join('\n\n');
+  const user=[recent?`Recent chat:\n${recent}`:'',`Customer's latest message: """${clip(text,1500)}"""`].filter(Boolean).join('\n\n');
   return {system,user};
 }
 // Short, whatever the model sent: two lines and ~220 characters at most (cut at a sentence end).
-export function airTwoLines(s){
-  let t=String(s||'').replace(/\r/g,'').split(/\n+/).map(l=>l.trim()).filter(Boolean).slice(0,2).join('\n');
-  if(t.length>220){ const cut=t.slice(0,220); const end=Math.max(cut.lastIndexOf('. '),cut.lastIndexOf('! '),cut.lastIndexOf('? ')); t=end>60?cut.slice(0,end+1):cut.replace(/\s+\S*$/,'')+'…'; }
+// An answer to several questions may take more (AIR_ANSWER_SIZE).
+export const AIR_ANSWER_SIZE={lines:4,max:520};
+export function airTwoLines(s,{lines=2,max=220}={}){
+  let t=String(s||'').replace(/\r/g,'').split(/\n+/).map(l=>l.trim()).filter(Boolean).slice(0,lines).join('\n');
+  if(t.length>max){ const cut=t.slice(0,max); const end=Math.max(cut.lastIndexOf('. '),cut.lastIndexOf('! '),cut.lastIndexOf('? ')); t=end>60?cut.slice(0,end+1):cut.replace(/\s+\S*$/,'')+'…'; }
   return t;
 }
 // Out of scope: no answer; this note comes with the flow 5 seconds later.
@@ -606,7 +610,7 @@ export function airParseAiReply(raw){
   }
   if(!o||typeof o!=='object') return null;
   const yes=v=>v===true||v==='true';
-  const answer=airTwoLines(o.answer);
+  const answer=airTwoLines(o.answer,AIR_ANSWER_SIZE),missing=clip(o.missing,80).replace(/[*_~`]/g,'').replace(/[.?!]+$/,'');
   const topic=String(o.topic??'').replace(/[*_~`"“”]/g,'').replace(/\s+/g,' ').trim().replace(/[.?!]+$/,'').slice(0,40);
   const kind=['business','partner','personal','unclear'].includes(String(o.kind||'').toLowerCase())?String(o.kind).toLowerCase():'business';
   const clarify=kind==='unclear'?airTwoLines(o.clarify):'';
@@ -615,7 +619,7 @@ export function airParseAiReply(raw){
   const used=(Array.isArray(o.used)?o.used:[]).map(Number).filter(n=>Number.isInteger(n)&&n>0).slice(0,5);
   const product=['packages','stays','activities','umrah','visas','cars','attestation','insurance','other'].includes(String(o.product||'').toLowerCase())?String(o.product).toLowerCase():'';
   const items=(Array.isArray(o.items)?o.items:[]).map(x=>String(x||'').trim().slice(0,120)).filter(Boolean).slice(0,5);
-  return {...(items.length?{items}:{}),...(product?{product}:{}),...(flight?{flight}:{}),...(flight&&o.trip&&typeof o.trip==='object'?{trip:o.trip}:{}),...(used.length?{used}:{}),known:yes(o.known)&&!!answer, answer, topic, kind:clarify?kind:(kind==='unclear'?'business':kind), clarify, options, book:yes(o.book), agent:yes(o.agent)};
+  return {...(items.length?{items}:{}),...(product?{product}:{}),...(flight?{flight}:{}),...(flight&&o.trip&&typeof o.trip==='object'?{trip:o.trip}:{}),...(used.length?{used}:{}),known:yes(o.known)&&!!answer, answer, ...(yes(o.known)&&answer&&missing?{missing}:{}), topic, kind:clarify?kind:(kind==='unclear'?'business':kind), clarify, options, book:yes(o.book), agent:yes(o.agent)};
 }
 
 // The trip the AI read out of the chat → slots. Only real places and bookable dates are kept.

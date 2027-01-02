@@ -65,8 +65,8 @@ describe('decisions', ()=>{
     assert.equal(airSameQuestion('',''), false);
     assert.equal(airTapValue('📋 Main menu'), 'AIR:menu');
   });
-  test('AI replies: two lines at most, unknown when empty', ()=>{
-    assert.deepEqual(airParseAiReply('{"known":true,"answer":"Line 1\\nLine 2\\nLine 3","book":false,"agent":false}'), {known:true,answer:'Line 1\nLine 2',topic:'',kind:'business',clarify:'',options:[],book:false,agent:false});
+  test('AI replies: a few short lines at most, unknown when empty', ()=>{
+    assert.deepEqual(airParseAiReply('{"known":true,"answer":"Line 1\\nLine 2\\nLine 3","book":false,"agent":false}'), {known:true,answer:'Line 1\nLine 2\nLine 3',topic:'',kind:'business',clarify:'',options:[],book:false,agent:false});
     const unclear=airParseAiReply('{"known":false,"answer":"","kind":"unclear","clarify":"Is this about a trip you\'re planning? 🙂","options":["Yes, a trip","Visa","Something else","Too many"]}');
     assert.equal(unclear.kind,'unclear');
     assert.deepEqual(unclear.options,['Yes, a trip','Visa','Something else']);
@@ -77,6 +77,7 @@ describe('decisions', ()=>{
     assert.equal(airParseAiReply('{"known":false,"answer":"x"}').known, false);
     assert.equal(airParseAiReply('nope'), null);
     assert.equal(airTwoLines('a\n\nb\nc'), 'a\nb');
+    assert.equal(airParseAiReply('{"known":true,"answer":"1\\n2\\n3\\n4\\n5"}').answer, '1\n2\n3\n4', 'several questions: one line each, four at most');
     assert.ok(airTwoLines('Economy fares include 30 kg checked baggage and 7 kg cabin baggage on all routes. '.repeat(5)).length<=221, 'kept short');
     const p=airBuildAiPrompt({text:'baggage?',agency:'ABC',kb:'Economy: 30 kg checked baggage.',today:TODAY});
     assert.match(p.system, /Economy: 30 kg/);

@@ -3,9 +3,9 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { engineHandleAirIndia } from './worker.js';
+import { airFullKb, engineHandleAirIndia, engineResolveUserText } from './worker.js';
 import { airDecide } from './airindia-flow.js';
-import { airIntentOf, airIsAfterSale, airIntelParse, airIntelRows, airOptionPick, airOptionsText, airOptionsWaiting, AIR_OPTIONS_MAX, AIR_OPTIONS_WAIT_MS } from './airindia-intel.js';
+import { airPickText, airClosestItems, airIntentOf, airIsAfterSale, airIntelParse, airIntelRows, airOptionPick, airOptionsText, airOptionsWaiting, AIR_OPTIONS_MAX, AIR_OPTIONS_WAIT_MS } from './airindia-intel.js';
 
 describe('rules', ()=>{
   test('the enquiry is named, in the ways customers write it', ()=>{
@@ -101,7 +101,7 @@ function chat({client={},answer=()=>null,intel=null,packages=[{Id:3,client_id:'7
     return new Response('{}',{status:404});
   };
   h.done=()=>{globalThis.fetch=real;};
-  h.say=async t=>{const r=await engineHandleAirIndia(env,c,7,{convId:'88',stage:'new',qualAnswers:{}},PHONE,'',t,'text');if(r?.turn?.deliver)await r.turn.deliver();return r;};
+  h.say=async (t,type='text')=>{const r=await engineHandleAirIndia(env,c,7,{convId:'88',stage:'new',qualAnswers:{}},PHONE,'',t,type);if(r?.turn?.deliver)await r.turn.deliver();return r;};
   h.st=()=>JSON.parse(db.prepare('SELECT state_json FROM lt_airindia_state').get()?.state_json||'{}');
   h.rows=()=>h.st().opts.rows.map(r=>r.value);
   return h;
@@ -190,4 +190,102 @@ describe('chat', ()=>{
     const off=chat({intel:LOUNGE,client:{lt_airindia_smart_options:false}});
     try{await off.say('menu');assert.deepEqual(await off.say('Is lounge there for us?'),{silent:true,reason:'not-in-scope'});assert.ok(!off.calls.includes('intel'));}finally{off.done();}
   });
+});
+
+describe('finding the right part of what is saved', ()=>{
+  const filler=(k,n)=>Array.from({length:n},(_,i)=>`${k} paragraph ${i} about our team, our values and our story in the city.`).join('\n');
+  test('a long prompt: the start stays, and the part about the question is found wherever it is', ()=>{
+    const long=`You are Asha from ABC Travels.\n${filler('Intro',300)}\n## Luggage rules\nEconomy fares include 30 kg checked bags.\n${filler('Outro',300)}`;
+    for(const q of ['how many kg can I carry?','ലഗേജ് എത്ര കൊണ്ടുപോകാം','baggage?']){
+      const t=airPickText(long,q,4000);
+      assert.ok(t.length<=4000);
+      assert.match(t,/^You are Asha/);
+      assert.match(t,/## Luggage rules\nEconomy fares include 30 kg/,q);
+    }
+    assert.equal(airPickText('short','x',100),'short');
+  });
+  test('a question and the answer on the next line stay together', ()=>{
+    const t=airPickText(`${filler('A',100)}\nQ: Do you have a lounge at Kochi?\nA: Yes, AED 90 for three hours.\n${filler('B',100)}`,'lounge in kochi?',1500);
+    assert.match(t,/A: Yes, AED 90/);
+  });
+  test('the closest items, by name first', ()=>{
+    const rows=[{title:'Dubai City Tour',detail:'Burj Khalifa'},{title:'Kalba Farm Stay',detail:'bbq'},{title:'Musandam Dhow Cruise',detail:'boat with lunch'}];
+    assert.equal(airClosestItems(rows,'is lunch there in musandam trip?')[0].title,'Musandam Dhow Cruise');
+    assert.deepEqual(airClosestItems(rows,'hello there'),[]);
+  });
+  test('everything saved as knowledge is read, not only the short summary', ()=>{
+    const k=airFullKb({kb_summary:'## LINKS\n- https://a.test',kb_text:'Full text',kb_entries:'[{"question":"Lounge?","answer":"AED 90"}]'});
+    assert.match(k,/a\.test[\s\S]*Q: Lounge\? A: AED 90[\s\S]*Full text/);
+    assert.equal(airFullKb({kb_summary:'same',kb_text:'same',kb_entries:'bad'}),'same');
+  });
+});
+
+describe('voice notes and several questions', ()=>{
+  const UNREAD="(SYSTEM NOTE — NOT THE CUSTOMER'S WORDS: the customer sent a voice note but transcription failed.)";
+  test('a transcript reaches the AI with the right knowledge, far down a long knowledge base', async()=>{
+    let body='';
+    const h=chat({client:{kb_summary:'We sell trips.',kb_text:'General line about us.\n'.repeat(1500)+'Airport lounge at Kochi: AED 90 for three hours.'},answer:()=>'The Kochi lounge is AED 90.'});
+    const f=globalThis.fetch;globalThis.fetch=(u,o)=>{if(String(u).includes('generativelanguage'))body=String(o.body);return f(u,o);};
+    try{
+      const r=await h.say('chetta kochi airport lounge inu ethra aakum','voice');
+      assert.equal(r.turn.text,'The Kochi lounge is AED 90.');
+      assert.match(body,/AED 90 for three hours/);
+    }finally{globalThis.fetch=f;h.done();}
+  });
+  test('one that cannot be heard: a reply with options and a team note, once; an option still works', async()=>{
+    const h=chat();
+    try{
+      const r=await h.say(UNREAD,'voice');
+      assert.match(r.turn.text,/Our team will listen/);
+      assert.equal(h.meta.length,1);
+      assert.ok(h.notes.some(n=>/could not be transcribed/.test(n)));
+      assert.equal(h.calls.length,0,'no AI guess about audio nobody heard');
+      assert.ok(h.rows().includes('AIR:cat:packages'),h.rows().join());
+      assert.equal((await h.say(UNREAD,'voice')).silent,true,'not twice');
+      assert.ok((await h.say('AIR:cat:packages')).turn);
+    }finally{h.done();}
+  });
+  test('two questions, one answered: the answer, and the rest goes to the team', async()=>{
+    const h=chat({answer:()=>({known:true,answer:'Visa is AED 350.\nIt takes 3 days.',missing:'lounge price'})});
+    try{
+      const r=await h.say('visa price, how long, and lounge price?','voice');
+      assert.match(r.turn.text,/^Visa is AED 350\.\nIt takes 3 days\.\n/);
+      assert.match(r.turn.text,/lounge price/);
+      assert.ok(h.notes.some(n=>/please reply about \*lounge price\*/.test(n)));
+    }finally{h.done();}
+  });
+  test('while options wait, a question understood on the second look is still answered', async()=>{
+    const h=chat({answer:q=>q==='What is the child fare?'?'Kids under 2 pay 10%.':null,intel:LOUNGE});
+    try{
+      await h.say('is there a lounge at the airport?');
+      h.intel={question:'What is the child fare?',clear:true,topic:'child fare',kind:'business',intent:'flight',options:[]};
+      assert.equal((await h.say('chinna pasanga ku evlo?','voice')).turn?.text,'Kids under 2 pay 10%.');
+    }finally{h.done();}
+  });
+  test('the AI down: the item they named is among the options', async()=>{
+    const h=chat({answer:()=>'down',intel:'down'});
+    try{
+      const r=await h.say('is bbq allowed at the kalba place for 20 people?');
+      // Opened straight away, or one tap away — never silence.
+      assert.ok(r.turn,JSON.stringify(r));
+      assert.match(JSON.stringify(h.meta)+JSON.stringify(h.st()),/Kalba Farm Stay/);
+    }finally{h.done();}
+  });
+});
+
+test('a voice note is transcribed with the listed item names as a hint', async()=>{
+  const real=globalThis.fetch;let asked='';
+  globalThis.fetch=async(url,o={})=>{
+    const u=String(url);
+    if(u==='https://cdn.test/v.ogg')return new Response(new Uint8Array(20000),{headers:{'content-type':'audio/ogg'}});
+    if(u.startsWith('https://nc.test/api/v2/tables/tpk/'))return Response.json({list:[{Id:3,client_id:'7',name:'Kalba Farm Stay',status:'active'}]});
+    if(u.includes('generativelanguage')){asked=String(o.body).replace(/"data":"[^"]*"/,'');return Response.json({candidates:[{content:{parts:[{text:'kalba farm stay price?'}]}}]});}
+    return new Response('{}',{status:404});
+  };
+  try{
+    const env={GEMINI_API_KEY:'k',NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',DB:{prepare:()=>({bind(){return this;},all:async()=>({results:[]}),first:async()=>null,run:async()=>({meta:{}})})}};
+    const c={Id:7,industry:'travel',client_name:'ABC',lt_chat_style:'airindia',ta_table_ids:JSON.stringify({packages:'tpk'})};
+    assert.equal(await engineResolveUserText(env,c,'voice','https://cdn.test/v.ogg',''),'kalba farm stay price?');
+    assert.match(asked,/Kalba Farm Stay/);
+  }finally{globalThis.fetch=real;}
 });
