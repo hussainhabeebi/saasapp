@@ -3254,6 +3254,7 @@ function sqReadPricing(){
     validity:parseInt($id('sqValidity').value)||7,
     kids:SQ_CHILD_FIELDS.map(f=>({label:f.label,price:parseFloat($id(f.priceId)?.value)||0,count:parseInt($id(f.countId)?.value)||0})).filter(k=>k.count>0),
     charges:_sqFormat==='itinerary_full'?[]:_sqCharges?.get()||[],
+    room:_sqFormat==='itinerary_full'?'':$id('sqRoom')?.value||'',   // KMC only
   };
 }
 /* KMC: additional charges on the quotation. An itinerary brings its own, with its discount as a deduction, so
@@ -3380,6 +3381,7 @@ function renderItinSendQuote(){
       <div class="form-group"><label class="form-label">No. of ${f.plural}</label>
         <input class="form-input" type="number" min="0" id="${f.countId}" value="${parseInt(selected?.rec?.[f.count])||0}">
       </div>`).join('')}
+      ${KmcDocs.on(clientRecord)?'<div class="form-group" style="grid-column:1/-1"><label class="form-label" for="sqRoom">Room sharing</label><select class="form-input" id="sqRoom"><option value="">Not chosen</option><option>Double Sharing</option><option>Triple Sharing</option><option>Quad Sharing (4 persons)</option></select></div>':''}
       ${KmcDocs.on(clientRecord)?'<div id="sqCharges" style="grid-column:1/-1"></div>':''}
     </div>
 
@@ -4022,7 +4024,7 @@ function itinBuildFullPdfDoc(lead,it,quoteNumber){
   return doc;
 }
 
-function sqBuildPdfDoc(lead,src,format,price,currency,pax,validity,quoteNumber,kids,charges=[]){
+function sqBuildPdfDoc(lead,src,format,price,currency,pax,validity,quoteNumber,kids,charges=[],room=''){
   if(format==='itinerary_full') return itinBuildFullPdfDoc(lead,src.rec,quoteNumber);
   const {jsPDF}=window.jspdf;
   const doc=new jsPDF({unit:'pt',format:'a4'});
@@ -4071,6 +4073,7 @@ function sqBuildPdfDoc(lead,src,format,price,currency,pax,validity,quoteNumber,k
   const departure=src.type==='itinerary'?(src.rec.from_date||'—'):'—';
   const paxText=(kids||[]).length?[`${pax} Adult${pax===1?'':'s'}`,...kids.map(k=>`${k.count} ${k.label}`)].join(', '):String(pax);
   const metaLeft=[['Departure:',departure],['Operator:',clientRecord.client_name||'—'],['No. of Passengers:',paxText]];
+  if(room) metaLeft.push(['Room Sharing:',room]);
   const metaRight=[['Quote No.:',quoteNumber||'—'],['Quote Date:',new Date().toLocaleDateString()],['Valid Until:',new Date(Date.now()+validity*86400000).toLocaleDateString()]];
   if(lead?._travellerNo) metaRight.push(['Traveller ID:',lead._travellerNo]);
   doc.setFontSize(9);
@@ -4276,7 +4279,7 @@ async function sqPreviewPdf(){
   const previewNum=(isItinFull?'ITN-':'QUO-')+'0000 (preview)';
   msg.textContent='';msg.className='save-msg';
   try{ await loadJsPdf(); }catch(e){ msg.textContent=e.message; msg.className='save-msg err'; return; }
-  const doc=sqBuildPdfDoc(lead,pdfSrc,format,price,currency,pax,validity,previewNum,kids,pr.charges);
+  const doc=sqBuildPdfDoc(lead,pdfSrc,format,price,currency,pax,validity,previewNum,kids,pr.charges,pr.room);
   openPdfPreview(doc,isItinFull?itinFileName(src.rec):'Quotation.pdf');
 }
 
@@ -4346,14 +4349,14 @@ async function sqSend(){
       if(isItinFull){ itinSeq++; quoteNumber='ITN-'+String(itinSeq).padStart(4,'0'); }
       else { quoteSeq++; quoteNumber='QUO-'+String(quoteSeq).padStart(4,'0'); }
       if(KmcDocs.on(clientRecord)) lead._travellerNo=await KmcDocs.traveller(CONFIG.WORKER_BASE,ncAuthHeaders(),lead);
-      const doc=sqBuildPdfDoc(lead,pdfSrc,format,price,currency,pax,validity,quoteNumber,kids,pr.charges);
+      const doc=sqBuildPdfDoc(lead,pdfSrc,format,price,currency,pax,validity,quoteNumber,kids,pr.charges,pr.room);
       const pdfBlob=doc.output('blob');
-      const caption=sqBuildCaption(lead,format,captionTotal,currency,validity,isItinFull?{trip_title:src.rec.title||'your trip'}:null)+(lead._travellerNo?`\n\nTraveller ID: ${lead._travellerNo}`:'');
+      const caption=sqBuildCaption(lead,format,captionTotal,currency,validity,isItinFull?{trip_title:src.rec.title||'your trip'}:null)+(pr.room?`\n\nRoom sharing: ${pr.room}`:'')+(lead._travellerNo?`\n\nTraveller ID: ${lead._travellerNo}`:'');
       const fd=new FormData();
       fd.append('conv_id',convId);
       fd.append('caption',caption);
       fd.append('file',pdfBlob,`${isItinFull?'Itinerary':'Quotation'}-${(lead.Name||lead.Phone||'lead').replace(/[^a-z0-9]+/gi,'-')}.pdf`);
-      if(KmcDocs.on(clientRecord)) KmcDocs.tag(fd,lead,isItinFull?'itinerary':'quotation',isItinFull?`itin:${src.rec.Id}`:[format,_sqSourceKey,currency,price,pax,...kids.map(k=>`${k.count}x${k.price}`),...pr.charges.map(x=>`${x.type}${x.amount}${x.name}`)].join(':'),`${isItinFull?'Itinerary':'Quotation'}: ${src.rec.title||src.rec.name||src.label||''}`);
+      if(KmcDocs.on(clientRecord)) KmcDocs.tag(fd,lead,isItinFull?'itinerary':'quotation',isItinFull?`itin:${src.rec.Id}`:[format,_sqSourceKey,currency,price,pax,...kids.map(k=>`${k.count}x${k.price}`),...pr.charges.map(x=>`${x.type}${x.amount}${x.name}`),...(pr.room?[pr.room]:[])].join(':'),`${isItinFull?'Itinerary':'Quotation'}: ${src.rec.title||src.rec.name||src.label||''}`);
       const r=await KmcDocs.post(`${CONFIG.WORKER_BASE}/quote/send`,{method:'POST',headers:ncAuthHeaders(),body:fd});
       const data=await r.json().catch(()=>({}));
       if(!r.ok) throw new Error(data.error||'HTTP '+r.status);

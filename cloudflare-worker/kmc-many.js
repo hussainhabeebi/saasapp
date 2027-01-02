@@ -10,6 +10,7 @@
      POST /kmc/payments/verify {split_no}      every payment of it still waiting                      (kmc-trips.js)
      POST /kmc/passengers/bulk {ids, departure_id?, plan?, package_cost?, confirm_full?}              admin/accounts
    All or nothing: when one passenger can't take it, nothing is saved for anyone. ── */
+import {kmcRoom, kmcRoomSet} from './kmc-rooms.js';
 import {kmcMoney, kmcSeats, kmcTake} from './kmc-groups.js';
 const err=(status,message,code)=>Object.assign(new Error(message),{status,code});
 const clip=(v,n=200)=>String(v??'').replace(/[\r\n]+/g,' ').trim().slice(0,n);
@@ -44,7 +45,7 @@ export async function kmcManyRoute({env,cid,path,method,body,need,can,by,setting
     pax.forEach((p,i)=>{ if(!isFinite(Number(parts[i].amount))||amounts[i]<=0) throw err(400,`Give ${p.name} an amount above 0, or take them out of this payment.`); });
     const sum=m2(amounts.reduce((n,a)=>n+a,0)), total=m2(body.total);
     if(Math.abs(sum-total)>0.004) throw err(400,`The amounts add up to ${inr(sum)}, but ${inr(total)} was received. They must be the same.`);
-    const {method_,reference,ref_key}=await checkDetails(body);
+    const {method_,reference,ref_key}=await checkDetails(body), sharing=kmcRoom(body.room);
     const same=pax.filter((p,i)=>all.payments.some(x=>x.passenger_id===p.id&&x.instalment===body.instalment&&m2(x.amount)===amounts[i]&&x.paid_on===body.paid_on&&x.status!=='reversed'));
     if(same.length&&!body.confirm_duplicate) throw err(409,`A payment with the same amount, date and instalment is already recorded for ${same.map(p=>p.name).join(', ')}. Save again only if this is a separate payment.`,'possible_duplicate');
     const money=kmcMoney(all,settings.instalments).passengers, room=p=>m2(money[p.id].balance-money[p.id].pending);
@@ -56,9 +57,9 @@ export async function kmcManyRoute({env,cid,path,method,body,need,can,by,setting
     const r=await env.DB.batch(pax.flatMap((p,i)=>[
       env.DB.prepare(`INSERT INTO kmc_payments (client_id, passenger_id, instalment, amount, paid_on, method, reference, ref_key, received_by, notes, status, receipt_no, verified_by, verified_at, created_at, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
         .bind(cid,p.id,body.instalment,amounts[i],body.paid_on,method_,reference,ref_key||null,clip(body.received_by,80)||by,String(body.notes??'').trim().slice(0,500),verify?'verified':'pending',nos[i]||null,verify?by:null,verify?t:null,t,by),
-      env.DB.prepare(`INSERT INTO kmc_payment_splits (payment_id, client_id, split_no, pax, paid_by) VALUES (last_insert_rowid(),?,?,?,?)`).bind(cid,split_no,n,paid_by)]));
+      env.DB.prepare(`INSERT INTO kmc_payment_splits (payment_id, client_id, split_no, pax, paid_by) VALUES (last_insert_rowid(),?,?,?,?)`).bind(cid,split_no,n,paid_by)]).concat(kmcRoomSet(env,cid,ids,sharing)));
     const payments=pax.map((p,i)=>({id:r[i*2].meta.last_row_id, passenger_id:p.id, amount:amounts[i], receipt_no:nos[i]||null}));
-    for(const [i,x] of payments.entries()) await audit('payment',x.id,verify?'record_verify':'record',{joint:split_no, total, passengers:n, ...(paid_by?{paid_by}:{}), passenger:pax[i].booking_no, instalment:body.instalment, amount:x.amount, method:method_, reference, receipt_no:x.receipt_no});
+    for(const [i,x] of payments.entries()) await audit('payment',x.id,verify?'record_verify':'record',{joint:split_no, total, passengers:n, ...(paid_by?{paid_by}:{}), ...(sharing?{room:sharing}:{}), passenger:pax[i].booking_no, instalment:body.instalment, amount:x.amount, method:method_, reference, receipt_no:x.receipt_no});
     return json({ok:true, split_no, total, status:verify?'verified':'pending', payments, ...(verify?{accounts:await post(payments.map(x=>x.id))}:{})});
   }
   if(path==='/passengers/bulk'){

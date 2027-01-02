@@ -111,8 +111,8 @@ for (const [where, skin, size] of [['phone app', 'm', PHONE], ['desktop', 'trave
   await sendBtn.click(); await expect(kd.getByRole('alert')).not.toBeEmpty(); expect(sent).toHaveLength(0);
   // A package fills the form; its price is the rate per person, times the travellers.
   await kd.locator('.q-pick').selectOption({ label: 'Hampta Pass 5D · ₹9,000 per person' }); await kd.locator('.q-pax').fill('2');
-  await expect(kd.locator('.q-rate')).toHaveValue('9000'); await expect(kd.locator('.q-total')).toContainText('₹18,000'); await kd.locator('.q-rate').fill('8500'); await kd.locator('.q-inc').fill('Permits, guide');
-  await expect(kd.locator('[data-kd-msg]')).toHaveValue(/Hampta Pass 5D[\s\S]*₹17,000[\s\S]*Permits, guide/);
+  await expect(kd.locator('.q-rate')).toHaveValue('9000'); await expect(kd.locator('.q-total')).toContainText('₹18,000'); await kd.locator('.q-rate').fill('8500'); await kd.locator('.q-room').selectOption('triple'); await kd.locator('.q-inc').fill('Permits, guide');
+  await expect(kd.locator('[data-kd-msg]')).toHaveValue(/Hampta Pass 5D[\s\S]*Room sharing: \*Triple Sharing\*[\s\S]*₹17,000[\s\S]*Permits, guide/);
   // The page itself, inside the sheet.
   await kd.getByRole('button', { name: 'Preview' }).click(); const img = kd.getByRole('img', { name: /preview/ });
   await expect.poll(() => img.evaluate(i => i.naturalWidth)).toBeGreaterThan(0); expect(decodeURIComponent(await img.getAttribute('src'))).toContain('Rs. 17,000'); expect(sent).toHaveLength(0);
@@ -120,7 +120,7 @@ for (const [where, skin, size] of [['phone app', 'm', PHONE], ['desktop', 'trave
   await page.keyboard.press('Escape'); await expect(img).toHaveCount(0); expect(await noSideways(page)).toBe(true);
   if (process.env.QUOTE_SHOT) { await page.screenshot({ path: `${process.env.QUOTE_SHOT}-${skin || 'full'}-form.png` }); }
   await kd.getByRole('button', { name: 'Preview' }).click(); await expect(img).toBeVisible(); await sendBtn.last().click(); await expect(kd).toHaveCount(0);
-  expect(sent).toHaveLength(1); expect(sent[0].message).toContain('Hampta Pass 5D'); expect(sent[0].pdf).toContain('Rs. 17,000');
+  expect(sent).toHaveLength(1); expect(sent[0].message).toContain('Hampta Pass 5D'); expect(sent[0].pdf).toContain('Rs. 17,000'); expect(sent[0].pdf).toMatch(/Room sharing[\s\S]*Triple Sharing/);
   await expect(page.locator('#thread .bubble.out')).toHaveCount(1); await expect(page.locator('#thread .bubble.out a[href*="/inv/x"], #thread .bubble.out [onclick*="/inv/x"]').first()).toBeVisible();
   await expect(page.locator('#thread')).toContainText('Quotation KMC-Q-00001 sent');
   expect(filed).toHaveLength(1); expect(filed[0]).toMatchObject({ package_name: 'Hampta Pass 5D', sell_price: 17000, status: 'quoted', lead_id: '2' });
