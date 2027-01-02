@@ -76,7 +76,8 @@ import {MTN_KMC_PACKAGES,MTN_KMC_RULES} from './mountaineers-kb.js';
 import {B2B_STYLE,B2B_STATE_TTL_MS,b2bIsStyle,b2bAgencyName,b2bNormalizeConfig,b2bConfigForSave,b2bStart,b2bPrompt,b2bAdvance,b2bDone,b2bLeadFields,b2bQualAnswers,b2bSummaryNote,b2bWelcomeText,b2bDoneText,b2bHandoverText,b2bWantsHuman,b2bIsRestart,b2bBuildAiPrompt,b2bParseAiReply,b2bLooksLikeQuestion,B2B_MAX_RETRIES,B2B_MAX_QUESTIONS,B2B_MAX_OPTIONS,B2B_DEFAULTS,b2bSheetUrl,b2bSheetHeader,b2bSheetRow,b2bSheetFindRow} from './b2b-leads-flow.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
 import {airAnswerLang,airAnswerLive,airAnswerQuestions,airAnswerSensitive,airAnswerWordings,airAnswersBlock,airCleanStyle,airLearnPrompt,airParseLearned,airParseStyle,airRankAnswers,airStylePrompt,AIR_ANSWER_LANGS,AIR_ANSWER_TTL_MS,AIR_STYLE_MIN_MESSAGES} from './airindia-learn.js';
-import {airOwnFaresText,AIR_PRICE_CAP,airPackagePick,airWithoutHome,airIsQuestionLike,airWithDestinations,airHumanNote,airTripSlots,airAskNeedRows,AIR_ASK_NEED_TEXT,AIR_ASK_NEED_GAP_MS,airBuildUnderstandPrompt,airFixFlightWords,airTravelAsk,airIsKnownCode,AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airIsGreetingOnly,airChatOngoing,airGreetBack,AIR_ONGOING_MS,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,airVisaUnlistedText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airIsChatReply,AIR_BACK_REF,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
+import {airIntentOf,airIsAfterSale,airIntelPrompt,airIntelParse,airIntelRows,airOptionsText,airOptionPick,airOptionsWaiting} from './airindia-intel.js';
+import {airSameQuestion,airOwnFaresText,AIR_PRICE_CAP,airPackagePick,airWithoutHome,airIsQuestionLike,airWithDestinations,airHumanNote,airTripSlots,airAskNeedRows,AIR_ASK_NEED_TEXT,AIR_ASK_NEED_GAP_MS,airBuildUnderstandPrompt,airFixFlightWords,airTravelAsk,airIsKnownCode,AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airIsGreetingOnly,airChatOngoing,airGreetBack,AIR_ONGOING_MS,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,airVisaUnlistedText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airIsChatReply,AIR_BACK_REF,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {ltFareRoute,LT_PACKAGE_KINDS,ltPackageKindAsk,LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltTripPlaces,ltVisaMatchRows,LT_VISA_KINDS,ltVisaKindAsk,LT_MENU_MAX_ROWS} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
@@ -33694,6 +33695,8 @@ async function airAiTurn(env,c,state,text,lang,clientId=c.Id,{lastItem=null,ongo
   const p=airBuildAiPrompt({text,agency:c.lt_flyindo_agency_name||c.client_name||'',mainPrompt:c.main_prompt||'',answers:team.text,style:await airTeamStyle(env,clientId),kb,catalogue,
     history:state.activeHistory||state.history||[],langName:ENGINE_LANG_NAMES[lang]||lang,lastItem:focus});
   const system=engineWithContacts(p.system,await bcForBot(env,c).catch(()=>null));
+  // The same facts for the understanding step (airIntelTurn), when this one has no answer.
+  c._airCtx={kb,catalogue,answers:team.text,lastItem:focus};
   const raw=await engineGeminiGenerateWithFallback(env,c,system,p.user,{json:true,maxOutputTokens:900,temperature:0.2,caller:'airindia'}).catch(()=>null);
   let ai=airParseAiReply(raw);
   if(!ai){
@@ -33704,6 +33707,15 @@ async function airAiTurn(env,c,state,text,lang,clientId=c.Id,{lastItem=null,ongo
   if(ai?.known&&ai.used)await airAnswersUsed(env,clientId,ai.used.filter(id=>team.ids.includes(id)));
   if(ai?.known)ai.answer=airTwoLines(await engineGuardContacts(env,c,ai.answer,system,p.user));
   return ai;
+}
+// 🧠 Travel intelligence (airindia-intel.js): a separate look at a message the answering AI could not
+// answer — the question in plain English and the nearest ones our information does answer. null when
+// the AI gives nothing usable (the rules' options are sent then).
+async function airIntelTurn(env,c,state,text,lang){
+  const x=c._airCtx||{};
+  const p=airIntelPrompt({text,agency:c.lt_flyindo_agency_name||c.client_name||'',langName:ENGINE_LANG_NAMES[lang]||lang,mainPrompt:c.main_prompt||'',
+    kb:x.kb||'',answers:x.answers||'',catalogue:x.catalogue||'',lastItem:x.lastItem||'',history:state.activeHistory||state.history||[]});
+  return airIntelParse(await engineGeminiGenerateWithFallback(env,c,p.system,p.user,{json:true,maxOutputTokens:600,temperature:0,timeoutMs:12000,caller:'airindia-intel'}).catch(()=>null));
 }
 // The "Travel Details" WhatsApp form (same encrypted endpoint as Native Forms), created and
 // published once per WhatsApp Business Account on first use. The WhatsApp credentials come from
@@ -34942,8 +34954,8 @@ async function handleAirReport(request,env){
 // or media); {turn} for a reply; {silent:true} for no reply (a chat with the team, or
 // reason:'not-in-scope'); {introAction} to hand over.
 // Questions: a short answer from the prompt, knowledge base and catalogues, then the current step
-// again 5 seconds later. Out of scope: no reply at all — the bot waits for the next question and
-// the team gets a private note. A catalogue item tapped from a list: its photos, video and PDF,
+// again 5 seconds later. Not covered: options to tap, once (airindia-intel.js), then silence until one
+// is picked; with that extra off, no reply at all. Either way the team gets a private note. A catalogue item tapped from a list: its photos, video and PDF,
 // then its details.
 export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,userText,mediaType,ctx=null){
   // A voice note: the first answer this turn sends goes as a voice note too (engineDeliverReply /
@@ -34998,18 +35010,22 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
       body:JSON.stringify({content:`🎙️ The customer sent ${what} — the bot did not reply. Please check it.`,message_type:'outgoing',private:true})}).catch(()=>{});
     return {silent:true,reason:'unreadable'};
   }
-  const text=String(userText||'').trim();
+  let text=String(userText||'').trim();
   if(!text||ENGINE_OPT_OUT_WORDS.includes(text.toLowerCase()))return null;
+  // One of the options sent for an earlier question (airindia-intel.js): its action, or its question
+  // asked in the customer's place. Chats keeps the option's title.
+  let st=await airLoad(env,clientId,phone).catch(()=>null);
+  const picked=airOptionPick(st?.opts,text),pickedQ=!!picked?.q;
+  if(picked)text=picked.q||picked.value;
   const convId=state.convId,today=airLocalToday(c),human=c.handover_enabled!=='No';
   // Malayalam / Manglish / Hindi / Arabic travel words and common misspellings in plain English —
   // only for reading flight requests, never for the reply or the AI.
   const flightText=airFixFlightWords(ltLocalTravelText(text));
-  const lang=engineScriptLang(text)||engineSessionLanguage(state?.activeHistory,text,c.language||'en')||c.language||'en';
+  const lang=(picked&&st?.opts?.lang)||engineScriptLang(text)||engineSessionLanguage(state?.activeHistory,text,c.language||'en')||c.language||'en';
   const agency=c.lt_flyindo_agency_name||c.client_name||'';
   // Extras → match_language: every message this turn sends goes in the customer's language.
-  const custLang=await airCustomerLang(env,clientId,phone,text,/^[A-Z_]{2,12}:/.test(text)||!!airTapValue(text,{human}));
+  const custLang=await airCustomerLang(env,clientId,phone,text,!!picked||/^[A-Z_]{2,12}:/.test(text)||!!airTapValue(text,{human}));
   c={...c,_airLang:airExtraOn(c,'match_language')&&custLang!=='en'?custLang:''};
-  let st=await airLoad(env,clientId,phone).catch(()=>null);
   // A greeting kept for the next answer (engineHandleAirIndia) is not part of the flow state: a chat
   // that only said "Good evening" is still a new chat for every decision below.
   if(st&&('greet' in st||'greetAt' in st)){const {greet,greetAt,...rest}=st;st=Object.keys(rest).some(k=>k!=='at')?rest:null;}
@@ -35022,7 +35038,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   if(airExtraOn(c,'partners')&&phone){
     const pr=await airPartnerGet(env,clientId,phone);
     if(pr&&pr.status!=='customer')return await airPartnerTurn(env,c,clientId,state,phone,text,{known:pr});
-    if(!pr&&!/^[A-Z_]{2,12}:/.test(text)&&airLooksPartnerTalk(text)){
+    if(!pr&&!picked&&!/^[A-Z_]{2,12}:/.test(text)&&airLooksPartnerTalk(text)){
       const chk=await airPartnerCheck(env,c,state,text).catch(()=>null);
       if(chk?.partner)return await airPartnerTurn(env,c,clientId,state,phone,text,{check:chk});
     }
@@ -35033,7 +35049,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   let staffOk=false;
   if(await airStaffActiveAt(env,c,clientId,{convId,leadId:state.leadId,lead:state.lead})){
     if(/^(?:TPORTAL|TENQUIRE):/i.test(text))staffOk=true;
-    else if(!airIsChatReply(text)&&!airIsGreetingOnly(text)){
+    else if(!picked&&!airIsChatReply(text)&&!airIsGreetingOnly(text)){
       const cache=new Map(),entries=[];
       for(const source of Object.keys(LT_PORTAL_SOURCES)){
         const rows=await ltPortalListings(env,c,clientId,source,cache).catch(()=>[]);
@@ -35051,21 +35067,25 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   // 🏡 Farm Stays / 🐪 Desert Safari … (airSplitPackageRows) work the same way.
   const visaHalf=/^(TMENU:.+)~(visit|change|farm|safari|dhow|other)$/i.exec(text);
   const menuText=visaHalf?visaHalf[1]:text,visaKind=visaHalf?visaHalf[2].toLowerCase():'';
-  if(/^TMENU:/i.test(menuText)||menuText.length<=30){
+  if(!picked&&(/^TMENU:/i.test(menuText)||menuText.length<=30)){
     const lm=await ltMenuLoad(env,clientId).catch(()=>null);
     if(lm?.enabled){const it=ltMenuMatch(lm,menuText);if(it&&(/^TMENU:/i.test(menuText)||ltMenuRowTitle(it).toLowerCase()===menuText.toLowerCase()||it.title.toLowerCase()===menuText.toLowerCase()))menuItem=it;}
   }
   // A bare greeting ("Good evening", "hi", "salam") is always answered — only unknown questions are
   // skipped. A new chat gets the welcome + Menu (airDecide → welcome); this is a chat already going.
   const greetBack=!menuItem&&airIsGreetingOnly(text)&&airChatOngoing(st&&{t:st.at||st.t},null);
-  const d0=menuItem?{type:'menu_item'}:airDecide(st,text,{human,today,isPlace:airPlaceKnown,isCountry:v=>!!airPlaceCountry(v),localText:ltLocalTravelText,...AIR_EXACT});
+  const d0=menuItem?{type:'menu_item'}:pickedQ?{type:'ai'}:airDecide(st,text,{human,today,isPlace:airPlaceKnown,isCountry:v=>!!airPlaceCountry(v),localText:ltLocalTravelText,...AIR_EXACT});
   // A teammate is active: only the named item (or a tapped one) — no welcome, AI or flow step.
   const d=staffOk&&!['portal','enquire'].includes(d0.type)?{type:'staff_item'}:d0;
-  const base={route:'travel_airindia',next:state.stage||'new',preserveCrmStage:true,lang,historyUserText:text,qualAnswers:state.qualAnswers||{},...(c._airLang?{_airLang:c._airLang}:{})};
+  const base={route:'travel_airindia',next:state.stage||'new',preserveCrmStage:true,lang,historyUserText:picked?picked.title:text,qualAnswers:state.qualAnswers||{},...(c._airLang?{_airLang:c._airLang}:{})};
   const picker=(t,rows,o={})=>()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,t,rows,o);
   // A short answer now, the current step again AIR_FLOW_DELAY_MS later.
   const stamp=Date.now();
   const keep={...(st||{step:'menu'}),muted:false};
+  // Options waiting for a pick: answered by anything this turn replies (still tappable afterwards);
+  // a message we can't answer leaves them waiting (hold) and gets no reply.
+  const waiting=!picked&&airOptionsWaiting(st?.opts),hold=st?.opts?{opts:st.opts}:{};
+  if(keep.opts)keep.opts={...keep.opts,done:true};
   const backTurn=async(answer)=>{
     await airSave(env,clientId,phone,{...keep,t:stamp});
     return {turn:{...base,text:answer,deliver:async()=>{
@@ -35445,6 +35465,19 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     }
     case 'form':
       return formTurn({fresh:!!d.fresh});
+    // Options sent for a question we couldn't answer: a catalogue, their bookings, back to the booking.
+    case 'catalogue':{
+      const t=await catalogueTurn(d.source,{all:true});
+      return t||backTurn('Nothing is listed there right now 🙏 Tell us what you\'re looking for and our team will help.');
+    }
+    case 'mine':
+      return backTurn(await ltMenuBookingsText(env,clientId,phone,state.leadId).catch(()=>'No bookings found for this number yet.'));
+    case 'continue':{
+      await airSave(env,clientId,phone,{...keep,t:stamp});
+      const turn={...base,text:''};
+      turn.deliver=async()=>{turn.text=await airSendStep(env,c,clientId,convId,phone,inboxId,keep,{human,lang})||'';return null;};
+      return {turn};
+    }
     case 'repeat':{
       await airSave(env,clientId,phone,{step:'repeat_date',repeat:st.repeat,muted:false});
       return {turn:{...base,text:AIR_REPEAT_DATE_TEXT}};
@@ -35464,8 +35497,11 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     case 'topic':{
       const topic=AIR_TOPICS[d.key];
       const ai=await airAiTurn(env,c,state,topic.question,lang,clientId).catch(()=>null);
-      const answer=ai?.known?ai.answer:'Our staff will share the details shortly 🙏';
-      return backTurn(answer);
+      if(ai?.known)return backTurn(ai.answer);
+      // Promised to the customer, so the team must know.
+      await airUnanswered(env,clientId,phone,topic.question,topic.title,'silent');
+      await airTeamNote(c,convId,`❓ The customer asked about ${topic.title} and the bot has no information on it — please share the details.`);
+      return backTurn('Our staff will share the details shortly 🙏');
     }
     // Part of the trip so far ("a ticket for Georgia"): remember it, ask only for what is missing.
     case 'slots':{
@@ -35541,21 +35577,26 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     }
     default:{
       // A product question → that catalogue's list (visas share the travel menu's matcher).
-      const src=ltVisaAsk(text)?'visas':airCatalogueAsk(text);
+      // Not for an option picked (the AI answers that question first), nor for a booking, visa or
+      // refund the customer already has: "my visa status" is never the visa list.
+      const afterSale=airIsAfterSale(flightText);
+      const pickAi=pickedQ?await airAiTurn(env,c,state,text,lang,clientId).catch(()=>null):null;
+      if(pickAi?.known)return backTurn(pickAi.answer);
+      const src=afterSale?'':ltVisaAsk(text)?'visas':airCatalogueAsk(text);
       if(src==='visas'){const t=await catalogueTurn(src);if(t)return t;}
       // "Farm stays", "dhow cruise" → that group's own list.
-      const pkAsk=src!=='visas'&&ltPackageKindAsk(text);
+      const pkAsk=!afterSale&&src!=='visas'&&ltPackageKindAsk(text);
       if(pkAsk){const t=await catalogueTurn('packages',{kind:pkAsk});if(t)return t;}
       // Names (or nearly names) a package, destination or other catalogue item → that item, or
       // buttons to choose when it could be several.
-      {const mt=await matchTurn().catch(e=>{reportOpsError(env,'Airindia catalogue match failed',e,{clientId}).catch(()=>{});return null;});if(mt)return mt;}
+      if(!afterSale){const mt=await matchTurn().catch(e=>{reportOpsError(env,'Airindia catalogue match failed',e,{clientId}).catch(()=>{});return null;});if(mt)return mt;}
       if(src&&src!=='visas'){const t=await catalogueTurn(src);if(t)return t;}
-      if(!src&&!airIsChatReply(text)&&!(keep.lastItem&&airChatOngoing(st,state.lastMsgAt)&&AIR_BACK_REF.test(text))){
+      if(!src&&!afterSale&&!airIsChatReply(text)&&!(keep.lastItem&&airChatOngoing(st,state.lastMsgAt)&&AIR_BACK_REF.test(text))){
         // A package named by its keywords ("Baku trip", "Kashmir honeymoon") → that package.
         const near=airWithoutHome(text),pk=await taReadRecords(env,c,clientId,'packages').catch(()=>[]);
         if(pk.length&&(taPackagesByKeyword(pk,near).length||taFindPackageInText(pk,near))){const t=await catalogueTurn('packages');if(t)return t;}
       }
-      const ai=await airAiTurn(env,c,state,text,lang,clientId,{lastItem:keep.lastItem&&airChatOngoing(st,state.lastMsgAt)?keep.lastItem:null,ongoing:airChatOngoing(st,state.lastMsgAt)}).catch(()=>null);
+      const ai=pickedQ?pickAi:await airAiTurn(env,c,state,text,lang,clientId,{lastItem:keep.lastItem&&airChatOngoing(st,state.lastMsgAt)?keep.lastItem:null,ongoing:airChatOngoing(st,state.lastMsgAt)}).catch(()=>null);
       if(ai?.kind==='partner'&&airExtraOn(c,'partners')&&phone)return await airPartnerTurn(env,c,clientId,state,phone,text);
       if(ai?.agent&&human)return handoverTurn();
       // What they want when it isn't a flight: named in the message (src), or read by the AI. Asked a
@@ -35574,8 +35615,8 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
           return itemsTurn('Here\'s what we have 👇\nTap *View list* for details.',hit);
         }
       }
-      if(!src&&product&&!ai?.known&&LT_PORTAL_SOURCES[product]&&!(keep.lastItem&&airChatOngoing(st,state.lastMsgAt))){const t=await catalogueTurn(product);if(t)return t;}
-      if(ai?.book&&!product){
+      if(!src&&!afterSale&&product&&!ai?.known&&LT_PORTAL_SOURCES[product]&&!(keep.lastItem&&airChatOngoing(st,state.lastMsgAt))){const t=await catalogueTurn(product);if(t)return t;}
+      if(ai?.book&&!product&&!afterSale){
         // "I want to go to Georgia" → Georgia is kept; only the rest is asked.
         const sl={...airTripSlots(ai.trip,airPlaceKnown,today),...airParseSlots(flightText,today,airPlaceKnown,AIR_EXACT)};
         if(sl.origin||sl.destination){
@@ -35598,16 +35639,54 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
         const p={...(keep.partial||{}),...aiTrip,...airParseSlots(flightText,today,airPlaceKnown,AIR_EXACT)};
         if(p.origin&&p.destination)return detailsTurn({adults:1,children:0,infants:0,...p});
       }
-      const go=ai?.kind==='personal'||product?null:(aiTrip&&{...aiTrip,...(airTravelAsk(flightText,airPlaceExact,today)||{})})||airTravelAsk(flightText,airPlaceExact,today);
-      if((airIsFlightAsk(flightText)&&!['change','status','baggage'].includes(ai?.flight)||go)&&!inTrip){
+      const go=ai?.kind==='personal'||product||afterSale?null:(aiTrip&&{...aiTrip,...(airTravelAsk(flightText,airPlaceExact,today)||{})})||airTravelAsk(flightText,airPlaceExact,today);
+      if((airIsFlightAsk(flightText)&&!afterSale&&!['change','status','baggage'].includes(ai?.flight)||go)&&!inTrip){
         const p={...(keep.partial||{}),...(go||{})};
         await airSave(env,clientId,phone,{...keep,t:stamp,step:'form',...(Object.keys(p).length?{partial:p}:{})});
         return {turn:{...base,intent:'BOOKING',serviceCategory:'Air Ticket',text:airAskFor(p,{label:airPlaceSay,pick:airPlacePick(p)})}};
       }
       const teamNote=async(line)=>{if(convId&&c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
         headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},body:JSON.stringify({content:line,message_type:'outgoing',private:true})}).catch(()=>{});};
+      // 🧠 Not something we can answer as it stands (Extras → smart_options): the nearest things we can
+      // help with, as options — once. Until one is picked, other unknown messages get no reply.
+      const smart=airExtraOn(c,'smart_options'),inFlow=[...AIR_FLOW_STEPS,'repeat_ask','repeat_date'].includes(keep.step);
+      const rule=airIntentOf(flightText)||airIntentOf(text);
+      if(smart&&pickedQ){
+        // An option of ours whose answer isn't there after all: never a dead end, the team takes it.
+        await airUnanswered(env,clientId,phone,text,picked.title,'silent');
+        await teamNote(`❓ The customer picked "${picked.title}" and the bot has no answer: "${text.slice(0,300)}" — please reply.`);
+        await airSave(env,clientId,phone,{...keep,t:stamp});
+        return {turn:{...base,text:airHumanNote(picked.title)+airClosedSuffix(c)}};
+      }
+      if(smart&&waiting&&ai?.kind!=='personal'){
+        await airSave(env,clientId,phone,{...keep,...hold,t:stamp,lastUnknown:text});
+        if(!airIsChatReply(text)){
+          await airUnanswered(env,clientId,phone,text,ai?.topic,'silent');
+          await teamNote(`❓ Not answered by the bot (waiting for the customer to pick one of the options it sent): "${text.slice(0,300)}"${ai?.topic?` — topic: ${ai.topic}`:''}`);
+        }
+        return {silent:true,reason:'options-waiting'};
+      }
+      if(smart&&!airIsChatReply(text)&&!airLooksPartnerTalk(text)&&ai?.kind!=='personal'){
+        const intel=ai?await airIntelTurn(env,c,state,text,lang):null;
+        if(intel?.kind!=='personal'||rule){
+          // Understood now: the same question in plain words, answered if our information has it.
+          if(intel?.clear&&intel.question&&!airSameQuestion(intel.question,text)){
+            const again=await airAiTurn(env,c,state,intel.question,lang,clientId).catch(()=>null);
+            if(again?.known)return backTurn(again.answer);
+          }
+          const entries=await catalogueEntries().catch(()=>[]),key=v=>String(v||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+          const rows=airIntelRows({intent:rule?.id||intel?.intent||'',options:intel?.options||[],sources:[...new Set(entries.map(e=>e.source))],human,inBooking:inFlow,
+            itemOf:n=>{const e=entries.find(x=>key(x.title)===key(n));return e?{title:e.title,value:`${LT_PORTAL_PREFIX}${e.source}:${e.id}`}:null;}});
+          const topic=intel?.topic||ai?.topic||rule?.topic||'',t=airOptionsText(topic);
+          await airSave(env,clientId,phone,{...keep,t:stamp,lastUnknown:text,opts:{rows,lang,at:stamp},...(product?{asked:product,askedAt:stamp}:{})});
+          await airUnanswered(env,clientId,phone,text,topic,inFlow?'in-booking':'silent');
+          await teamNote(`${['change','status','baggage'].includes(ai?.flight)?'✈️ Flight enquiry — ':''}❓ Not answered by the bot (not in its prompt, knowledge base or catalogues): "${text.slice(0,300)}"${topic?` — topic: ${topic}`:''}\nIt sent these options: ${rows.map(r=>r.title).join(' · ')}`);
+          return {turn:{...base,text:t,deliver:picker(t,rows,{button:'See options'})}};
+        }
+        ai.kind='personal';
+      }
       // In the middle of a booking the flow never stops: a short nudge, then the step again.
-      if([...AIR_FLOW_STEPS,'repeat_ask','repeat_date'].includes(keep.step)){
+      if(inFlow){
         // Two messages in a row (or a long one split in two) get one nudge, not two.
         const nudged=Number(st?.nudgeAt)&&stamp-Number(st.nudgeAt)<Number(env.AIRINDIA_NUDGE_GAP_MS??90000);
         await airSave(env,clientId,phone,{...keep,t:stamp,...(nudged?{}:{nudgeAt:stamp})});
@@ -35631,7 +35710,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
       // below (no reply, a note for the team).
       // Personal / unrelated (chit-chat, a wrong number, forwards): no reply; a quiet note only.
       if(ai?.kind==='personal'){
-        await airSave(env,clientId,phone,{...keep,t:stamp});
+        await airSave(env,clientId,phone,{...keep,...hold,t:stamp});
         await teamNote(`💬 Personal / unrelated message — the bot did not reply: "${text.slice(0,300)}"`);
         return {silent:true,reason:'personal'};
       }
@@ -35642,7 +35721,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
       await airUnanswered(env,clientId,phone,text,ai?.topic,'silent');
       const unknownCount=(Number(st?.unknownCount)||0)+1;
       await airSave(env,clientId,phone,{...keep,t:stamp,lastUnknown:text,unknownCount,...(unknownCount===2||!keep.unknownSince?{unknownSince:Date.now()}:{})});
-      if(unknownCount>=2&&!st?.staffLinkSent&&human)
+      if(!smart&&unknownCount>=2&&!st?.staffLinkSent&&human)
         await airScheduleStaffLink(env,ctx,{clientId:String(clientId),phone,convId:convId?String(convId):'',inboxId:inboxId?String(inboxId):'',stamp,since:Date.now()},c);
       if(convId&&c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
         headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
@@ -44167,6 +44246,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
           return json({ok:true,skipped:'airindia-not-in-scope',lead_collected:true});
         }
         const why={'staff-active':'a teammate wrote in this chat recently — the bot stays quiet (Extras → Staff active)','partner':'partner / supplier chat — no booking flow (team note added)','nudged':'second message in a row — one nudge already sent',
+          'options-waiting':'options were sent and none was picked yet — no reply until one is picked or a question the bot knows (team note added)',
           'unreadable':'voice note / photo / file the bot cannot read — no reply (team note added)','greeting':'a greeting only — no reply; the next answer starts with the greeting back','error':'the flow failed — no reply (strict, never the normal bot)'}[airTurn.reason];
         if(why){
           await logEngineSkip(env,clientId,phone,convId,`airindia-${airTurn.reason}`,why);

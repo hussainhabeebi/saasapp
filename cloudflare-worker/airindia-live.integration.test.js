@@ -45,7 +45,7 @@ test('Airindia: full details → short flight list (non-stop first) → choose �
   try{
     const r0=await worker.fetch(new Request('https://worker.test/live-travel/suppliers',{method:'PATCH',headers:{Authorization:`Bearer ${session}`,'Content-Type':'application/json'},body:JSON.stringify({supplier:'poomas',enabled:true,priority:10})}),env,{});
     assert.equal(r0.status,200);
-    const c={Id:7,industry:'travel',client_name:'ABC Travels',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,lt_fare_options:5,
+    const c={Id:7,industry:'travel',client_name:'ABC Travels',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,lt_airindia_smart_options:false,lt_fare_options:5,
       chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
     const phone='+919800000010',state={convId:'88',stage:'new'};
     await engineHandleAirIndia(env,c,7,state,phone,'','AIR:book','text');
