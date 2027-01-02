@@ -30,6 +30,9 @@
     {key:'ecom-crm', name:'Ecom CRM — Orders, Customers & Profit', page:'ecom-crm.html', tag:'Online stores · WhatsApp shop',
      desc:'For stores selling on WhatsApp: today\'s orders and money, the commerce Inbox, customers with their orders and baby details, profit per order, cash on delivery to collect, returns, expenses and reorder reminders. Your chat flow and Ecom settings stay as they are.',
      prev:'ecomcrm'},
+    {key:'fmcg', name:'FMCG / Food & Beverages — WhatsApp orders', page:'fmcg.html', tag:'Spices, snacks, groceries · Order flow',
+     desc:'For packed food and grocery brands that sell on WhatsApp: product → size → packs → address → payment QR by itself, then payments to check, orders to ship, delivery check and Google review. Orders board, stock, customers and the Inbox inside it. The order flow starts only when you switch it on in its settings.',
+     prev:'fmcg'},
     {key:'cleaning', name:'Cleaning — Visits, Staff & Bills', page:'cleaning.html', tag:'Cleaning companies · Field staff',
      desc:'For cleaning companies: contracts plan the visits, staff check in on their phone with photos, customers confirm on WhatsApp, and approved work becomes the month\'s invoice. Owner, accounts and supervisor each see their own part, with the Inbox and Campaigns inside it. Needs the Cleaning module.',
      prev:'cleaning'},
@@ -90,6 +93,7 @@
 .lvsk-pv.kmc.hosp .m{background:#F8F4EC}.lvsk-pv.kmc.hosp .k i:first-child{background:#1F6F4A}.lvsk-pv.kmc.hosp .p i{border-top-color:#B9803A}
 .lvsk-pv.crm.trav .s{background:#fff;border-right:1px solid #DFE7F0}.lvsk-pv.crm.trav .s i{background:#D3DFEC}.lvsk-pv.crm.trav .s i:nth-child(2),.lvsk-pv.crm.trav .k i:first-child{background:#0B63B6}
 .lvsk-pv.crm.ecomcrm .s{background:#1E1637}.lvsk-pv.crm.ecomcrm .s i:nth-child(2),.lvsk-pv.crm.ecomcrm .k i:first-child{background:#7C3AED}
+.lvsk-pv.crm.fmcg .s{background:#2B1A12}.lvsk-pv.crm.fmcg .s i:nth-child(2),.lvsk-pv.crm.fmcg .k i:first-child{background:#C2410C}
 .lvsk-pv.crm.clean .s{background:#0F3843}.lvsk-pv.crm.clean .s i:nth-child(2){background:#fff}.lvsk-pv.crm.clean .k i:first-child{background:#0E7490}
 .lvsk-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:16px;flex-wrap:wrap}
 .lvsk-note{font-size:12px;color:#5B7089;flex:1;min-width:200px}
@@ -107,6 +111,7 @@ body.dark .lvsk-btn,html.dark .lvsk-btn{background:#1c2938;color:#E6EDF5;border-
     if(kind==='cleaning') return prev('crm').replace('lvsk-pv crm','lvsk-pv crm clean');
     if(kind==='travel') return prev('crm').replace('lvsk-pv crm','lvsk-pv crm trav');
     if(kind==='ecomcrm') return prev('crm').replace('lvsk-pv crm','lvsk-pv crm ecomcrm');
+    if(kind==='fmcg') return prev('crm').replace('lvsk-pv crm','lvsk-pv crm fmcg');
     return kind==='crm'
       ? '<div class="lvsk-pv crm"><div class="s"><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="m"><div class="k"><i></i><i></i><i></i></div><div class="r"></div><div class="r"></div><div class="r"></div><div class="r"></div></div></div>'
       : '<div class="lvsk-pv classic"><div class="t"><i></i><i></i><i></i><i></i><i></i></div><div class="b"><i></i><i></i><i></i><i></i><i></i></div></div>';

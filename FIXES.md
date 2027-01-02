@@ -946,7 +946,20 @@ is off, taken over or set to stay silent), the team a note on the chat, and the 
 **Don't revert:** deleting the message before the turn ends, or retrying without `engineTurnReplied` (double replies).
 **Tested:** `bot-turn-guard.test.js`.
 
-### 53 — [backend] A task without a project could not be saved in Projects
+### 53 — [backend] Tripcod: Desert Safari details, Farm Stay options, bot silent after "Hand back to bot"
+**Area:** `tripcod.js` and the `tcOn(c)` branches in `worker.js` (`engineHandleAirIndiaCore`, `chatHandoverCore`,
+`airOnHandBack`, `engineHandoverSilenceTurn`, `ltPortalListings`). One account only, matched by its client name.
+**Broke:** (1) A reply of 300+ characters sent again within 2 minutes is dropped as a duplicate, so "Desert Safari"
+typed again got nothing; a teammate's manual message kept the bot quiet for 2 hours, menu taps included; a full
+sentence or a Malayalam voice note did not match the package; details sent as a PDF caption depend on that file
+being delivered. (2) Farm Stay sent only a count and "View list". (3) Hand back cleared Handover but left the lead
+on stage `human_handover`, which the Airindia flow reads as "with the team": silent for good.
+**Fix:** the package group is recognised in any sentence and language, its details go as their own full text message
+every time, lists are written out and can be picked by number, and hand back moves the lead to `contacted`. Chats
+already stuck (Handover 'No' on `human_handover`) recover on the next message. "Take over" still silences the bot.
+**Tested:** `tripcod.test.js` (also checks that another account on the same flow is unchanged).
+
+### 54 — [backend] A task without a project could not be saved in Projects
 **Area:** `PM_TABLES.tasks`, `handlePmCreate`, `handlePmUpdate` (`cloudflare-worker/worker.js`)
 **Broke:** `/pm/tasks` answered with a server error for a task without a project, such as the copy the dashboard's
 New task makes: an empty `position` was refused by the table, and project automation then ran on a task that has none.

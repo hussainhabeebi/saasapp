@@ -11,7 +11,8 @@ import {tuFindUses} from './template-usage.js';
 import {esaSyncOrders,esaCheckNow,esaRunCron} from './ecom-sheet-auto.js';
 import {efHandleRoute} from './ecom-forms.js';
 import {ocHandleRoute,ocSweepReviews,ocReviewHeldLeads} from './ecom-confirm.js';
-import {ecrmHandleRoute} from './ecom-crm.js';
+import {ecrmHandleRoute,ecrmEnsure} from './ecom-crm.js';
+import {fmOn,fmTurn,fmObserve,fmOnStaff,fmCron,fmOnWebOrder,fmOnOrderStatus,fmRoute} from './ecom-fmcg-store.js';
 import {FD_SKIN, fdHandleRoute, fdAdminChose, fdEnabled, fdSharedBlob, fdFaresTick, fdContractsTick, fdUmrahTick, fdTravelledTick} from './fazil-routes.js';
 import {clnHandleRoute, clnTick, clnOn, clnOnPaymentPaid, clnBotContext} from './cleaning.js';
 import {ecMode,ecSetMode,ecServe,ecDrain,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
@@ -77,6 +78,7 @@ import {B2B_STYLE,B2B_STATE_TTL_MS,b2bIsStyle,b2bAgencyName,b2bNormalizeConfig,b
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
 import {airAnswerLang,airAnswerLive,airAnswerQuestions,airAnswerSensitive,airAnswerWordings,airAnswersBlock,airCleanStyle,airLearnPrompt,airParseLearned,airParseStyle,airRankAnswers,airStylePrompt,AIR_ANSWER_LANGS,AIR_ANSWER_TTL_MS,AIR_STYLE_MIN_MESSAGES} from './airindia-learn.js';
 import {airIntentOf,airIsAfterSale,airIntelPrompt,airIntelParse,airIntelRows,airOptionsText,airOptionPick,airOptionsWaiting} from './airindia-intel.js';
+import {tcOn,tcKindIn,tcBareKind,tcUnstick,tcOptionsText,tcListPick} from './tripcod.js';
 import {airSameQuestion,airOwnFaresText,AIR_PRICE_CAP,airPackagePick,airWithoutHome,airIsQuestionLike,airWithDestinations,airHumanNote,airTripSlots,airAskNeedRows,AIR_ASK_NEED_TEXT,AIR_ASK_NEED_GAP_MS,airBuildUnderstandPrompt,airFixFlightWords,airTravelAsk,airIsKnownCode,AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airIsGreetingOnly,airChatOngoing,airGreetBack,AIR_ONGOING_MS,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,airVisaUnlistedText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airIsChatReply,AIR_BACK_REF,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {ltFareRoute,LT_PACKAGE_KINDS,ltPackageKindAsk,LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltTripPlaces,ltVisaMatchRows,LT_VISA_KINDS,ltVisaKindAsk,LT_MENU_MAX_ROWS} from './live-travel-wa-menu.js';
@@ -2391,7 +2393,7 @@ export function safeClient(rec){
 // value the old NocoDB column still has.
 const CLIENT_DASHBOARDS_DDL=`CREATE TABLE IF NOT EXISTS client_dashboards (client_id INTEGER PRIMARY KEY, custom_dashboard TEXT NOT NULL DEFAULT '', updated_at TEXT, updated_by TEXT)`;
 const TRAVEL_SKIN='travel-agency';
-const CUSTOM_DASHBOARD_VALUES=new Set(['', 'flight-crm', 'scallops', 'kmc', 'hospitality', 'travel-agency', 'ecom-crm', 'cleaning', FD_SKIN]);
+const CUSTOM_DASHBOARD_VALUES=new Set(['', 'flight-crm', 'scallops', 'kmc', 'hospitality', 'travel-agency', 'ecom-crm', 'fmcg', 'cleaning', FD_SKIN]);
 const _clientDashboardsReady=new WeakMap();
 function ensureClientDashboards(env){
   const p=onceForKey(_clientDashboardsReady, env.DB, ()=>env.DB.prepare(CLIENT_DASHBOARDS_DDL).run().catch(e=>{ _clientDashboardsReady.delete(env.DB); throw e; }));
@@ -2440,7 +2442,7 @@ async function airindiaFlowForSkin(env, skin, c, clientId){
   }catch(e){ await reportOpsError(env, 'Travel Agency skin — chat flow not switched', e, {clientId}).catch(()=>{}); return {chat_flow_error:'The dashboard is saved, but the Airindia chat flow could not be switched on. Switch it on in Travel Chat Style.'}; }
 }
 const skinChatFlow=(env, skin, c, clientId)=>skin===TRAVEL_SKIN?airindiaFlowForSkin(env, skin, c, clientId):hilloraFlowForSkin(env, skin, c, clientId);
-// POST /admin/custom-dashboard {client_id, custom_dashboard: '' | 'flight-crm' | 'scallops' | 'kmc' | 'hospitality' | 'travel-agency' | 'ecom-crm' | 'cleaning'}
+// POST /admin/custom-dashboard {client_id, custom_dashboard: '' | 'flight-crm' | 'scallops' | 'kmc' | 'hospitality' | 'travel-agency' | 'ecom-crm' | 'fmcg' | 'cleaning'}
 async function handleAdminCustomDashboardSet(request, env){
   if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
   const {client_id, custom_dashboard}=await request.json().catch(()=>({}));
@@ -2456,7 +2458,7 @@ async function handleAdminCustomDashboardSet(request, env){
   const flow=[HOSPITALITY_SKIN,TRAVEL_SKIN].includes(val)?await skinChatFlow(env, val, await getClientById(env, cid).catch(()=>null), cid):{};
   return json({ok:true, client_id:cid, custom_dashboard:val, ...flow});
 }
-// POST /dashboard-skin {skin: '' | 'flight-crm' | 'scallops' | 'kmc' | 'hospitality' | 'travel-agency' | 'ecom-crm' | 'cleaning'} — the account owner / admin / general manager picks
+// POST /dashboard-skin {skin: '' | 'flight-crm' | 'scallops' | 'kmc' | 'hospitality' | 'travel-agency' | 'ecom-crm' | 'fmcg' | 'cleaning'} — the account owner / admin / general manager picks
 // the account's dashboard skin from the app itself (dashboard.html profile menu, Flight CRM settings).
 // Same D1 row as Leadvyne Admin's "Custom dashboard"; everyone on the account opens that skin.
 async function handleDashboardSkinSet(request, env){
@@ -5662,6 +5664,11 @@ async function chatSendTextCore(env, c, payload, body){
     await d1InsertLeadMessage(env, lead_id, payload.cid, {role:'assistant', content:text, ts, ...chatsAgentSender(c, payload), ...(body.sender_type?{sender_type:body.sender_type}:{}), ...(quote?.snippet?{reply_to:quote}:{}), ...(sent.via==='chatwoot'&&data?.id?{cw_id:Number(data.id)}:{}), ...(sent.inbox_id?{inbox_id:sent.inbox_id}:{})});
     await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`,
       {method:'PATCH', body:{Id:Number(lead_id), LastMsgAt:ts}}).catch(()=>{});
+    // Sent straight to WhatsApp: no copy comes back through Chatwoot, so the FMCG flow reads it here.
+    if(sent.via!=='chatwoot' && isEcomEnabled(c) && await fmOn(env, payload.cid)){
+      const l=await fmcgGetLead(env, payload.cid, {id:lead_id}).catch(()=>null);
+      if(l?.Phone) await fmOnStaff(env, FMCG_DEPS, c, {phone:l.Phone, convId:String(sent.conv_id||conv_id), text, images:[], lead:l}).catch(e=>reportOpsError(env, 'fmcg staff message', e, {clientId:payload.cid}).catch(()=>{}));
+    }
   }
   return {...(data||{}), conv_id:sent.conv_id, via:sent.via, inbox_id:sent.inbox_id||'', ...(sent.fallback_reason?{fallback_reason:sent.fallback_reason}:{})};
 }
@@ -6078,6 +6085,12 @@ async function chatHandoverCore(env, payload, lead_id, takeover){
       const c=await getClientById(env, payload.cid);
       if(c && (c.hospitality_enabled==='Yes' || c.industry==='hospitality')) patch.Stage='contacted';
     }catch(e){}
+  }
+  // Tripcod (tripcod.js): the same — the Airindia flow stays silent on that stage, so a handed-back
+  // chat got no reply to the customer's next messages.
+  if(!takeover && lead.Stage==='human_handover' && !patch.Stage){
+    const c=await getClientById(env, payload.cid).catch(()=>null);
+    if(tcOn(c)) patch.Stage='contacted';
   }
   // Leadvyne v2: on hand-back, what was agreed during the takeover becomes Customer Facts.
   if(!takeover && engineManualTakeoverActive(lead)){
@@ -10895,6 +10908,7 @@ async function runClassicFollowupsForAllClients(env){
 }
 async function classicFollowupProcessClient(env, c){
   if(c.followup_do_enabled==='Yes') return; // handed off to LeadFollowupAgent Durable Objects
+  if(await fmOn(env, c.Id)) return; // 🌶️ FMCG flow: one reminder only, sent by ecom-fmcg-store.js
   if(await fv3IsEnabled(env, c.Id)) return; // Follow-up V3 is on — followup-v3.js sends instead
   const {results:stepRows}=await env.DB.prepare(`SELECT * FROM followup_ladder_steps WHERE client_id=?`).bind(Number(c.Id)).all();
   if(!stepRows||!stepRows.length) return; // Follow-up Engine never configured for this client
@@ -16186,6 +16200,8 @@ const ECOM_FORM_DEPS={
     }
     const r=await ncFetch(env, `api/v2/tables/${tableId}/records`, {method:'POST', body});
     if(!r.ok) throw new Error('HTTP '+r.status);
+    const saved=await r.json().catch(()=>null);
+    if(saved?.Id) await fmOnWebOrder(env, FMCG_DEPS, c, {...body, Id:saved.Id}).catch(e=>reportOpsError(env, 'fmcg form order', e, {clientId:cid}).catch(()=>{}));
     return order_id;
   },
   report:(...a)=>reportOpsError(...a),
@@ -16460,6 +16476,11 @@ async function handleEcomUpdate(request, env, kind){
     const c=await getClientById(env, clientId);
     if(c) whatsappShipped=await waShopGuidedShipped(env, WA_SHOP_DEPS, c, {...existing, ...fields}).catch(e=>({ok:false, error:String(e?.message||e)}));
     if(whatsappShipped?.skipped) whatsappShipped=null;
+  }
+  // 🌶️ FMCG flow: the same stage in the CRM, and the delivery check starts counting.
+  if(kind==='orders' && r.ok && 'status' in fields && String(fields.status||'').toLowerCase()!==String(existing.status||'').toLowerCase() && await fmOn(env, clientId)){
+    const c=await getClientById(env, clientId);
+    if(c) await fmOnOrderStatus(env, FMCG_DEPS, c, id, fields.status, fields).catch(e=>reportOpsError(env, 'fmcg order status', e, {clientId}).catch(()=>{}));
   }
   // Settings → Order Delivery Notifications: the Received / Shipped / Delivered template (was the
   // NocoDB → n8n order-event hook). Skipped when the guided-shop message above already went out.
@@ -20869,6 +20890,126 @@ const ECOM_CRM_DEPS={
     const d=r.ok?await r.json().catch(()=>null):null; return Array.isArray(d?.list) && !d.list.length; },
   accountingOn:(env, id)=>isAccountingEnabled(env, id), onExpense:(env, id, expId, me)=>accLedgerOnExpenseCreated(env, id, expId, me), report:(...a)=>reportOpsError(...a),
 };
+// 🌶️ FMCG / Food & Beverages order flow (ecom-fmcg.js + ecom-fmcg-store.js) — off until the store switches it on.
+const fmcgGetLead=async(env, cid, {id, phone}={})=>{
+  if(Number(id)){ const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(id)}`), l=r.ok?await r.json().catch(()=>null):null; if(l?.Id && String(l.ClientId)===String(cid)) return l; }
+  const key=ecomPhoneKey(phone); if(!key) return null;
+  const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${encodeURIComponent(`(ClientId,eq,${cid})~and(Phone,like,%${key})`)}&limit=5&sort=-LastMsgAt`);
+  return ((r.ok?await r.json().catch(()=>({})):{})?.list||[]).find(l=>ecomPhoneKey(l.Phone)===key)||null;
+};
+const fmcgPlain=t=>/^\(SYSTEM NOTE/.test(String(t||''))?'':String(t||'');
+const FMCG_DEPS={
+  json, requireSession, getClient:(env, id)=>getClientById(env, id), isEcom:c=>isEcomEnabled(c), fullAccess:seesAllChannelLeads, report:(...a)=>reportOpsError(...a),
+  visibleOrders:(env, viewer, id, rows)=>ecomVisibleOrders(env, viewer, id, rows), products:(env, cid)=>ecomListActiveProducts(env, String(cid)), getLead:fmcgGetLead,
+  recentOrders:async(env, cid, phone)=>{ const t=await ecomResolveTable(env, String(cid), 'orders'); return t?ecomRecentOrdersForPhone(env, t, String(cid), phone):[]; },
+  createOrder:async(env, c, fields)=>{
+    const t=await ecomResolveTable(env, String(c.Id), 'orders'); if(!t) throw new Error('the orders table is not set up for this account');
+    const r=await ncFetch(env, `api/v2/tables/${t}/records`, {method:'POST', body:{client_id:String(c.Id), ...fields}});
+    if(!r.ok) throw new Error(`orders table answered ${r.status}`);
+    return r.json();
+  },
+  patchOrder:async(env, cid, rowId, fields)=>{
+    const t=await ecomResolveTable(env, String(cid), 'orders'); if(!t) return;
+    if(ECOM_ORDER_SHIP_FIELDS.some(k=>k in fields)) await ensureEcomOrderShipFields(env, t);
+    const r=await ncFetch(env, `api/v2/tables/${t}/records`, {method:'PATCH', body:{Id:Number(rowId), ...fields}});
+    if(!r.ok) throw new Error(`orders table answered ${r.status}`);
+  },
+  // delta<0 takes stock. {ok} changed · {short,left} not enough · {} this product's stock is not counted.
+  adjustStock:async(env, cid, rowId, delta)=>{
+    const t=await ecomResolveTable(env, String(cid), 'products'); if(!t) return {};
+    const r=await ncFetch(env, `api/v2/tables/${t}/records/${Number(rowId)}`), p=r.ok?await r.json().catch(()=>null):null;
+    if(!p || String(p.client_id)!==String(cid) || p.stock===null || p.stock===undefined || String(p.stock).trim()==='') return {};
+    const left=Math.max(0, Math.floor(Number(p.stock)||0)), next=left+delta;
+    if(next<0) return {short:true, left};
+    const w=await ncFetch(env, `api/v2/tables/${t}/records`, {method:'PATCH', body:{Id:Number(rowId), stock:next}});
+    if(!w.ok) throw new Error(`products table answered ${w.status}`);
+    await env.DB.prepare(`UPDATE ecom_products_mirror SET stock=? WHERE client_id=? AND nocodb_id=?`).bind(next, Number(cid), Number(rowId)).run().catch(()=>{});
+    await kvDelEcomProducts(env, String(cid));
+    return {ok:true, left:next};
+  },
+  markPaid:async(env, cid, rowId, paid)=>{ if(!(rowId>0)) return; await ecrmEnsure(env); await env.DB.prepare(`INSERT INTO ecrm_order_money (client_id, order_row_id, pay_state, paid_at, updated_at) VALUES (?,?,?,?,?) ON CONFLICT(client_id, order_row_id) DO UPDATE SET pay_state=excluded.pay_state, paid_at=excluded.paid_at, updated_at=excluded.updated_at`)
+    .bind(Number(cid), Number(rowId), paid?'paid':'', paid?new Date().toISOString():null, new Date().toISOString()).run(); },
+  // A customer already marked "won" orders again: their card moves with the new order.
+  moveStage:(env, cid, lead, stage)=>leadMoveStage(env, cid, PC_KEEP_STAGES.has(String(lead.Stage||''))?{...lead, Stage:''}:lead, stage),
+  kb:async(env, c)=>[String(c.main_prompt||'').slice(0, 3500), engineSelectKb(c.kb_summary||'', 'QUESTION')].filter(Boolean).join('\n\n'),
+  ai:(env, c, system, user)=>engineGeminiGenerateWithFallback(env, c, system, user, {json:true, maxOutputTokens:600, temperature:0.2, caller:'fmcg', timeoutMs:20000}),
+  imageOn:c=>engineImageReadOn(c), readImage:async(env, c, url, prompt)=>fmcgPlain(await engineResolveUserText(env, c, 'image', url, '', prompt)),
+  transcribe:async(env, c, url)=>url?fmcgPlain(await engineResolveUserText(env, c, 'voice', url, '')):'',
+  windowOpen:async(env, leadId)=>!!(await waWindowOpenAt(env, leadId)).open,
+  label:(c, convId)=>engineSendHandoverLabel(c, convId),
+  reviewLink:async(env, c, leadId)=>c.review_link?(Number(leadId)?reviewClickLink(env, leadId):c.review_link):'',
+  markReviewed:async(env, cid, leadId)=>{ if(Number(leadId)) await env.DB.prepare(`INSERT OR IGNORE INTO review_requests (lead_id, client_id, requested_at) VALUES (?,?,?)`).bind(Number(leadId), Number(cid), new Date().toISOString()).run(); },
+  // ── sending: to = {phone, convId, leadId, inboxId}
+  sendText:(env, c, to, text)=>engineSendChatwootReply(env, c, String(c.Id), to.convId, text),
+  sendOptions:async(env, c, to, text, options, imageUrl)=>{
+    const img=imageUrl?engineResolveDirectImageUrl(imageUrl):'';
+    if(img && options.length<=3){
+      const r=await waShopGuidedSend(env, WA_SHOP_DEPS, c, waShopButtonsPayload(to.phone, text, options, {imageUrl:img}), {inboxId:to.inboxId||''}).catch(()=>({ok:false}));
+      if(r.ok){ await botLogReply(env, c, String(c.Id), to.convId, text, {kind:'buttons'}).catch(()=>{}); return options.map(b=>({title:String(b.title).slice(0,20), value:b.value})); }
+    }
+    return engineSendEcomVerifiedPicker(env, c, String(c.Id), to.convId, to.phone, text, options);
+  },
+  // The store's own QR picture, straight from file storage.
+  sendPhotoKey:async(env, c, to, key, caption)=>{
+    const clientId=String(c.Id), obj=await env.ECOM_CATEGORY_MEDIA?.get(key).catch(()=>null);
+    if(obj && c.chatwoot_base && c.chatwoot_account_id && c.chatwoot_token && to.convId){
+      const fd=new FormData(), png=key.endsWith('.png');
+      fd.append('content', caption); fd.append('message_type', 'outgoing'); fd.append('private', 'false');
+      fd.append('attachments[]', new Blob([await obj.arrayBuffer()], {type:png?'image/png':'image/jpeg'}), png?'payment-qr.png':'payment-qr.jpg');
+      await botLogReply(env, c, clientId, to.convId, caption, {kind:'image'}).catch(()=>{});
+      const r=await fetchWithTimeout(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${to.convId}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:fd}, 20000).catch(()=>null);
+      if(r?.ok) return true;
+      await reportOpsError(env, 'fmcg QR photo not sent', new Error(`HTTP ${r?.status||0}`), {clientId, convId:to.convId}).catch(()=>{});
+    }
+    return engineSendChatwootReply(env, c, clientId, to.convId, caption);
+  },
+  // A message sent outside a customer's turn: shown in Chats and kept in the chat's history.
+  saveBotMessage:async(env, c, to, text, options)=>{
+    if(!Number(to.leadId) || !text) return;
+    const ts=new Date().toISOString(), lead=await fmcgGetLead(env, c.Id, {id:to.leadId}), hist=engineParseJsonField(lead?.ConvHistory, []), opt=options?.length?{options}:{};
+    if(lead) await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(lead.Id), LastMsgAt:ts, ConvHistory:JSON.stringify([...(Array.isArray(hist)?hist:[]), {role:'assistant', content:text, ts, ...opt}].slice(-40))}}).catch(()=>{});
+    await d1InsertLeadMessage(env, to.leadId, String(c.Id), {role:'assistant', sender_type:'bot', content:text, ts, ...opt});
+    await engineBroadcastUpdate(env, String(c.Id), {type:'message', lead_id:Number(to.leadId), channel:'whatsapp', at:ts}).catch(()=>{});
+  },
+  sendTemplate:async(env, c, {phone, leadId, name, lang, params})=>{
+    const cr=resolveMetaCredentials(c, {})||(c.wa_phone_id&&c.wa_token?{wa_phone_id:c.wa_phone_id, wa_token:c.wa_token}:null);
+    if(!cr?.wa_phone_id || !cr.wa_token) return {ok:false, error:'WhatsApp is not connected'};
+    const r=await fetchWithTimeout(`https://graph.facebook.com/v18.0/${cr.wa_phone_id}/messages`, {method:'POST', headers:{Authorization:`Bearer ${cr.wa_token}`, 'Content-Type':'application/json'},
+      body:JSON.stringify({messaging_product:'whatsapp', to:phone, type:'template', template:{name, language:{code:lang}, components:params.length?[{type:'body', parameters:params.map(text=>({type:'text', text}))}]:[]}})}, 20000);
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok) return {ok:false, error:d?.error?.message||`HTTP ${r.status}`};
+    await logWaTemplateSend(env, c.Id, 'fmcg', {template:name, phone, leadId});
+    if(Number(leadId)) await d1InsertLeadMessage(env, leadId, String(c.Id), {role:'assistant', sender_type:'bot', content:`📄 WhatsApp template “${name}”: ${params.join(' · ')}`, ts:new Date().toISOString()}).catch(()=>{});
+    return {ok:true};
+  },
+  statusTemplate:async(env, c, rowId, status)=>{ const t=await ecomResolveTable(env, String(c.Id), 'orders'), o=t?await ecomGetOrderRow(env, t, String(c.Id), rowId):null; return !!o && (await ecomNotifyOrderStatus(env, c, {...o, status:'processing'}, {...o, status})).status==='sent'; },
+  listTemplates:async(env, c)=>{
+    const cr=resolveMetaCredentials(c, {})||c; if(!cr.waba_id || !cr.wa_token) return {ok:false, error:'WhatsApp is not connected', templates:[]};
+    const r=await fetchWithTimeout(`https://graph.facebook.com/v18.0/${cr.waba_id}/message_templates?fields=name,status,language,category,components&limit=200`, {headers:{Authorization:`Bearer ${cr.wa_token}`}}, 15000).catch(()=>null), d=await r?.json().catch(()=>({}));
+    if(!r?.ok) return {ok:false, error:d?.error?.message||'WhatsApp did not answer', templates:[]};
+    return {ok:true, templates:(d.data||[]).map(t=>({name:t.name, lang:t.language, status:t.status, category:t.category, body:(t.components||[]).find(x=>x.type==='BODY')?.text||''}))};
+  },
+  createTemplate:async(env, c, p)=>{
+    const cr=resolveMetaCredentials(c, {})||c; if(!cr.waba_id || !cr.wa_token) return {ok:false, error:'WhatsApp is not connected'};
+    const r=await fetchWithTimeout(`https://graph.facebook.com/v18.0/${cr.waba_id}/message_templates`, {method:'POST', headers:{Authorization:`Bearer ${cr.wa_token}`, 'Content-Type':'application/json'},
+      body:JSON.stringify({name:p.name, category:p.category, language:p.language, components:[{type:'BODY', text:p.body, example:{body_text:[p.example]}}, ...(p.buttons.length?[{type:'BUTTONS', buttons:p.buttons.map(text=>({type:'QUICK_REPLY', text}))}]:[])]})}, 20000).catch(()=>null), d=await r?.json().catch(()=>({}));
+    if(!r?.ok){ const e=d?.error; return /already exist/i.test(`${e?.message} ${e?.error_user_msg} ${e?.error_user_title}`)?{ok:true, status:'EXISTS'}:{ok:false, error:e?.error_user_msg||e?.message||'WhatsApp did not answer'}; }
+    return {ok:true, status:d.status||'PENDING'};
+  },
+  getFile:(env, key)=>env.ECOM_CATEGORY_MEDIA?.get(key), putFile:async(env, key, buf, type)=>{ if(!env.ECOM_CATEGORY_MEDIA) return false; await env.ECOM_CATEGORY_MEDIA.put(key, buf, {httpMetadata:{contentType:type}}); return true; },
+};
+// What our team wrote or sent in a chat (Chatwoot's copy of it) → shipped / payment checked.
+async function fmcgStaffMessage(env, c, clientId, body){
+  if(!isEcomEnabled(c) || !await fmOn(env, clientId)) return;
+  const convId=String(body.conversation?.id||''), text=String(body.content||'').trim(), lead=await engineLeadForChatwootBody(env, clientId, body);
+  if(text){
+    if(engineIsBotEcho(text, await engineRecentBotSends(env, clientId, convId))) return;
+    const {results}=lead?.Id?await env.DB.prepare(`SELECT content, sender_type FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 6`).bind(Number(lead.Id)).all().catch(()=>({results:[]})):{results:[]};
+    if(engineIsTemplateMessage(body) || (results||[]).some(r=>r.sender_type==='bot' && engineEchoNorm(r.content)===engineEchoNorm(text))) return;
+  }
+  const images=(body.attachments||[]).filter(a=>/image/.test(a?.file_type||'') && a.data_url).map(a=>a.data_url);
+  if(text || images.length) await fmOnStaff(env, FMCG_DEPS, c, {phone:lead?.Phone||chatwootBodyPhone(body), convId, text, images, lead});
+}
 // ✅ Confirmed orders (ecom-confirm.js): order + lead + Meta Purchase + review request in one step.
 const ECOM_CONFIRM_DEPS={
   json, requireSession, leadsTable:DEFAULT_LEADS_TABLE, ncFetch:(...a)=>ncFetch(...a), getClient:(env, id)=>getClientById(env, id),
@@ -32469,7 +32610,9 @@ async function ltPortalListings(env,c,clientId,source,cache=new Map()){
       const kind={packages:'packages',umrah:'umrah_groups',visas:'visas',cars:'cars',group_fares:'group_fares',special_fares:'special_fares'}[source];
       const table=kind&&taResolveTable(c,kind);
       if(!table||!env.NOCODB_BASE)return [];
-      const r=await ncFetch(env,`api/v2/tables/${table}/records?where=(client_id,eq,${clientId})&limit=200`);
+      const read=()=>ncFetch(env,`api/v2/tables/${table}/records?where=(client_id,eq,${clientId})&limit=200`);
+      let r=await read().catch(e=>{if(tcOn(c))return null;throw e;});
+      if(!r?.ok&&tcOn(c)){await new Promise(x=>setTimeout(x,400));r=await read();} // a failed read must not look like "nothing listed"
       if(!r.ok)return [];
       const records=(await r.json().catch(()=>({})))?.list||[];
       let outCarIds=new Set();
@@ -34552,7 +34695,7 @@ async function airTokenUserId(c){
 // No sender = the WhatsApp Business app on the phone. Text from the token's own user is checked
 // against the bot's recent sends (it may be the bot's own reply); its photos / files are not counted.
 export async function airTrackStaffOutgoing(env,c,clientId,body){
-  const convId=String(body?.conversation?.id||'');
+  const convId=String(body?.conversation?.id||''),at=new Date().toISOString();
   if(!convId||body.private||body.message_type!=='outgoing'||body.sender?.type==='agent_bot')return;
   if(engineIsTemplateMessage(body))return;
   let person=!body.sender;
@@ -34564,7 +34707,8 @@ export async function airTrackStaffOutgoing(env,c,clientId,body){
       person=!engineIsBotEcho(body.content,await engineRecentBotSends(env,clientId,convId));
     }
   }
-  if(person)await airStaffMark(env,clientId,convId);
+  // Tripcod: the time it was written, not after the wait above — else a hand-back in between is undone.
+  if(person)await airStaffMark(env,clientId,convId,tcOn(c)?{at}:{});
 }
 
 // ── Partners / suppliers (Extras → partners) ───────────────────────────────
@@ -34666,7 +34810,18 @@ async function airOnHandBack(env,clientId,lead){
   const convId=String(lead.ConversationID||'');
   await airStaffMark(env,clientId,convId,{handback:true});
   const phone=String(lead.Phone||'');
-  if(!phone||!convId||(await airPartnerGet(env,clientId,phone))?.status==='partner')return;
+  const partner=phone?(await airPartnerGet(env,clientId,phone))?.status:'';
+  if(!phone||!convId||partner==='partner')return;
+  if(tcOn(c)){
+    // Everything else that kept the bot quiet in this chat ends too: a "partner?" guess nobody
+    // confirmed, options waiting for a pick, a half-done booking request.
+    if(partner==='suggested')await airPartnerSet(env,clientId,phone,{status:'customer',by:'hand-back'});
+    const s0=await airLoad(env,clientId,phone).catch(()=>null);
+    if(s0){
+      const {opts,pick,nudgeAt,unknownCount,unknownSince,flightNoteAt,flightCheckAt,staffLinkSent,enquiry,prevStep,...rest}=s0;
+      await airSave(env,clientId,phone,{...rest,step:rest.step==='enquiry'?(prevStep||'menu'):rest.step}).catch(()=>{});
+    }
+  }
   const {results}=await env.DB.prepare(`SELECT role,content,ts FROM lead_messages WHERE lead_id=? ORDER BY ts DESC LIMIT 1`).bind(Number(lead.Id)).all().catch(()=>({results:[]}));
   const last=results?.[0];
   if(!last||last.role!=='user'||!String(last.content||'').trim()||Date.now()-Date.parse(last.ts||0)>23*3600000)return;
@@ -35007,6 +35162,8 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   // recording that couldn't be transcribed, or a photo / file, gets no reply at all — never the
   // normal bot (it would improvise: "voice notes aren't coming through…"). The team gets a note.
   if(!airIsStyle(c))return null;
+  const tc=tcOn(c); // Tripcod only (tripcod.js)
+  if(tc)tcUnstick(c,state);
   const unreadable=!['text','voice'].includes(mediaType)||(mediaType==='voice'&&/^\(SYSTEM NOTE/i.test(String(userText||'')));
   if(unreadable){
     if(state.stage==='human_handover'||state.lead?.Handover==='Yes')return {silent:true};
@@ -35021,7 +35178,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   // One of the options sent for an earlier question (airindia-intel.js): its action, or its question
   // asked in the customer's place. Chats keeps the option's title.
   let st=await airLoad(env,clientId,phone).catch(()=>null);
-  const picked=airOptionPick(st?.opts,text),pickedQ=!!picked?.q;
+  const picked=(tc&&tcListPick(st?.pick,text))||airOptionPick(st?.opts,text),pickedQ=!!picked?.q;
   if(picked)text=picked.q||picked.value;
   const convId=state.convId,today=airLocalToday(c),human=c.handover_enabled!=='No';
   // Malayalam / Manglish / Hindi / Arabic travel words and common misspellings in plain English —
@@ -35037,13 +35194,19 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   if(st&&('greet' in st||'greetAt' in st)){const {greet,greetAt,...rest}=st;st=Object.keys(rest).some(k=>k!=='at')?rest:null;}
   // Handed to the team (agent request, repeated question, no portal link): the bot stays silent —
   // no reply and no flow — until the team hands the chat back.
-  if(state.stage==='human_handover'||state.lead?.Handover==='Yes')return {silent:true};
+  // Tripcod: what the customer asks the bot for by name or by tapping — a package group, a menu row,
+  // a listed item — is still answered when the chat went to the team by itself, or a teammate wrote
+  // lately. Only "Take over" in Chats stops it.
+  const tcTap=tc&&(/^(?:TPORTAL|TENQUIRE|TMENU|AIR):/i.test(text)||!!airTapValue(text,{human})||(airIsMenuWord(text)&&!airIsGreetingOnly(text)));
+  const tcAsks=tcTap||(tc&&!!tcKindIn(text)&&!airIsAfterSale(flightText));
+  const handedOver=state.stage==='human_handover'||state.lead?.Handover==='Yes';
+  if(handedOver&&(!tcAsks||engineManualTakeoverActive(state.lead)))return {silent:true};
   // A partner / supplier (payments, settlements, ticket counts, forwarded fares) never gets the
   // booking flow: a note and ledger entries for the team instead. A newly spotted one waits for a
   // person's ✓ ("/partner" or Travel Settings → 🤝 Partners) — the bot stays quiet meanwhile.
   if(airExtraOn(c,'partners')&&phone){
     const pr=await airPartnerGet(env,clientId,phone);
-    if(pr&&pr.status!=='customer')return await airPartnerTurn(env,c,clientId,state,phone,text,{known:pr});
+    if(pr&&pr.status!=='customer'&&!(tcAsks&&pr.status==='suggested'))return await airPartnerTurn(env,c,clientId,state,phone,text,{known:pr});
     if(!pr&&!picked&&!/^[A-Z_]{2,12}:/.test(text)&&airLooksPartnerTalk(text)){
       const chk=await airPartnerCheck(env,c,state,text).catch(()=>null);
       if(chk?.partner)return await airPartnerTurn(env,c,clientId,state,phone,text,{check:chk});
@@ -35052,9 +35215,9 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   // A teammate wrote in this chat within the quiet hours (Extras → staff_quiet): they have it.
   // Exception: a package / item the customer clearly names ("year end farm trip") is still sent —
   // that is known, never improvised. Anything else stays with the teammate.
-  let staffOk=false;
-  if(await airStaffActiveAt(env,c,clientId,{convId,leadId:state.leadId,lead:state.lead})){
-    if(/^(?:TPORTAL|TENQUIRE):/i.test(text))staffOk=true;
+  let staffOk=handedOver;
+  if(!handedOver&&await airStaffActiveAt(env,c,clientId,{convId,leadId:state.leadId,lead:state.lead})){
+    if(tcAsks||/^(?:TPORTAL|TENQUIRE):/i.test(text))staffOk=true;
     else if(!picked&&!airIsChatReply(text)&&!airIsGreetingOnly(text)){
       const cache=new Map(),entries=[];
       for(const source of Object.keys(LT_PORTAL_SOURCES)){
@@ -35082,8 +35245,8 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   const greetBack=!menuItem&&airIsGreetingOnly(text)&&airChatOngoing(st&&{t:st.at||st.t},null);
   const d0=menuItem?{type:'menu_item'}:pickedQ?{type:'ai'}:airDecide(st,text,{human,today,isPlace:airPlaceKnown,isCountry:v=>!!airPlaceCountry(v),localText:ltLocalTravelText,...AIR_EXACT});
   // A teammate is active: only the named item (or a tapped one) — no welcome, AI or flow step.
-  const d=staffOk&&!['portal','enquire'].includes(d0.type)?{type:'staff_item'}:d0;
-  const base={route:'travel_airindia',next:state.stage||'new',preserveCrmStage:true,lang,historyUserText:picked?picked.title:text,qualAnswers:state.qualAnswers||{},...(c._airLang?{_airLang:c._airLang}:{})};
+  const d=staffOk&&!['portal','enquire'].includes(d0.type)&&!tcTap&&!(tc&&menuItem)?{type:'staff_item'}:d0;
+  const base={route:'travel_airindia',next:state.stage||'new',preserveCrmStage:true,lang,historyUserText:picked?picked.title:text,qualAnswers:state.qualAnswers||{},...(c._airLang?{_airLang:c._airLang}:{}),...(tc&&staffOk?{_staffOk:true}:{})};
   const picker=(t,rows,o={})=>()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,t,rows,o);
   // A short answer now, the current step again AIR_FLOW_DELAY_MS later.
   const stamp=Date.now();
@@ -35092,6 +35255,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   // a message we can't answer leaves them waiting (hold) and gets no reply.
   const waiting=!picked&&airOptionsWaiting(st?.opts),hold=st?.opts?{opts:st.opts}:{};
   if(keep.opts)keep.opts={...keep.opts,done:true};
+  delete keep.pick; // a number picks only from the list sent last
   const backTurn=async(answer)=>{
     await airSave(env,clientId,phone,{...keep,t:stamp});
     return {turn:{...base,text:answer,deliver:async()=>{
@@ -35207,6 +35371,9 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     const rows=kinds.map(({kind:k,n})=>({title:`${LT_PACKAGE_KINDS[k].emoji} ${LT_PACKAGE_KINDS[k].title}`,value:`${LT_PORTAL_PREFIX}packages:kind-${k}`,...(kinds.length>3?{description:`${n} ${n===1?'option':'options'}`}:{})}));
     return {turn:{...b,text:q,deliver:picker(q,rows)}};
   };
+  // Tripcod: details go as text, whole — as written in the catalogue (a translation is cut short), never
+  // as a voice note only, and again when asked again (the repeat guards drop the same text for 2 minutes).
+  const tcSend=t=>{if(c._voiceOnce)c._voiceOnce.used=true;return engineDeliverReply(env,{...c,_airLang:'',_tcRepeat:true},clientId,convId,t,{mediaType:'text',langCode:lang});};
   const catalogueTurn=async(source,{all:everything=false,kind='',from=0}={})=>{
     const meta=LT_PORTAL_SOURCES[source];
     if(!meta)return null;
@@ -35265,6 +35432,16 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     if(left>10)options.push({title:`➡️ More (${left-9})`,value:`${LT_PORTAL_PREFIX}${source}:more-${start+9}`});
     const interactive={type:'list',body:{text:reply.slice(0,1024)},action:{button:'View list',sections:[{title:engineTruncateButtonTitle(vk?vk.title:meta.label,24),
       rows:options.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24),...(o.description?{description:engineTruncateButtonTitle(o.description,72)}:{})}))}]}};
+    // Tripcod: farm stays, safaris and dhow cruises are written out with their details, not only behind
+    // "View list"; a tap or the number picks one.
+    if(tc&&pkind&&pkind!=='other'){
+      const cards=tcOptionsText(rows),q=reply.replace(/\nTap \*View list\*.*$/,'\nTap *View list* or reply with the number to choose one.');
+      await airSave(env,clientId,phone,{...keep,t:stamp,asked:source,askedAt:stamp,list,pick:options.slice(0,rows.length).map(({title,value})=>({title,value}))});
+      return {turn:{...base,text:`${cards}\n\n${q}`,serviceCategory:meta.category,deliver:async()=>{
+        await tcSend(cards);
+        return ltSendPicker(env,c,clientId,convId,phone,inboxId,q,options,{interactive:{...interactive,body:{text:q}}});
+      }}};
+    }
     return {turn:{...base,text:reply,serviceCategory:meta.category,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,reply,options,{interactive})}};
   };
   // A package's own booking link (dashboard → Packages → Booking link); '' for anything else.
@@ -35289,8 +35466,11 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
         // WhatsApp delivers uploaded files more slowly than text: each text after the files waits a
         // moment, so neither the details nor the booking question arrive before the PDF / video.
         const gap=()=>new Promise(r=>setTimeout(r,Math.max(0,Number(env.AIRINDIA_MEDIA_GAP_MS??4000))));
-        const m=row.media?.length&&convId?await airSendCatalogueMedia(env,c,clientId,convId,row,{details:detail}):{captioned:false};
-        if(!m.captioned){if(row.media?.length)await gap();await engineDeliverReply(env,c,clientId,convId,detail,{mediaType:'text',langCode:lang});}
+        // Tripcod: the details first, as their own message — as a caption they were lost whenever WhatsApp
+        // refused the file after Chatwoot had accepted it.
+        if(tc)await tcSend(detail);
+        const m=row.media?.length&&convId?await airSendCatalogueMedia(env,c,clientId,convId,row,{details:tc?'':detail}):{captioned:false};
+        if(!tc&&!m.captioned){if(row.media?.length)await gap();await engineDeliverReply(env,c,clientId,convId,detail,{mediaType:'text',langCode:lang});}
         if(row.media?.length)await gap();
         if(bookUrl)await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,bookUrl,inboxId,taPackageBookingCta(pkg));
         else await ltSendPicker(env,c,clientId,convId,phone,inboxId,AIR_BOOK_PROMPT,[{title:'✅ Book Now',value:`${LT_ENQUIRE_PREFIX}${source}:${row.id}`},{title:'📋 Menu',value:`${AIR_PREFIX}menu`}]);
@@ -35328,6 +35508,20 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     const q=airMatchQuestion(m.options,m.typo);
     return itemsTurn(q,m.options);
   };
+  // Tripcod: "Desert Safari" / "Farm Stay" / "Dhow Cruise" anywhere in a message, in any language (a
+  // voice note's transcript) → that group with its details, or the one item clearly named.
+  const tcKindTurn=async()=>{
+    const bare=tcBareKind(text),kind=bare||tcKindIn(text);
+    if(!kind||picked||tcTap||menuItem||airIsAfterSale(flightText)||AIR_PRICE_CAP.test(text)||/\b(?:cheap\w*|lowest)\b/i.test(text))return null;
+    if(d.type==='enquiry_details'&&!bare)return null; // "safari, 12 Dec, 2 adults" are booking details
+    if(!bare&&keep.lastItem&&airChatOngoing(st,state.lastMsgAt)&&AIR_BACK_REF.test(text))return null;
+    if(keep.step==='enquiry'){keep.step=keep.prevStep||'menu';keep.enquiry=null;keep.prevStep=null;}
+    if(!bare){
+      const m=airMatchCatalogue(await ltPortalListings(env,c,clientId,'packages',new Map()),airWithoutHome(text));
+      if(m?.sure)return portalTurn('packages',m.sure.id);
+    }
+    return catalogueTurn('packages',{kind});
+  };
   // Catalogue items to choose from: one → buttons; more → a list with each one's place, nights and
   // price as saved in the catalogue (buttons cut the names and show no details).
   const itemsTurn=(q,items)=>{
@@ -35337,6 +35531,10 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
       rows:rows.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24),...(o.description?{description:engineTruncateButtonTitle(o.description,72)}:{})}))}]}}:null;
     return {turn:{...base,text:q,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,q,rows,interactive?{interactive}:{})}};
   };
+  if(tc&&['ai','welcome','slots','enquiry_details','staff_item'].includes(d.type)){
+    const t=await tcKindTurn().catch(e=>{reportOpsError(env,'Tripcod package group failed',e,{clientId}).catch(()=>{});return null;});
+    if(t)return t;
+  }
   // A route is known: what is still missing is asked, or the flights are searched.
   const detailsTurn=async(details)=>{
       // A country with several airports ("UAE") → which city, keeping everything else they said.
@@ -39008,7 +39206,7 @@ async function engineSendChatwootReplyPart(env, c, clientId, convId, trimmed, in
     // went to this chat < 2 min ago — usually a second webhook answering the same message.
     // 🧠 Understand previous answers turns the same guard on for this account: the customer sending
     // the same question twice must not get the same answer (or the same split part) twice.
-    if(!await hfReplyClaim(env, clientId||c.Id, convId, trimmed, {force:guardForce})){ botTrace(c,'duplicate_reply_blocked',{}); return true; }
+    if(!c._tcRepeat && !await hfReplyClaim(env, clientId||c.Id, convId, trimmed, {force:guardForce})){ botTrace(c,'duplicate_reply_blocked',{}); return true; }
     const sent=await cwSendText(c, convId, trimmed, inReplyTo);
     if(sent.quoted) botTrace(c,'human_like_quote',{in_reply_to:String(inReplyTo)});
     // Chatwoot down, slow or overloaded right now → keep the reply and send it as soon as Chatwoot
@@ -41664,7 +41862,7 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
     if(np!==finalText){ botTrace(c, 'pc_no_price', {before:finalText, after:np}); finalText=np; }
   }
   let quoteId=smart.wa_quote?engineBpTakeQuote(convId):'';
-  if(rqConfig(c).any){
+  if(rqConfig(c).any && !c._tcRepeat){
     // finalText, never the draft: what was taken out above (HANDOVER: / CHECK: lines, prices) stays out.
     const g=await engineRqGuardOutgoing(env, c, clientId, convId, finalText, {langCode, quickReplies});
     if(g.drop) return false;
@@ -42346,7 +42544,11 @@ export async function engineHandoverSilenceTurn(env, c, clientId, body, state, p
       state.hilloraFresh=true;
     }
   }
+  tcUnstick(c,state); // Tripcod: handed back, but left on the "needs agent" stage
   const handedOver=!!state.lead && (state.lead.Handover==='Yes' || state.stage==='human_handover');
+  // Tripcod on the Airindia flow: the flow itself stays silent for a handed-over chat, except for what
+  // the customer names or taps (engineHandleAirIndiaCore).
+  if(handedOver && tcOn(c) && !state.lead?.DsrStaff && airIsStyle({...c,...await ltTravelSettingsStored(env,clientId,c).catch(()=>({}))})) return null;
   // Sahara: the bot is silent for a handed-over chat until staff close its Handover card (or hand
   // the chat back), not just for healthcare's usual 5 hours.
   const healthcare=engineHealthcareHandoverSilenceActive(c,state,startMs) || (saharaIsStyle(c) && handedOver);
@@ -43698,7 +43900,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         }
         const work=new Promise(r=>setTimeout(r, 8000))
           .then(()=>engineTrackHumanAgentReply(env, clientId, body, at, c).catch(()=>{}))
-          .then(()=>engineV2On(c)?engineV2HandleStaffMessage(env, c, clientId, body):engineRecordStaffReply(env, c, clientId, body)).catch(()=>{});
+          .then(()=>engineV2On(c)?engineV2HandleStaffMessage(env, c, clientId, body):engineRecordStaffReply(env, c, clientId, body)).catch(()=>{})
+          .then(()=>fmcgStaffMessage(env, c, clientId, body)).catch(e=>reportOpsError(env, 'fmcg staff message', e, {clientId}).catch(()=>{}));
         if(ctx?.waitUntil) ctx.waitUntil(work); else await work;
       }
       return json({ok:true, handled:'agent-reply-tracked'});
@@ -43808,6 +44011,13 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       return json({ok:true, skipped:'lead-lookup-failed'});
     }
 
+    // 🌶️ FMCG order flow: answers this account's WhatsApp chats itself (below). Where the bot may not
+    // answer (taken over, bot off…), a payment screenshot still moves the order on.
+    const fmcg=state.channel!=='instagram' && isEcomEnabled(c) && await fmOn(env, clientId);
+    const fmcgMsg=()=>({phone, convId, name, inboxId:state.inboxId||'', text, mediaType, stage:state.stage, lead:state.leadId||state.lead?{...(state.lead||{}), Id:state.leadId||state.lead?.Id}:null,
+      media:Array.isArray(body.bp_burst_items)&&body.bp_burst_items.length?body.bp_burst_items:mediaUrl?[{type:mediaType, url:mediaUrl}]:[], onStage:s=>{ state.stage=s; }});
+    const fmcgWatch=()=>{ if(!fmcg) return; const p=fmObserve(env, FMCG_DEPS, c, fmcgMsg()).catch(e=>reportOpsError(env, 'fmcg payment check', e, {clientId}).catch(()=>{})); ctx?.waitUntil?.(p); return ctx?.waitUntil?undefined:p; };
+
     // Manual takeover from Chats (see handleChatHandover): the bot stays silent on this lead,
     // whatever handover_silence_enabled says, until someone taps "Hand back to bot". The
     // customer's message still goes into the Chats thread and bumps LastMsgAt so staff see it.
@@ -43824,6 +44034,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       const takeoverHist=(text && engineV2On(c))?[...(state.history||[]), {role:'user', content:text, ts:now}].slice(-40):null;
       await engineUpsertLead(env, 'PATCH', state.leadId, {LastMsgAt:now, ...(takeoverHist?{ConvHistory:JSON.stringify(takeoverHist)}:{})});
       await engineSilentBabyCareOrderUpdate(env, c, clientId, phone, text, state.lead, ctx);
+      await fmcgWatch();
       await logEngineSkip(env, clientId, phone, convId, 'manual-takeover', `taken over by ${state.lead.HandoverBy}`);
       return json({ok:true, skipped:'manual-takeover'});
     }
@@ -43833,6 +44044,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // the lead so the CRM stays current, then return. Mirrors the per-inbox check below.
     if(c.bot_reply_disabled==='Yes'){
       await engineCollectLeadWithoutReply(env, c, clientId, body, state, parsed, text);
+      await fmcgWatch();
       await logEngineSkip(env, clientId, phone, convId, 'bot-reply-disabled', 'Settings → Bot Auto-Reply is off — lead collected, no AI reply');
       return json({ok:true, skipped:'bot-reply-disabled', lead_collected:true});
     }
@@ -43843,6 +44055,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     if(bpOfficeHoursHold(c)){
       const oh=bpOfficeConfig(c);
       await engineCollectLeadWithoutReply(env, c, clientId, body, state, parsed, text);
+      await fmcgWatch();
       await logEngineSkip(env, clientId, phone, convId, 'office-hours', `Office hours ${bpHourLabel(oh.start)} – ${bpHourLabel(oh.end)} (Mon–Sat) — the team replies, lead collected`);
       return json({ok:true, skipped:'office-hours', lead_collected:true});
     }
@@ -43861,6 +44074,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     }
     if(inboxBotOff){
       await engineCollectLeadWithoutReply(env, c, clientId, body, state, parsed, text);
+      await fmcgWatch();
       await logEngineSkip(env, clientId, phone, convId, 'inbox-bot-disabled', `inbox ${state.inboxId} — AI reply off, lead collected`);
       return json({ok:true, skipped:'inbox-bot-disabled', lead_collected:true});
     }
@@ -43871,6 +44085,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     const aiGate=await aiReplyGate(env, c, state.inboxId);
     if(!aiGate.allowed){
       await engineCollectLeadWithoutReply(env, c, clientId, body, state, parsed, text);
+      await fmcgWatch();
       await logEngineSkip(env, clientId, phone, convId, 'ai-reply-'+aiGate.reason, aiGate.detail||aiGate.reason);
       return json({ok:true, skipped:'ai-reply-'+aiGate.reason, lead_collected:true});
     }
@@ -43902,7 +44117,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // Healthcare always pauses the bot for five hours after human handover. Repeat button taps
     // and new patient messages stay silent in that window so the AI never talks over clinic staff.
     // Other industries retain the existing per-client indefinite-silence setting.
-    const handoverSilent=await engineHandoverSilenceTurn(env, c, clientId, body, state, parsed, text, startMs, ctx);
+    // (The FMCG flow decides this itself: a payment or a delivery answer still counts after a handover.)
+    const handoverSilent=fmcg?null:await engineHandoverSilenceTurn(env, c, clientId, body, state, parsed, text, startMs, ctx);
     if(handoverSilent) return handoverSilent;
     if(state.personalContact || fcExcluded(c, phone)){ await logEngineSkip(env, clientId, phone, convId, 'personal-contact'); return json({ok:true, skipped:'personal-contact'}); }
     // A soft opt-out ("don't keep messaging me", Reply Quality) only stops OUR messages: when the
@@ -43913,14 +44129,14 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // Past every bot-off / takeover / silence check: this message is the bot's to answer.
     ctx?.turnStep?.('working out the reply', true);
     // Reply Quality → a 👍 / 🙏 / WhatsApp reaction, or "ok" after a statement, needs no reply.
-    if(rqConfig(c).ignore_reactions && mediaType==='text' && rqIsNoReplyNeeded(text, state.activeHistory||state.history, engineAttrsObj(body.content_attributes)?.is_reaction===true||engineAttrsObj(body.message?.content_attributes)?.is_reaction===true)){
+    if(!fmcg && rqConfig(c).ignore_reactions && mediaType==='text' && rqIsNoReplyNeeded(text, state.activeHistory||state.history, engineAttrsObj(body.content_attributes)?.is_reaction===true||engineAttrsObj(body.message?.content_attributes)?.is_reaction===true)){
       await logEngineSkip(env, clientId, phone, convId, 'rq-no-reply-needed', 'Reply Quality: reaction / emoji / acknowledgement — no reply needed');
       return json({ok:true, skipped:'no-reply-needed'});
     }
 
     // After-sales support: won/converted leads never enter the AI pipeline.
     // Open ticket → append message silently (no reply). No open ticket → create one and confirm.
-    if(state.stage==='won'||state.stage==='converted'){
+    if(!fmcg && (state.stage==='won'||state.stage==='converted')){
       const openTicket=await supportTicketFindOpen(env, clientId, phone);
       if(openTicket){
         await supportTicketAppendMessage(env, openTicket.id, openTicket.lead_id, clientId, text||'');
@@ -44066,6 +44282,24 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     if(mediaType==='text' && tappedTitle && !/^[A-Z][A-Z0-9_]*:/.test(tappedTitle)) state.threadText=tappedTitle;
     const tapResolved=engineTapResolve(state.history, text);
     if(tapResolved) text=tapResolved;
+    // 🌶️ FMCG / Food & Beverages order flow (ecom-fmcg-store.js). While it is on it takes every WhatsApp
+    // message: it sells, answers from the store's facts, or stays silent for the team — the bot below
+    // never answers as well.
+    if(fmcg && convId && !ENGINE_OPT_OUT_WORDS.includes(String(text||'').toLowerCase().trim()) && !(state.leadOptOut==='Yes')){
+      const fm=await fmTurn(env, FMCG_DEPS, c, fmcgMsg()).catch(async e=>{ await reportOpsError(env, 'FMCG turn failed', e, {clientId}).catch(()=>{}); return {silent:true, why:'error'}; });
+      if(fm?.turn){
+        if(fm.threadText) state.threadText=fm.threadText;
+        const said=text||fm.spoken||(mediaUrl?`(sent a ${mediaType==='image'?'photo':'file'})`:'');
+        await enginePersistFirstGreetingTurn(env,c,clientId,state,said,messageId,isNewLead,fm.turn,startMs,mediaType,ctx);
+        return json({ok:true,route:'fmcg',sent:true});
+      }
+      if(fm){
+        await engineCollectLeadWithoutReply(env,c,clientId,body,state,parsed,state.threadText||text);
+        engineSendChatwootTyping(env, c, convId, false);
+        await logEngineSkip(env,clientId,phone,convId,'fmcg-'+fm.why,'FMCG order flow: no reply, left for the team');
+        return json({ok:true,skipped:'fmcg-'+fm.why,lead_collected:true});
+      }
+    }
     // 🧠 Smarter WhatsApp agent → emoji reactions: a plain "ok" / "thanks" / 👍 after a bot message
     // that asked nothing gets a 👍 or ❤️ reaction on the customer's message, not another text.
     if(_bpSmart.wa_reactions && state.channel!=='instagram' && mediaType==='text' && !isNewLead && c.bot_reply_disabled!=='Yes' && !engineAutoBotSilenced(c)){
@@ -47637,10 +47871,13 @@ async function handleEcomPublicOrder(request, env, ctx=null){
     await reportOpsError(env, 'handleEcomPublicOrder', new Error(data?.msg||data?.error||`HTTP ${r.status}`), {clientId, ordersTable});
     return json({error:'Something went wrong saving your order — please try again or contact us directly.'}, 502);
   }
+  // 🌶️ FMCG flow: the payment QR goes out on WhatsApp (when the chat is open) and to the order page.
+  const saved=await r.json().catch(()=>null);
+  const payment=saved?.Id?await fmOnWebOrder(env, FMCG_DEPS, c, {...orderBody, Id:saved.Id}).catch(async e=>{ await reportOpsError(env, 'fmcg website order', e, {clientId}).catch(()=>{}); return null; }):null;
   // Purchase to Meta with the same event id as order.html's Pixel (one event, matched both ways).
   const wc=metaWebCapiInfo(request, body.capi);
   await metaWebCapiSend(env, ctx, c, 'purchase', {Phone:phone, Email:email}, {value:Number(product.price)||0, currency:product.currency||'', eventId:wc.eventId||('web_'+order_id), web:wc.web});
-  return json({ok:true, order_id});
+  return json({ok:true, order_id, ...(payment?{payment}:{})});
 }
 
 // Directory/homepage listing for onshope.com — every client that has published a store (has a
@@ -62493,6 +62730,7 @@ export default {
       else if(url.pathname==='/ecom/orders/from-chat' && request.method==='POST'){ res=await handleEcomOrderFromChat(request, env); }
       else if(url.pathname.startsWith('/ecom/orders/') && (res=await ocHandleRoute(request, env, ECOM_CONFIRM_DEPS, url))){ /* ✅ Confirmed + predicted orders — ecom-confirm.js */ }
       else if(url.pathname.startsWith('/cleaning/') && (res=await clnHandleRoute(request, env, cleaningDeps(ctx), url))){ /* 🧹 Cleaning — cleaning.js */ }
+      else if(url.pathname.startsWith('/fmcg/')){ res=await fmRoute(request, env, FMCG_DEPS, url); /* 🌶️ FMCG flow + skin — ecom-fmcg-store.js */ }
       else if(url.pathname.startsWith('/ecom-crm/') && (res=await ecrmHandleRoute(request, env, ECOM_CRM_DEPS, url))){ /* 🛍️ Ecom CRM skin — ecom-crm.js */ }
       else if(url.pathname.startsWith('/fazil/')){ res=await fdHandleRoute(request, env, FAZIL_DEPS, url); /* Fazil Desk — fazil-routes.js */ }
       else if(url.pathname==='/ecom/orders/index' && request.method==='GET'){ res=await handleEcomOrdersIndex(request, env); }
@@ -63337,6 +63575,7 @@ export default {
     // 5-minute break between batches needs finer than the 15-minute tick. Cheap when idle: one
     // indexed D1 query.
     else if(event.cron==='* * * * *'){ ctx.waitUntil(bcjRunDue(env, bcjDeps(env)).catch(e=>reportOpsError(env, 'broadcast jobs', e)));
+      ctx.waitUntil(fmCron(env, FMCG_DEPS).catch(e=>reportOpsError(env, 'fmcg jobs', e)));   // 🌶️ the one reminder, delivery checks, reorder
       // Fazil Desk: fares that expired and holds that ran out → closed / seats back for the bot (fazil-fares.js).
       ctx.waitUntil(fdFaresTick(env, FAZIL_DEPS).catch(e=>reportOpsError(env, 'fazil fares', e)));
       ctx.waitUntil(fdContractsTick(env, FAZIL_DEPS).catch(e=>reportOpsError(env, 'fazil contracts', e)));   // contracts that end in 60 / 30 days
