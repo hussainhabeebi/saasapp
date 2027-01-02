@@ -491,12 +491,12 @@ export function ltCatalogueTerms(source,r,title=''){
 // A catalogue item's own files for WhatsApp (Travel Agency → each catalogue's "Photos & files for
 // WhatsApp"): up to 3 photos, a video and a PDF, in send order. Only https links.
 export const LT_MEDIA_FIELDS=[['image_url','image'],['image_url_2','image'],['image_url_3','image'],['video_url','video'],['pdf_url','pdf']];
-export function ltCatalogueMedia(r,name=''){
+// many: a field may hold several links (spaces, commas or lines between them).
+export function ltCatalogueMedia(r,name='',{many=false}={}){
   const out=[];
   for(const [f,kind] of LT_MEDIA_FIELDS){
-    const url=String(r?.[f]||'').trim();
-    if(!/^https:\/\/\S+$/i.test(url))continue;
-    out.push({kind,url,...(kind==='pdf'?{filename:`${String(name||'details').replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-|-$/g,'').slice(0,60)||'details'}.pdf`}:{})});
+    const raw=String(r?.[f]||'').trim();
+    for(const url of many?raw.split(/[\s,;]+(?=https:)/i).map(x=>x.replace(/[,;]+$/,'')):[raw])if(/^https:\/\/\S+$/i.test(url))out.push({kind,url,...(kind==='pdf'?{filename:`${String(name||'details').replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-|-$/g,'').slice(0,60)||'details'}.pdf`}:{})});
   }
   return out;
 }
@@ -505,8 +505,8 @@ export function ltFareRoute(r){
   const side=String(r?.sector||'').split(/\s*(?:→|➡️?|⇒|>|–|—|-|\/|\bto\b)\s*/i).map(x=>x.trim()).filter(Boolean);
   return {from:String(r?.from_city||'').trim()||side[0]||'',to:String(r?.to_city||'').trim()||side[1]||''};
 }
-export function ltPortalRows(source,records,{today=new Date().toISOString().slice(0,10),outCarIds=new Set()}={}){
-  const rows=[];
+export function ltPortalRows(source,records,{today=new Date().toISOString().slice(0,10),outCarIds=new Set(),full=false}={}){
+  const rows=[],cap=full?6000:700; // full: a package's details uncut (tripcod.js)
   for(const r of records||[]){
     if(!r||CLOSED.test(String(r.status||'').trim()))continue;
     const id=String(r.Id??r.id??'').trim();
@@ -514,11 +514,11 @@ export function ltPortalRows(source,records,{today=new Date().toISOString().slic
     let row=null;
     if(source==='packages'&&r.name){
       const price=money(Number(r.sell_price)>0?r.sell_price:r.base_price,r.currency);
-      const inc=list(r.inclusions).slice(0,8),exc=list(r.exclusions).slice(0,5);
+      const inc=list(r.inclusions).slice(0,full?60:8),exc=list(r.exclusions).slice(0,full?60:5);
       const region=taPackageRegion(r);
       row={title:r.name,region,description:join(region&&TA_PKG_REGIONS[region].label,r.destination,r.nights?`${r.nights}N`:'',price&&`from ${price}`),
         detail:[`🏝️ *${r.name}*`,join(region&&`${TA_PKG_REGIONS[region].emoji} ${TA_PKG_REGIONS[region].label}`,r.type,r.destination),r.nights?`🌙 ${r.nights} night${Number(r.nights)===1?'':'s'}`:'',(r.pax_min||r.pax_max)?`👥 ${r.pax_min||1}–${r.pax_max||r.pax_min} travellers`:'',price?`💰 *${price}* per person`:'',
-          inc.length?`\n✅ *Includes*\n${inc.map(x=>'• '+x).join('\n')}`:'',exc.length?`\n❌ *Excludes*\n${exc.map(x=>'• '+x).join('\n')}`:'',r.description?`\n${String(r.description).trim().slice(0,700)}`:'',r.notes?`\n${String(r.notes).trim().slice(0,700)}`:''].filter(Boolean).join('\n')};
+          inc.length?`\n✅ *Includes*\n${inc.map(x=>'• '+x).join('\n')}`:'',exc.length?`\n❌ *Excludes*\n${exc.map(x=>'• '+x).join('\n')}`:'',r.description?`\n${String(r.description).trim().slice(0,cap)}`:'',r.notes?`\n${String(r.notes).trim().slice(0,cap)}`:''].filter(Boolean).join('\n')};
     }
     if(source==='umrah'&&r.name){
       if(r.departure_date&&String(r.departure_date).slice(0,10)<today)continue;
@@ -570,7 +570,7 @@ export function ltPortalRows(source,records,{today=new Date().toISOString().slic
           price?`💰 *${price}* per person`:'',r.booking_deadline?`⏳ Book by ${shortDate(r.booking_deadline)}`:'',r.remarks?`\n${String(r.remarks).slice(0,300)}`:''].filter(Boolean).join('\n')};
     }
     if(row){
-      const media=ltCatalogueMedia(r,row.title);
+      const media=ltCatalogueMedia(r,row.title,{many:full});
       rows.push({id,title:clip(row.title,60),description:clip(row.description,72),detail:row.detail,...(source==='visas'?{kind:ltVisaKind(r)}:source==='packages'?{kind:ltPackageKind(r)}:{}),...(row.fare?{fare:row.fare}:{}),...(row.region!==undefined?{region:row.region}:{}),...(media.length?{media}:{}),terms:ltCatalogueTerms(source,r,row.title),
         ...(source==='packages'&&r.keywords?{keywords:String(r.keywords).split(/[,;\n]/).map(x=>x.replace(/\s+/g,' ').trim()).filter(Boolean)}:{})});
     }

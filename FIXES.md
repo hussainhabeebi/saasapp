@@ -966,3 +966,15 @@ New task makes: an empty `position` was refused by the table, and project automa
 **Fix:** `position` is 0 unless given; automation is skipped when `pmTaskRow` finds no project.
 **Don't revert:** the Claude connector's tasks (`mcp-server.js`) are made the same way.
 **Tested:** `mcp.test.js` ("tasks and meetings").
+
+### 55 — [backend] Tripcod: choosing one Farm Stay did not work
+**Area:** `tripcod.js` (`tcListRows`, `tcListText`, `tcListPick`, `tcRowKind`, `tcVideoType`), the `tc` branches of
+`catalogueTurn`, `ltPortalListings` and `taSendPackageMediaItem` in `worker.js`; `full` / `many` options in `live-travel-wa-menu.js`.
+**Broke:** WhatsApp cuts a list row to 24 characters and sends back only that text. Farms whose names start alike
+became the same row, so a tap re-sent the whole list or opened the wrong farm, and no videos followed. After one
+option was opened, the next number was ignored. All details were sent at once (entry 53). A farm with "safari" in its
+name was left out of the list. Notes were cut at 700 characters; two links in the video field sent nothing.
+**Fix:** rows are numbered and drop the words they share; the list shows names and prices only, and the option picked
+comes with its full details and files. Numbers keep working after an option is opened, but not during a booking.
+**Don't revert:** the number at the start of each row is what keeps two farms apart.
+**Tested:** `tripcod.test.js` ("Farm Stay").

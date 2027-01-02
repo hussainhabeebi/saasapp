@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker, { engineHandleAirIndia, engineHandoverSilenceTurn, airTrackStaffOutgoing } from './worker.js';
-import { tcOn, tcKindIn, tcBareKind, tcListPick, tcOptionsText } from './tripcod.js';
+import { tcOn, tcKindIn, tcBareKind, tcListPick, tcListRows, tcListText, tcRowKind, tcVideoType } from './tripcod.js';
 
 class D1Statement {
   constructor(db,sql,args=[]){this.db=db;this.sql=sql;this.args=args;}
@@ -40,6 +40,7 @@ async function harness({name='Tripcod Travels and Solutions',packages=[SAFARI,..
   globalThis.fetch=async(url,opts={})=>{
     const u=String(url);
     if(u==='https://files.test/safari.pdf')return new Response('%PDF-1.4 x',{headers:{'content-type':'application/pdf'}});
+    if(u.startsWith('https://files.test/v'))return new Response('\0\0\0\x18ftypisom-video',{headers:{'content-type':'application/octet-stream'}});
     if(u.includes('generativelanguage.googleapis.com')){
       if(/Translate the following/.test(String(opts.body)))return Response.json({candidates:[{content:{parts:[{text:'[ML] short'}]}}]});
       return Response.json({candidates:[{content:{parts:[{text:'{"known":false,"answer":"","topic":"","kind":"business","book":false,"agent":false}'}]}}]});
@@ -85,7 +86,20 @@ describe('helpers', ()=>{
     assert.equal(tcListPick(rows,'2').value,'2');assert.equal(tcListPick(rows,'a farm').value,'1');
     for(const t of ['3','farm','2 adults',''])assert.equal(tcListPick(rows,t),null,t);
     assert.equal(tcListPick(undefined,'1'),null);
-    assert.match(tcOptionsText([{title:'A',detail:'x\n💰 5'}]),/^\*1\. A\*\n💰 5$/);
+    for(const x of ['option 2','farm 2','the second one','2nd','number two please'])assert.equal(tcListPick(rows,x)?.value,'2',x);
+    assert.equal(tcListPick(rows,'2',{numbers:false}),null);
+    assert.equal(tcListText([{title:'A',description:'AED 5',detail:'secret'}],9),'*10. A*\nAED 5');
+    const r=tcListRows(['Farm Stay Al Awir Premium Villa A','Farm Stay Al Awir Premium Villa B'].map(title=>({title})));
+    assert.deepEqual(r.map(x=>x.title),['1. A','2. B']);
+    assert.ok(tcListRows(['Al Awir very long farm name A','Al Ain very long farm name'].map(title=>({title}))).every(x=>x.title.length<=24));
+  });
+  test('a farm with another activity in its name is still a farm stay', ()=>{
+    for(const title of ['Farm Stay + Desert Safari','Farmhouses in Hatta'])assert.equal(tcRowKind({kind:'other',title}),'farm',title);
+    assert.equal(tcRowKind({kind:'other',title:'Baku 4N'}),'other');assert.equal(tcRowKind({kind:'safari',title:'Farm safari'}),'safari');
+  });
+  test('a video is known by its own header', async()=>{
+    const v=b=>tcVideoType(new Blob(['\0\0\0\x18ftyp'+b]));
+    assert.deepEqual([await v('isom'),await v('3gp4'),await v('qt  '),await tcVideoType(new Blob(['<html>']))],['video/mp4','video/3gpp','','']);
   });
 });
 
@@ -133,21 +147,58 @@ describe('Desert Safari', ()=>{
   });
 });
 
-test('Farm Stay: all 4 options with details; a tap, a number or the name opens one', async()=>{
-  const h=await harness();
-  try{
-    for(const t of ['Farm stay','tell me about the farm stay please','TPORTAL:packages:kind-farm']){
-      const r=await h.say(t),all=r.texts.join('\n');
-      for(const [i,f] of FARMS.entries()){assert.ok(all.includes(`*${i+1}. ${f.name}*`));assert.ok(all.includes(`AED ${f.sell_price}`));assert.ok(all.includes(f.notes));}
-      assert.equal(r.lists[0].action.sections[0].rows.length,4);
-      assert.match(r.lists[0].body.text,/4 farm stays[\s\S]*reply with the number/);
-      assert.ok(!/View list/.test(all)||r.turn.text.includes('Hatta Farm Stay'));
-    }
-    assert.match((await h.say('3')).turn.text,/^🏝️ \*Hatta Farm Stay\*/);
-    assert.ok(!/^🏝️/.test((await h.say('2'))?.turn?.text||''),'a number later on is not a pick');
-    await h.say('Farm stay');
-    assert.match((await h.say('Kalba Farm Stay')).turn.text,/^🏝️ \*Kalba Farm Stay\*/);
-  }finally{h.done();}
+describe('Farm Stay', ()=>{
+  // Names that are the same once WhatsApp cuts them to 24 characters.
+  const NAMES=['Farm Stay Al Awir Premium Villa A','Farm Stay Al Awir Premium Villa B','Farm Stay Khawaneej with Private Pool','Farm Stay Hatta and Desert Safari'];
+  const REAL=NAMES.map((name,i)=>({Id:40+i,client_id:'7',name,currency:'AED',sell_price:500+i,notes:`Farm notes ${i}. `+'Pool and BBQ area. '.repeat(60)+`End ${i}.`,video_url:`https://files.test/v${i}a.mp4 https://files.test/v${i}b.mp4`}));
+  const opened=(r,i)=>{
+    assert.ok(r.texts.some(t=>t.startsWith(`🏝️ *${NAMES[i]}*`)&&t.includes(`End ${i}.`)),`${i}: ${JSON.stringify(r).slice(0,300)}`);
+    assert.deepEqual(r.files,['video.mp4','video.mp4']);
+    for(const [j,n] of NAMES.entries())if(j!==i)assert.ok(!r.texts.join('\n').includes(n),`only the chosen one, not ${n}`);
+  };
+  test('the list names every option, without their details', async()=>{
+    const h=await harness({packages:[SAFARI,...REAL,MIX]});
+    try{
+      for(const t of ['Farm stay','tell me about the farm stay please','TPORTAL:packages:kind-farm']){
+        const r=await h.say(t),body=r.lists[0].body.text,rows=r.lists[0].action.sections[0].rows;
+        assert.equal(r.texts.length,0);assert.deepEqual(r.files,[]);
+        for(const [i,n] of NAMES.entries())assert.ok(body.includes(`*${i+1}. ${n}*`));
+        assert.ok(!body.includes('Farm notes'));assert.match(body,/We have 4 farm stays/);
+        assert.equal(new Set(rows.map(x=>x.title)).size,4);assert.ok(rows.every(x=>x.title.length<=24&&x.description.length<=72));
+      }
+    }finally{h.done();}
+  });
+  test('each one tapped, numbered or named, one after the other → its own details and videos', async()=>{
+    const h=await harness({packages:[SAFARI,...REAL,MIX]});
+    try{
+      const rows=(await h.say('Farm stay')).lists[0].action.sections[0].rows;
+      for(const [i,x] of rows.entries())opened(await h.say(x.title),i);        // the tap, as WhatsApp sends it
+      for(const [i,x] of rows.entries())opened(await h.say(x.id),i);           // the tap, resolved from the chat
+      for(const i of [1,0,3,2])opened(await h.say(String(i+1)),i);
+      opened(await h.say('the second one','voice'),1);
+      opened(await h.say(NAMES[2]),2);
+      await airTrackStaffOutgoing(h.env,h.c,7,{message_type:'outgoing',private:false,conversation:{id:88},content:'Hi'});
+      opened(await h.say(rows[3].title),3);
+    }finally{h.done();}
+  });
+  test('a number while booking is a booking detail, not a pick', async()=>{
+    const h=await harness({packages:[SAFARI,...REAL,MIX]});
+    try{
+      await h.say('Farm stay');await h.say('1');await h.say('TENQUIRE:packages:40');
+      assert.deepEqual((await h.say('2')).files,[]);
+    }finally{h.done();}
+  });
+  test('more than 10: the numbers go on after "More"', async()=>{
+    const many=Array.from({length:12},(_,i)=>({...REAL[0],Id:60+i,name:`Farm Stay number ${String.fromCharCode(65+i)} with a fairly long name`}));
+    const h=await harness({packages:many});
+    try{
+      const r=await h.say('Farm stay'),rows=r.lists[0].action.sections[0].rows;
+      assert.equal(rows.length,10);
+      const r2=await h.say(rows[9].id);
+      assert.match(r2.lists[0].action.sections[0].rows[0].title,/^10\. /);
+      assert.ok((await h.say('11')).texts.some(t=>t.includes('number K')));
+    }finally{h.done();}
+  });
 });
 
 describe('hand back to bot', ()=>{
