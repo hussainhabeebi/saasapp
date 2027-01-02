@@ -4,8 +4,8 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import worker, { engineHandleAirIndia, engineHandoverSilenceTurn, airTrackStaffOutgoing } from './worker.js';
-import { tcOn, tcKindIn, tcBareKind, tcListPick, tcListRows, tcListText, tcRowKind, tcVideoType } from './tripcod.js';
+import worker, { engineHandleAirIndia, engineHandoverSilenceTurn, airTrackStaffOutgoing, engineTranscribeVoiceNote } from './worker.js';
+import { tcOn, tcKindIn, tcBareKind, tcListPick, tcListRows, tcListText, tcRowKind, tcVideoType, tcHeard } from './tripcod.js';
 
 class D1Statement {
   constructor(db,sql,args=[]){this.db=db;this.sql=sql;this.args=args;}
@@ -41,6 +41,8 @@ async function harness({name='Tripcod Travels and Solutions',packages=[SAFARI,..
     const u=String(url);
     if(u==='https://files.test/safari.pdf')return new Response('%PDF-1.4 x',{headers:{'content-type':'application/pdf'}});
     if(u.startsWith('https://files.test/v'))return new Response('\0\0\0\x18ftypisom-video',{headers:{'content-type':'application/octet-stream'}});
+    if(u==='https://files.test/note.ogg')return new Response(new Uint8Array(4000),{headers:{'content-type':'audio/ogg; codecs=opus'}});
+    if(u.includes('generativelanguage')&&String(opts.body).includes('inline_data'))return h.gemini===undefined?new Response('{"error":{"message":"quota"}}',{status:400}):Response.json({candidates:[{content:{parts:[{text:h.gemini}]}}]});
     if(u.includes('generativelanguage.googleapis.com')){
       if(/Translate the following/.test(String(opts.body)))return Response.json({candidates:[{content:{parts:[{text:'[ML] short'}]}}]});
       return Response.json({candidates:[{content:{parts:[{text:'{"known":false,"answer":"","topic":"","kind":"business","book":false,"agent":false}'}]}}]});
@@ -50,6 +52,7 @@ async function harness({name='Tripcod Travels and Solutions',packages=[SAFARI,..
     if(u.startsWith('https://cw.test/')&&opts.method==='POST'){const b=opts.body;if(b?.get)h.sent.push({text:String(b.get('content')||''),file:b.get('attachments[]')?.name||''});return new Response('{"id":1}');}
     if(u.startsWith('https://cw.test/'))return Response.json({payload:[]});
     if(/\/records\/7(\?|$)/.test(u))return Response.json(h.c);
+    if(u.includes('engine_webhook_secret'))return Response.json({list:[h.c]});
     if(/\/records\/501(\?|$)/.test(u))return Response.json(h.lead);
     if(u.startsWith('https://nc.test/')){if(opts.method==='PATCH'){const b=JSON.parse(opts.body);for(const x of [].concat(b))if(Number(x.Id)===501)Object.assign(h.lead,x);return Response.json({Id:501});}return Response.json({list:[h.lead],pageInfo:{isLastPage:true}});}
     return new Response('{}',{status:404});
@@ -63,6 +66,13 @@ async function harness({name='Tripcod Travels and Solutions',packages=[SAFARI,..
     if(r?.turn?.deliver)await r.turn.deliver();
     if(r?.turn?.next==='human_handover')Object.assign(h.lead,{Stage:'human_handover',Handover:'Yes'});
     return {...r,texts:h.sent.slice(n).map(x=>x.text),files:h.sent.slice(n).map(x=>x.file).filter(Boolean),lists:h.meta.slice(m).map(x=>x.interactive)};
+  };
+  // A recording through the whole webhook, as Chatwoot sends it.
+  h.voice=async n=>{
+    const k=h.sent.length,m=h.meta.length,sender={id:5,name:'Asha',phone_number:h.lead.Phone,type:'contact'};
+    const r=await worker.fetch(new Request('https://w.test/engine/webhook/sec',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({event:'message_created',id:n,source_id:'wamid.'+n,message_type:'incoming',private:false,content:'',
+      attachments:[{id:n,file_type:'audio',data_url:'https://files.test/note.ogg'}],sender,account:{id:1},inbox:{id:3},conversation:{id:88,inbox_id:3,channel:'Channel::Whatsapp',meta:{sender}}})}),env,{waitUntil(){}});
+    return {out:await r.json(),texts:h.sent.slice(k).map(x=>x.text),lists:h.meta.slice(m).map(x=>x.interactive).filter(Boolean)};
   };
   const session=await token('s');
   h.handover=async takeover=>{const r=await worker.fetch(new Request('https://w.test/chat/handover',{method:'POST',headers:{Authorization:`Bearer ${session}`,'Content-Type':'application/json'},body:JSON.stringify({lead_id:501,takeover})}),env,{waitUntil(){}});assert.equal(r.status,200);};
@@ -199,6 +209,54 @@ describe('Farm Stay', ()=>{
       assert.ok((await h.say('11')).texts.some(t=>t.includes('number K')));
     }finally{h.done();}
   });
+});
+
+describe('voice notes', ()=>{
+  const FAILED='(SYSTEM NOTE — NOT THE CUSTOMER\'S WORDS: the customer sent a voice note but transcription failed due to a technical issue.)';
+  test('names as speech-to-text writes them', async()=>{
+    for(const x of ['form stay details',"Farm's day",'farm state'])assert.equal(tcKindIn(tcHeard(x)),'farm',x);
+    for(const x of ['dessert safari','desert suffering'])assert.equal(tcKindIn(tcHeard(x)),'safari',x);
+    assert.equal(tcHeard('fill the form today'),'fill the form today');
+    const h=await harness();
+    try{ assert.equal((await h.say('tell me about form stay','voice')).lists.length,1);fullSafari(await h.say('dessert safari details','voice')); }finally{h.done();}
+  });
+  test('not heard, or not understood → a reply with the Menu, never silence', async()=>{
+    const h=await harness();
+    try{
+      for(const _ of [1,2]){const r=await h.say(FAILED,'voice');assert.match(r.turn?.text||'',/couldn't hear that voice note/);assert.equal(r.turn.historyUserText,'🎤 Voice note');assert.ok(r.texts.length+r.lists.length);}
+      for(const x of ['blue elephants sing loudly','the moon is made of cheese','blue elephants sing loudly'])assert.ok((await h.say(x,'voice')).turn,x);
+    }finally{h.done();}
+  });
+  test('still silent: the team has the chat, a teammate just wrote, another account', async()=>{
+    let h=await harness({lead:{Stage:'human_handover',Handover:'Yes'}});
+    try{ assert.ok((await h.say(FAILED,'voice')).silent); }finally{h.done();}
+    h=await harness();
+    try{
+      await airTrackStaffOutgoing(h.env,h.c,7,{message_type:'outgoing',private:false,conversation:{id:88},content:'Hi'});
+      assert.ok((await h.say(FAILED,'voice')).silent);
+    }finally{h.done();}
+    h=await harness({name:'ABC Travels'});
+    try{ assert.equal((await h.say(FAILED,'voice')).reason,'unreadable'); }finally{h.done();}
+  });
+  test('Sarvam and Gemini both fail → Workers AI listens, for this account only', async()=>{
+    let n=0;const env={AI:{run:async(m,x)=>{n++;assert.match(m,/whisper/);assert.equal(x.audio,'QQ==');return {text:' farm stay '};}}},none=async()=>null,o={sarvamFn:none,geminiFn:none},audio={base64:'QQ==',mimeType:'audio/ogg'};
+    assert.deepEqual(await engineTranscribeVoiceNote(env,{client_name:'Tripcod Travels and Solutions'},7,audio,o),{text:'farm stay',lang:'',by:'Workers AI'});
+    assert.equal(await engineTranscribeVoiceNote(env,{client_name:'ABC Travels'},8,audio,o),null);assert.equal(n,1);
+    assert.equal((await engineTranscribeVoiceNote(env,{client_name:'Tripcod Travels'},7,audio,{...o,geminiFn:async()=>'hi'})).by,'Gemini');assert.equal(n,1);
+  });
+});
+
+test('a recording through the whole webhook: heard by Gemini, by the last listener, or by nobody', async()=>{
+  const h=await harness({client:{active:'Yes',engine_webhook_secret:'sec'}});
+  h.env.DB.db.exec(`CREATE TABLE fp_config (client_id INTEGER, admin_phone_numbers TEXT);`+readFileSync(new URL('./migrations/0011_engine_message_dedup.sql',import.meta.url),'utf8'));
+  try{
+    h.gemini='Tell me about farm stay';
+    let r=await h.voice(9001);assert.match(r.lists[0]?.body.text||JSON.stringify(r),/4 farm stays/);
+    h.gemini=undefined;h.env.AI={run:async()=>({text:'desert safari details'})};
+    r=await h.voice(9002);fullSafari(r);
+    h.env.AI={run:async()=>{throw new Error('down');}};
+    r=await h.voice(9003);assert.match(JSON.stringify(r),/couldn't hear that voice note/);
+  }finally{h.done();}
 });
 
 describe('hand back to bot', ()=>{
