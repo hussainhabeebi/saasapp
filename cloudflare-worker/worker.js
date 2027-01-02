@@ -78,7 +78,7 @@ import {B2B_STYLE,B2B_STATE_TTL_MS,b2bIsStyle,b2bAgencyName,b2bNormalizeConfig,b
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
 import {airAnswerLang,airAnswerLive,airAnswerQuestions,airAnswerSensitive,airAnswerWordings,airAnswersBlock,airCleanStyle,airLearnPrompt,airParseLearned,airParseStyle,airRankAnswers,airStylePrompt,AIR_ANSWER_LANGS,AIR_ANSWER_TTL_MS,AIR_STYLE_MIN_MESSAGES} from './airindia-learn.js';
 import {airIntentOf,airIsAfterSale,airIntelPrompt,airIntelParse,airIntelRows,airOptionsText,airOptionPick,airOptionsWaiting} from './airindia-intel.js';
-import {tcOn,tcKindIn,tcBareKind,tcUnstick,tcOptionsText,tcListPick} from './tripcod.js';
+import {tcOn,tcKindIn,tcBareKind,tcUnstick,tcRowKind,tcListRows,tcListText,tcListPick,tcVideoType} from './tripcod.js';
 import {airSameQuestion,airOwnFaresText,AIR_PRICE_CAP,airPackagePick,airWithoutHome,airIsQuestionLike,airWithDestinations,airHumanNote,airTripSlots,airAskNeedRows,AIR_ASK_NEED_TEXT,AIR_ASK_NEED_GAP_MS,airBuildUnderstandPrompt,airFixFlightWords,airTravelAsk,airIsKnownCode,AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airIsGreetingOnly,airChatOngoing,airGreetBack,AIR_ONGOING_MS,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,airVisaUnlistedText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airIsChatReply,AIR_BACK_REF,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {ltFareRoute,LT_PACKAGE_KINDS,ltPackageKindAsk,LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltTripPlaces,ltVisaMatchRows,LT_VISA_KINDS,ltVisaKindAsk,LT_MENU_MAX_ROWS} from './live-travel-wa-menu.js';
@@ -32664,6 +32664,7 @@ async function ltPortalListings(env,c,clientId,source,cache=new Map()){
           outCarIds=new Set(((await br.json().catch(()=>({})))?.list||[]).map(b=>String(b.car_id)));
         }
       }
+      if(tcOn(c)&&source==='packages')return ltPortalRows(source,records,{today,full:true}).map(r=>({...r,kind:tcRowKind(r)}));
       return ltPortalRows(source,records,{today,outCarIds});
     }catch(e){
       await reportOpsError(env,`Travel menu — Travel Portal ${source} read failed`,e,{clientId});
@@ -32791,6 +32792,12 @@ async function taSendPackageMediaItem(env,c,convId,item){
       // A Drive video (the full file) or a direct https link; WhatsApp takes mp4 / 3gp up to 16 MB.
       let raw=driveFileId(item.url)?await hospitalityFetchMediaBlob(env,item.url,true):null;
       if(!raw&&!driveFileId(item.url)){const r=await fetch(item.url).catch(()=>null);raw=r?.ok?await r.blob():null;}
+      if(tcOn(c)){
+        const id=!raw&&driveFileId(item.url);
+        if(id)raw=(await driveFetchFile(id,item.url))?.blob||null;
+        const real=await tcVideoType(raw);
+        if(real)raw=new Blob([raw],{type:real});
+      }
       const type=String(raw?.type||'').split(';')[0].trim().toLowerCase();
       const isVideo=/^video\/(mp4|3gpp)$/.test(type)||(/\.(mp4|3gp)(\?|$)/i.test(item.url)&&(!type||type==='application/octet-stream'));
       if(raw&&isVideo&&raw.size<=16*1024*1024){blob=new Blob([raw],{type:/3gp/.test(type)?'video/3gpp':'video/mp4'});filename=/3gp/.test(type)?'video.3gp':'video.mp4';}
@@ -35219,7 +35226,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   // One of the options sent for an earlier question (airindia-intel.js): its action, or its question
   // asked in the customer's place. Chats keeps the option's title.
   let st=await airLoad(env,clientId,phone).catch(()=>null);
-  const picked=(tc&&tcListPick(st?.pick,text))||airOptionPick(st?.opts,text),pickedQ=!!picked?.q;
+  const picked=(tc&&tcListPick(st?.pick,text,{numbers:!!st?.pickOn}))||airOptionPick(st?.opts,text),pickedQ=!!picked?.q;
   if(picked)text=picked.q||picked.value;
   const convId=state.convId,today=airLocalToday(c),human=c.handover_enabled!=='No';
   // Malayalam / Manglish / Hindi / Arabic travel words and common misspellings in plain English —
@@ -35287,7 +35294,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   const d0=menuItem?{type:'menu_item'}:pickedQ?{type:'ai'}:airDecide(st,text,{human,today,isPlace:airPlaceKnown,isCountry:v=>!!airPlaceCountry(v),localText:ltLocalTravelText,...AIR_EXACT});
   // A teammate is active: only the named item (or a tapped one) — no welcome, AI or flow step.
   const d=staffOk&&!['portal','enquire'].includes(d0.type)&&!tcTap&&!(tc&&menuItem)?{type:'staff_item'}:d0;
-  const base={route:'travel_airindia',next:state.stage||'new',preserveCrmStage:true,lang,historyUserText:picked?picked.title:text,qualAnswers:state.qualAnswers||{},...(c._airLang?{_airLang:c._airLang}:{}),...(tc&&staffOk?{_staffOk:true}:{})};
+  const base={route:'travel_airindia',next:state.stage||'new',preserveCrmStage:true,lang,historyUserText:picked?picked.name||picked.title:text,qualAnswers:state.qualAnswers||{},...(c._airLang?{_airLang:c._airLang}:{}),...(tc&&staffOk?{_staffOk:true}:{})};
   const picker=(t,rows,o={})=>()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,t,rows,o);
   // A short answer now, the current step again AIR_FLOW_DELAY_MS later.
   const stamp=Date.now();
@@ -35296,7 +35303,9 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   // a message we can't answer leaves them waiting (hold) and gets no reply.
   const waiting=!picked&&airOptionsWaiting(st?.opts),hold=st?.opts?{opts:st.opts}:{};
   if(keep.opts)keep.opts={...keep.opts,done:true};
-  delete keep.pick; // a number picks only from the list sent last
+  // Tripcod: a number picks from the list sent last, and again after an option of it was opened.
+  const pickOn=!!keep.pick?.some(r=>r.value===text); // text is the picked value by now
+  delete keep.pickOn;if(pickOn)keep.pickOn=true;
   const backTurn=async(answer)=>{
     await airSave(env,clientId,phone,{...keep,t:stamp});
     return {turn:{...base,text:answer,deliver:async()=>{
@@ -35473,14 +35482,17 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     if(left>10)options.push({title:`➡️ More (${left-9})`,value:`${LT_PORTAL_PREFIX}${source}:more-${start+9}`});
     const interactive={type:'list',body:{text:reply.slice(0,1024)},action:{button:'View list',sections:[{title:engineTruncateButtonTitle(vk?vk.title:meta.label,24),
       rows:options.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24),...(o.description?{description:engineTruncateButtonTitle(o.description,72)}:{})}))}]}};
-    // Tripcod: farm stays, safaris and dhow cruises are written out with their details, not only behind
-    // "View list"; a tap or the number picks one.
+    // Tripcod: the names only; the one picked comes with its full details, photos and video.
     if(tc&&pkind&&pkind!=='other'){
-      const cards=tcOptionsText(rows),q=reply.replace(/\nTap \*View list\*.*$/,'\nTap *View list* or reply with the number to choose one.');
-      await airSave(env,clientId,phone,{...keep,t:stamp,asked:source,askedAt:stamp,list,pick:options.slice(0,rows.length).map(({title,value})=>({title,value}))});
-      return {turn:{...base,text:`${cards}\n\n${q}`,serviceCategory:meta.category,deliver:async()=>{
-        await tcSend(cards);
-        return ltSendPicker(env,c,clientId,convId,phone,inboxId,q,options,{interactive:{...interactive,body:{text:q}}});
+      const short=tcListRows(rows,start),names=tcListText(rows,start),head=reply.replace(/\nTap \*View list\*.*$/,'');
+      const how='Tap *View list* and choose one, or reply with its number. I\'ll send its full details, photos and video.';
+      const whole=`${head}\n\n${names}\n\n${how}`,fits=whole.length<=1024,q=fits?whole:`${head}\n${how}`;
+      const opts=[...short.map((r,i)=>({title:r.title,value:options[i].value,description:r.description})),...options.slice(rows.length)];
+      const sections=[{title:interactive.action.sections[0].title,rows:opts.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24),...(o.description?{description:o.description}:{})}))}];
+      await airSave(env,clientId,phone,{...keep,t:stamp,asked:source,askedAt:stamp,list,pickOn:true,pick:short.map((r,i)=>({n:r.n,title:r.title,name:r.name,value:options[i].value}))});
+      return {turn:{...base,text:whole,serviceCategory:meta.category,deliver:async()=>{
+        if(!fits)await tcSend(names);
+        return ltSendPicker(env,c,clientId,convId,phone,inboxId,q,opts,{interactive:{...interactive,body:{text:q},action:{button:'View list',sections}}});
       }}};
     }
     return {turn:{...base,text:reply,serviceCategory:meta.category,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,reply,options,{interactive})}};

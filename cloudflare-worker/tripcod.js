@@ -1,7 +1,7 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    TRIPCOD TRAVELS AND SOLUTIONS — this account only (Airindia chat flow).
    · Desert Safari / Farm Stay / Dhow Cruise, typed, spoken or tapped → the full details, every time.
-   · A list of options arrives with each option's details; a tap or its number picks one.
+   · A list shows the options' names; the one picked (tap, number or name) comes with its details and files.
    · "Hand back to bot" really hands back.
    Pure (no I/O): lookups and sends live in worker.js. Every use there is behind tcOn(c).
    ═══════════════════════════════════════════════════════════════════════════ */
@@ -34,22 +34,41 @@ export function tcUnstick(c,state){
   state.stage='contacted';
   return true;
 }
-// The options of a list, numbered: full details for a few, one line each for many.
-const FULL_MAX=6;
-export function tcOptionsText(rows){
-  const list=rows||[];
-  if(list.length>FULL_MAX) return list.map((r,i)=>`*${i+1}. ${r.title}*${r.description?`\n${r.description}`:''}`).join('\n\n');
+// A package the shared rule leaves under "Other" although its name says farm ("Farm Stay + Desert
+// Safari", "Farmhouses in Hatta") → with the farm stays, so the list shows every one of them.
+export const tcRowKind=row=>row?.kind==='other'&&/\bfarm\s*-?\s*(?:s\b|stays?|houses?|villas?|\b)/i.test(String(row.title||''))?'farm':row?.kind;
+// The rows of a list, numbered. WhatsApp cuts a row's name to 24 characters and sends back only that:
+// "Farm Stay Al Awir Villa A" and "… Villa B" came back as the same words, so the tap opened the wrong
+// one or the whole list again. The number keeps each apart; words every name starts with are dropped.
+export function tcListRows(rows,start=0){
+  const list=rows||[],words=list.map(r=>String(r.title||'').trim().split(/\s+/));
+  let skip=0;
+  if(list.length>1)while(words.every(w=>w.length>skip+1&&w[skip].toLowerCase()===words[0][skip].toLowerCase()))skip++;
   return list.map((r,i)=>{
-    const body=String(r.detail||'').split('\n').slice(1).join('\n').trim()||r.description||'';
-    return `*${i+1}. ${r.title}*${body?`\n${body}`:''}`;
-  }).join('\n\n➖➖➖➖➖\n\n');
+    const n=start+i+1,short=words[i].slice(skip).join(' ').replace(/^[^\p{L}\p{N}]+/u,'')||r.title;
+    return {n,name:r.title,title:`${n}. ${short}`.slice(0,24).trim(),description:[r.title,r.description].filter(Boolean).join(' · ').slice(0,72)};
+  });
 }
-// The option a reply picks: its number, or its name (also as cut to 24 characters on the list).
-export function tcListPick(pick,text){
-  const rows=Array.isArray(pick)?pick:[],t=String(text||'').trim();
-  const n=/^(?:option\s*|no\.?\s*|number\s*|#\s*)?(\d{1,2})[.)]?$/i.exec(t);
-  if(n) return rows[Number(n[1])-1]||null;
-  const k=t.toLowerCase();
-  const hit=k?rows.filter(r=>{const s=String(r.title).toLowerCase();return s===k||(k.endsWith('…')&&k.length>8&&s.startsWith(k.slice(0,-1).trim()));}):[];
-  return hit.length===1?hit[0]:null;
+// The list as read: names with place and price only. The details, photos and video come with the pick.
+export const tcListText=(rows,start=0)=>(rows||[]).map((r,i)=>`*${start+i+1}. ${r.title}*${r.description?`\n${r.description}`:''}`).join('\n\n');
+const ORD={first:1,'1st':1,one:1,second:2,'2nd':2,two:2,third:3,'3rd':3,three:3,fourth:4,'4th':4,four:4,fifth:5,'5th':5,five:5,sixth:6,'6th':6,six:6,seventh:7,'7th':7,seven:7,eighth:8,'8th':8,eight:8,ninth:9,'9th':9,nine:9,tenth:10,'10th':10,ten:10};
+// The option a reply picks: its number ("2", "option 2", "farm 2", "the second one"), its row as
+// tapped, or its name. numbers=false: names only (a "2" in the middle of a booking is not a pick).
+export function tcListPick(pick,text,{numbers=true}={}){
+  const rows=Array.isArray(pick)?pick:[],t=String(text||'').trim().replace(/[.!)]+$/,'').toLowerCase();
+  if(!t||!rows.length) return null;
+  const m=numbers&&/^(?:the\s+|i\s+want\s+|send\s+(?:me\s+)?)?(?:(?:option|number|no\.?|farm(?:\s*(?:stay|house))?)\s*(?:no\.?|number)?\s*|#\s*)?(\d{1,2}|[a-z]+|\d(?:st|nd|rd|th))(?:\s+(?:one|option|farm(?:\s*(?:stay|house))?))?(?:\s+(?:please|pls))?$/.exec(t);
+  const n=m?(/^\d+$/.test(m[1])?Number(m[1]):ORD[m[1]]):0;
+  if(n) return rows.find((r,i)=>(r.n||i+1)===n)||null;
+  const hit=rows.filter(r=>[r.title,r.name].some(x=>x&&String(x).toLowerCase()===t));
+  if(hit.length) return hit.length===1?hit[0]:null;
+  const cut=t.length>8?rows.filter(r=>String(r.name||r.title).toLowerCase().startsWith(t.replace(/…$/,'').trim())):[];
+  return cut.length===1?cut[0]:null;
+}
+// Drive often serves a video without saying what it is: the file's own header decides. '' = not one
+// WhatsApp plays (an iPhone .mov, for example) → the link is sent instead.
+export async function tcVideoType(blob){
+  if(!blob?.size) return '';
+  const h=new TextDecoder('latin1').decode(await blob.slice(4,12).arrayBuffer());
+  return !h.startsWith('ftyp')||h.slice(4)==='qt  '?'':h.slice(4,6)==='3g'?'video/3gpp':'video/mp4';
 }
