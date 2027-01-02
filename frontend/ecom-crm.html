@@ -16,6 +16,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" onload="this.onload=null;this.rel='stylesheet'">
 <script src="lv-impersonate.js?v=1"></script>
+<!-- Added to the Inbox frame by ecom-crm.js; named here so the service worker keeps it on the device -->
+<link rel="prefetch" href="ecom-crm-inbox.js?v=1">
 <style>
 :root{
   --accent:#7C3AED;--accent-ink:#5B21B6;--accent-soft:#EDE9FE;
@@ -393,6 +395,18 @@ nav.bottom{display:none}
 .ord .grow{flex:1;min-width:160px}
 input.cost{width:96px;border:1px solid var(--line2);border-radius:8px;padding:6px 8px;text-align:right}
 .modal.wide{width:min(620px,100%)}
+/* Power Dial (ecom-crm-dial.js) */
+.dial-bg{z-index:70}.modal.dial{width:min(460px,100%)}
+.dial .modal-h{gap:10px}.dial .modal-h .dr-close{margin-left:0}.dial .modal-h h3{margin-right:auto}
+.dial-who{display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center}
+.dial-who .av{width:56px;height:56px;font-size:19px}.dial-who b{font:700 20px var(--disp)}
+.dial-time{font:700 26px var(--disp);font-variant-numeric:tabular-nums}
+.dial-info{display:grid;grid-template-columns:96px 1fr;gap:6px 10px;font-size:13px;background:var(--bg);border-radius:12px;padding:12px 14px}
+.dial-info dt{color:var(--muted);font-weight:600}.dial-info dd{overflow-wrap:anywhere}
+.dial-go{justify-content:center;padding:14px;font-size:16px}
+.dial-out{display:grid;gap:8px}.dial-out .btn{padding:12px 14px;font-size:14px;justify-content:space-between}
+.dial-out kbd{font:600 11px var(--body);color:var(--muted);border:1px solid var(--line2);border-radius:5px;padding:1px 6px}
+@media(pointer:coarse){.dial-out kbd{display:none}}
 @media(max-width:900px){.tbl-wrap.keep{display:block}.kpis{grid-template-columns:1fr 1fr;gap:10px}.kpi{padding:12px 14px}.kpi .ic{display:none}.kpi .l{padding-right:0}.kpi .v{font-size:20px}.row>.card{min-width:100%}#btnSearchMob{display:grid!important}}
 </style>
 </head>
@@ -413,6 +427,7 @@ input.cost{width:96px;border:1px solid var(--line2);border-radius:8px;padding:6p
       <div class="search" id="searchBox"><input id="q" type="search" placeholder="Search customer, phone, order…" autocomplete="off"></div>
       <div class="top-actions">
         <button class="icon-btn" id="btnSearchMob" title="Search" style="display:none">🔍</button>
+        <button class="btn hidden" id="btnOldView" data-act="oldview" title="Open the classic dashboard">↩ <span class="lbl">Old view</span></button>
         <button class="btn primary" id="btnNewOrder">＋ <span class="lbl">New order</span></button>
       </div>
     </header>
@@ -421,6 +436,7 @@ input.cost{width:96px;border:1px solid var(--line2);border-radius:8px;padding:6p
       <section class="page active" id="page-dashboard"></section>
       <section class="page" id="page-customers"></section>
       <section class="page" id="page-pipeline"></section>
+      <section class="page" id="page-dial"></section>
       <section class="page" id="page-reorder"></section>
       <section class="page" id="page-money"></section>
       <section class="page" id="page-settings"></section>
@@ -447,8 +463,10 @@ input.cost{width:96px;border:1px solid var(--line2);border-radius:8px;padding:6p
   <div class="dr-f"><span class="msg" id="drMsg"></span><button class="btn" id="btnDrClose">Close</button><button class="btn primary" id="btnDrSave">Save</button></div>
 </div>
 <div id="modalRoot"></div>
+<div id="dialRoot"></div>
 <div id="toasts"></div>
 <script src="dashboard-skins.js?v=8"></script>
-<script src="ecom-crm.js?v=2"></script>
+<script src="ecom-crm-dial.js?v=1"></script>
+<script src="ecom-crm.js?v=3"></script>
 </body>
 </html>

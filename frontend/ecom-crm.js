@@ -5,7 +5,8 @@
    Existing pages, opened inside it as they are: the Inbox (chats.html, commerce skin), Orders,
    Products, Forms, WhatsApp Shop, Store settings and Order flow (ecom.html), Campaigns, Accounting,
    General Settings. The WhatsApp chat flow is not involved.
-   Its own pages: Dashboard, Customers, Order pipeline, Reorder reminders, Money, Settings. They read
+   Its own pages: Dashboard, Customers, Power Dial (ecom-crm-dial.js), Order pipeline, Reorder reminders,
+   Money, Settings. The Inbox gets a WhatsApp-style message menu from ecom-crm-inbox.js. They read
    GET /ecom-crm/data (cloudflare-worker/ecom-crm.js): the Ecom orders plus what the store records here
    — paid / COD collected, costs, returns, customer notes. Each order comes with its money already
    worked out by the Worker (order.money), so this page and the books agree. ── */
@@ -91,7 +92,7 @@ async function boot(){
   if(!sessionToken){ location.replace('dashboard.html'); return; }
   const cid=localStorage.getItem('lv_cid')||'';
   const snap=cid?await idbGet(snapKey(cid,myEmail)):null;
-  if(snap?.client&&snap.store){ clientId=cid; clientRecord=snap.client; store=snap.store; leads=snap.leads||[]; babies=snap.babies||[]; build(); showApp(); }
+  if(snap?.client&&snap.store){ clientId=cid; clientRecord=snap.client; store=snap.store; leads=snap.leads||[]; babies=snap.babies||[]; build(); showApp(); EcrmDial.restore(); }
   let me;
   try{ const r=await fetch(`${WORKER}/session/me`,{headers:authH()}); me=await r.json().catch(()=>({})); if(!r.ok||!me.client_id) throw Object.assign(new Error('session'),{session:r.status===401||r.status===403||r.ok}); }
   catch(e){
@@ -106,7 +107,7 @@ async function boot(){
   if(leaveSkin()) return;
   showApp();
   await loadStore({first:true});
-  loadLeads().then(l=>{ leads=l; build(); render(); saveSnap(); }).catch(()=>{});
+  loadLeads().then(l=>{ leads=l; build(); render(); saveSnap(); EcrmDial.restore(); }).catch(()=>{});
   loadBabies().then(b=>{ babies=b; build(); render(); saveSnap(); }).catch(()=>{});
   setInterval(()=>{ if(!document.hidden) refresh(); },120000);
 }
@@ -125,8 +126,8 @@ async function refresh(){
   try{ await loadStore(); leads=await loadLeads(); build(); render(); saveSnap(); }catch(e){} finally{ _loading=false; }
 }
 // Never redraw under someone who is typing or has a window open.
-const busy=()=>!!_drag||!!$('modalRoot').innerHTML||!!dr||page==='settings'||/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||'')&&!!document.activeElement.closest('#content');
-const LEAD_FIELDS=['Id','Name','Phone','Owner','SharedWith','InboxId','Date','CreatedAt','LastMsgAt','LastCustomerMsgAt','Stage','Score'];
+const busy=()=>!!_drag||EcrmDial.isOpen()||!!$('modalRoot').innerHTML||!!dr||page==='settings'||/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||'')&&!!document.activeElement.closest('#content');
+const LEAD_FIELDS=['Id','Name','Phone','Owner','SharedWith','InboxId','Date','CreatedAt','LastMsgAt','LastCustomerMsgAt','Stage','Score','CallLog','Tags','ReminderDate'];
 let _leadCols=null;
 async function loadLeads(){
   if(!_leadCols){ const m=await api(`${NC}/api/v2/meta/tables/${LEADS_TABLE}`); _leadCols=new Set((m.columns||[]).map(c=>c.title)); }
@@ -212,8 +213,8 @@ const codDue=()=>(store?.orders||[]).filter(o=>o.money.state==='cod_due');
 const sumTotal=l=>r2(l.filter(inCur).reduce((t,o)=>t+num(o.total),0));
 
 /* ═════════ Pages ═════════ */
-const TITLES={dashboard:'Dashboard',customers:'Customers',pipeline:'Order pipeline',reorder:'Reorder reminders',money:'Money',settings:'Store CRM settings'};
-const ICONS={dashboard:'🏠',customers:'👥',pipeline:'🗂️',reorder:'🔁',money:'💰',settings:'🛠️'};
+const TITLES={dashboard:'Dashboard',dial:'Power Dial',customers:'Customers',pipeline:'Order pipeline',reorder:'Reorder reminders',money:'Money',settings:'Store CRM settings'};
+const ICONS={dashboard:'🏠',dial:'📞',customers:'👥',pipeline:'🗂️',reorder:'🔁',money:'💰',settings:'🛠️'};
 const qsAuth=()=>`client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1&fcframe=1`;
 const shopify=c=>!!c.shopify_shop_domain;
 // ec: — a tab of ecom.html (one shared frame, moved with 'ecom:goto'); src: — its own page.
@@ -239,7 +240,7 @@ const MODULES={
 };
 const NAV=[
   ['',['dashboard']],
-  ['Sell',['inbox','orders','pipeline','customers','reorder','forms']],
+  ['Sell',['inbox','dial','orders','pipeline','customers','reorder','forms']],
   ['Catalogue',['products','categories','washop']],
   ['Marketing',['campaigns','followups','offers','reviews']],
   ['Money',['money','accounting']],
@@ -247,20 +248,24 @@ const NAV=[
   ['Settings',['storeset','flow','gensettings','settings']],
 ];
 function pageOn(p){
-  const m=MODULES[p]; if(!m) return !!TITLES[p]&&(!['money','settings'].includes(p)||seesAll());
+  const m=MODULES[p], own=isOwner()?null:perms()[myEmail]?.modules;
+  if(p==='dial') return !Array.isArray(own)||own.includes('leads')||own.includes('ecommerce');
+  if(!m) return !!TITLES[p]&&(!['money','settings'].includes(p)||seesAll());
   if(m.admin&&!seesAll()) return false;
   if(m.on&&!m.on(clientRecord||{})) return false;
-  const mods=isOwner()?null:perms()[myEmail]?.modules;
-  return !Array.isArray(mods)||mods.includes(m.perm||'ecommerce');
+  return !Array.isArray(own)||own.includes(m.perm||'ecommerce');
 }
+// The classic dashboard ("old view") and its pages that have no page here. Same people who already had
+// the "Full dashboard" link: the owner and full-access roles.
+const OLD_PAGES=[['home','🏠','Home'],['leads','👥','Leads list'],['tasks','✅','Tasks'],['reports','📈','Reports'],['team','📊','Team & calls']];
 const labelOf=p=>MODULES[p]?.label||TITLES[p], iconOf=p=>MODULES[p]?.icon||ICONS[p];
 const _shut=new Set(parseJSON(localStorage.getItem('ecrm_nav_shut'),['Shopify & website']));
 function buildNav(){
   const groups=NAV.map(([g,l])=>[g,l.filter(pageOn)]).filter(([,l])=>l.length);
-  $('sideNav').innerHTML=groups.map(([g,l])=>`${g?`<div class="grp ${_shut.has(g)?'shut':''}" data-grp="${esc(g)}">${esc(g)}</div>`:''}<div class="grp-b">${l.map(p=>`<button data-page="${p}" title="${esc(labelOf(p))}" class="${p===page?'active':''}"><span class="ic">${iconOf(p)}</span>${esc(labelOf(p))}${p==='reorder'?'<span class="cnt" id="cntReorder" data-z></span>':''}</button>`).join('')}</div>`).join('');
-  $('moreBody').innerHTML=groups.map(([g,l])=>`${g?`<h5>${esc(g)}</h5>`:''}<div class="mgrid">${l.map(p=>`<button data-page="${p}"><span class="ic">${iconOf(p)}</span>${esc(labelOf(p))}</button>`).join('')}</div>`).join('');
+  $('sideNav').innerHTML=groups.map(([g,l])=>`${g?`<div class="grp ${_shut.has(g)?'shut':''}" data-grp="${esc(g)}">${esc(g)}</div>`:''}<div class="grp-b">${l.map(p=>`<button data-page="${p}" title="${esc(labelOf(p))}" class="${p===page?'active':''}"><span class="ic">${iconOf(p)}</span>${esc(labelOf(p))}${p==='reorder'?'<span class="cnt" id="cntReorder" data-z></span>':p==='dial'?'<span class="cnt hidden" id="cntDial"></span>':''}</button>`).join('')}</div>`).join('')+(seesAll()?`<div class="grp ${_shut.has('Old view')?'shut':''}" data-grp="Old view">Old view</div><div class="grp-b">${OLD_PAGES.map(([k,ic,l])=>`<button data-act="oldview" data-v="${k}" title="${l} (old view)"><span class="ic">${ic}</span>${l}</button>`).join('')}</div>`:'');
+  $('moreBody').innerHTML=groups.map(([g,l])=>`${g?`<h5>${esc(g)}</h5>`:''}<div class="mgrid">${l.map(p=>`<button data-page="${p}"><span class="ic">${iconOf(p)}</span>${esc(labelOf(p))}</button>`).join('')}</div>`).join('')+(seesAll()?`<h5>Old view</h5><div class="mgrid">${OLD_PAGES.map(([k,ic,l])=>`<button data-act="oldview" data-v="${k}"><span class="ic">${ic}</span>${l}</button>`).join('')}</div>`:'');
   document.querySelectorAll('#bottomNav [data-page]').forEach(b=>b.classList.toggle('hidden',!pageOn(b.dataset.page)));
-  $('btnNewOrder').classList.toggle('hidden',!pageOn('orders'));
+  $('btnNewOrder').classList.toggle('hidden',!pageOn('orders')); $('btnOldView').classList.toggle('hidden',!seesAll());
 }
 function applyBrand(){
   const c=clientRecord||{}, name=String(c.business_name||c.client_name||'Store').trim();
@@ -294,7 +299,7 @@ function go(p,opts={}){
   $('pageTitle').textContent=labelOf(p); $('content').scrollTop=0; $('moreSheet').classList.add('hidden');
   if(mod) showModule(p,opts);
   try{ history.replaceState(null,'',location.pathname+location.search+(p==='dashboard'?'':'#'+p)); }catch(e){}
-  render();
+  render(); if(p==='dial') EcrmDial.entered();
 }
 async function refreshAccount(){
   try{ const d=await api(`${WORKER}/session/me`); if(String(d.client_id)!==clientId||!d.client) return; clientRecord=d.client; if(leaveSkin()) return; applyBrand(); buildNav(); build(); render(); saveSnap(); }catch(e){}
@@ -313,7 +318,7 @@ function showModule(p,o={}){
   if(fresh){
     f=_frames[key]=document.createElement('iframe'); f.dataset.key=key; f.title=m.label; f.setAttribute('allow','clipboard-write; microphone; camera; geolocation');
     f.src=m.ec?ecomUrl(m.ec,o):m.src(o);
-    f.onload=()=>{ if(key!=='chats') frameReady(key); };
+    f.onload=()=>{ if(key!=='chats') frameReady(key); else inboxMenu(f); };
     $('frames').appendChild(f);
   }
   Object.values(_frames).forEach(x=>x.classList.toggle('on',x===f));
@@ -322,6 +327,8 @@ function showModule(p,o={}){
   if(!fresh&&p==='gensettings'&&o.sub) tell(key,{type:'set:goto',page:o.sub});
   if(key==='chats'&&o.leadId) tell('chats',{source:'lv-dashboard',leadId:o.leadId});
 }
+// Copy / reply / select like WhatsApp, added to the Inbox opened here only (ecom-crm-inbox.js).
+function inboxMenu(f){ try{ const doc=f.contentDocument; if(!doc?.body||doc.getElementById('ecrmInboxJs')) return; const s=doc.createElement('script'); s.id='ecrmInboxJs'; s.src='ecom-crm-inbox.js?v=1'; doc.body.appendChild(s); }catch(e){} }
 function frameReady(key){ _ready[key]=true; const m=_pending[key]; delete _pending[key]; if(m) tell(key,m); }
 function tell(key,msg){ const f=_frames[key]; if(!f) return; if(!_ready[key]){ _pending[key]=msg; return; } try{ f.contentWindow.postMessage(msg,location.protocol==='file:'?'*':location.origin); }catch(e){} }
 function onFrame(e){
@@ -356,7 +363,8 @@ function openChat(phone){
 function render(){
   if(!store){ if(!MODULES[page]&&page!=='settings') $('page-'+page).innerHTML=$('loadBanner').innerHTML?'':'<div class="skel" style="height:110px"></div><div class="skel" style="height:260px"></div>'; return; }
   const n=reminders().filter(r=>r.due).length, el=$('cntReorder'); if(el){ el.textContent=n; el.toggleAttribute('data-z',!n); el.classList.toggle('hidden',!n); }
-  if(page==='dashboard') renderDashboard(); else if(page==='customers') renderCustomers(); else if(page==='pipeline') renderPipeline();
+  const nd=EcrmDial.count(), ed=$('cntDial'); if(ed){ ed.textContent=nd; ed.classList.toggle('hidden',!nd); }
+  if(page==='dial') EcrmDial.render(); else if(page==='dashboard') renderDashboard(); else if(page==='customers') renderCustomers(); else if(page==='pipeline') renderPipeline();
   else if(page==='reorder') renderReorder(); else if(page==='money') renderMoney(); else if(page==='settings') renderSettings();
 }
 const kpi=(ic,l,v,s,act,cls='')=>`<button class="kpi ${cls} ${act?'':'plain'}" ${act||''}><div class="ic" style="${cls?'':'background:var(--accent-soft)'}">${ic}</div><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></button>`;
@@ -404,7 +412,7 @@ function renderDashboard(){
     </div>
     ${other?`<p class="muted small">${plural(other,'order')} in another currency ${other===1?'is':'are'} not in these totals.</p>`:''}
     <div class="row">
-      ${card('✅ To do now',todo('📝','Draft orders to confirm',st(['draft']).length,'data-act="orders" data-v="draft"')+todo('🆕','New orders to accept',st(['pending','received']).length,'data-act="orders" data-v="pending"')+todo('📦','Being packed',st(['processing']).length,'data-act="orders" data-v="processing"')+todo('🚚','On the way',st(['shipped']).length,'data-act="orders" data-v="shipped"')+todo('💳','Waiting for payment',unpaid.length,full?'data-act="ofilter" data-v="unpaid"':'data-page="orders"')+todo('🔁','Customers to contact again',rem.length,'data-page="reorder"')+(lowStock.length?todo('⚠️','Products low on stock',lowStock.length,'data-page="products"'):''))}
+      ${card('✅ To do now',todo('📝','Draft orders to confirm',st(['draft']).length,'data-act="orders" data-v="draft"')+todo('🆕','New orders to accept',st(['pending','received']).length,'data-act="orders" data-v="pending"')+todo('📦','Being packed',st(['processing']).length,'data-act="orders" data-v="processing"')+todo('🚚','On the way',st(['shipped']).length,'data-act="orders" data-v="shipped"')+todo('💳','Waiting for payment',unpaid.length,full?'data-act="ofilter" data-v="unpaid"':'data-page="orders"')+todo('🔁','Customers to contact again',rem.length,'data-page="reorder"')+(pageOn('dial')?todo('📞','Customers to call back',EcrmDial.count(),'data-page="dial"'):'')+(lowStock.length?todo('⚠️','Products low on stock',lowStock.length,'data-page="products"'):''))}
       ${card('📈 Sales, last 14 days',`<div class="days">${last.map((d,i)=>`<div title="${esc(fmtDate(d)+': '+money(perDay[i]))}"><i style="height:${Math.round(perDay[i]/mx*120)}px"></i>${Number(d.slice(8))}</div>`).join('')}</div>`,`<span class="sub">${money(perDay.reduce((a,b)=>a+b,0))}</span>`)}
     </div>
     <div class="row">
@@ -443,7 +451,7 @@ function openCustomer(key){
   const r=c.rec||{}, b=c.baby;
   dr={key,dirty:false,babyDirty:false};
   $('drHead').innerHTML=`<div class="dr-top"><div class="av">${esc(initials(nameOf(c)))}</div><div><h2>${esc(nameOf(c))}</h2><div class="meta"><span class="muted small">${esc(c.phone)}</span>${segTags(c)}</div></div><button class="dr-close" data-act="drclose" aria-label="Close">✕</button></div>
-    <div class="dr-acts" style="padding-bottom:14px"><button class="btn" data-act="chat" data-v="${esc(c.phone)}">💬 Chat</button>${pageOn('orders')?`<button class="btn" data-act="neworder" data-v="${c.key}">＋ New order</button>`:''}</div>`;
+    <div class="dr-acts" style="padding-bottom:14px"><button class="btn" data-act="chat" data-v="${esc(c.phone)}">💬 Chat</button>${pageOn('dial')?`<button class="btn" data-act="dcall" data-v="${esc(c.key)}">📞 Call</button>`:''}${pageOn('orders')?`<button class="btn" data-act="neworder" data-v="${c.key}">＋ New order</button>`:''}</div>`;
   $('drBody').innerHTML=`<div class="dr-pane active">
     <div class="profile"><div><span>Orders</span><b>${c.count}</b></div><div><span>Spent</span><b>${money(c.spend)}</b></div><div><span>Average order</span><b>${c.live.length?money(c.spend/c.live.length):'—'}</b></div><div><span>Last order</span><b>${c.last?fmtDate(c.last):'—'}</b></div></div>
     ${c.refused?'<div class="banner">This customer refused a cash-on-delivery parcel before. Ask for advance payment.</div>':''}
@@ -454,6 +462,7 @@ function openCustomer(key){
       <div class="field" style="margin-top:12px"><label for="dTags">Tags (comma between)</label><input id="dTags" value="${esc((r.tags||[]).join(', '))}"></div>
       <div class="field" style="margin-top:12px"><label for="dNote">Note</label><textarea id="dNote" maxlength="2000">${esc(r.note)}</textarea></div>
       <label class="small" style="display:flex;gap:8px;margin-top:12px"><input type="checkbox" id="dNoPromo" ${r.no_promo?'checked':''}> Leave out of reorder reminders</label></div>
+    ${EcrmDial.history(c)?`<div class="card"><div class="card-h"><h3>📞 Calls</h3></div>${EcrmDial.history(c)}</div>`:''}
     <div class="card"><div class="card-h"><h3>🧾 Orders</h3></div>${c.orders.map(o=>`<div class="ord" style="margin-bottom:8px"><div class="grow"><b>${esc(o.order_id||'#'+o.Id)}</b> <span class="muted small">${fmtDate(orderDay(o))}</span><br><span class="small">${esc(o.items||'')}</span></div><div style="text-align:right"><b>${money(o.total,curOf(o))}</b><br>${statusTag(o)} ${stateTag(o)}</div><button class="btn sm" data-act="order" data-v="${o.Id}">Open</button>${LIVE(o)?`<button class="btn sm" data-act="omoney" data-v="${o.Id}">Payment</button>`:''}</div>`).join('')||'<p class="muted small">No orders yet.</p>'}</div></div>`;
   $('drMsg').textContent=''; $('drawer').classList.add('show'); $('drawerBg').classList.add('show'); $('drawer').setAttribute('aria-hidden','false');
 }
@@ -505,7 +514,7 @@ function reminders(){
   return out.filter(x=>matchQ(x.c)).sort((a,b)=>a.when<b.when?-1:a.when>b.when?1:0);
 }
 function renderReorder(){
-  const l=reminders(), row=x=>`<div class="fu ${x.due?'today':''}"><div class="h"><div><b>${x.kind} ${esc(nameOf(x.c))}</b><br><span class="muted small">${esc(x.c.phone)}</span></div>${x.due?'':`<span class="tag gray">${fmtDate(x.when)}</span>`}</div><div>${esc(x.why)}</div><div class="muted small">${x.c.count?`${plural(x.c.count,'order')} · ${money(x.c.spend)} · last ${fmtDate(x.c.last)}`:'No order yet'}</div><div class="acts"><button class="btn sm primary" data-act="chat" data-v="${esc(x.c.phone)}">💬 Chat</button><button class="btn sm" data-act="cust" data-v="${x.c.key}">Open</button><button class="btn sm" data-act="snooze" data-v="${x.c.key}">In 30 days</button></div></div>`;
+  const l=reminders(), row=x=>`<div class="fu ${x.due?'today':''}"><div class="h"><div><b>${x.kind} ${esc(nameOf(x.c))}</b><br><span class="muted small">${esc(x.c.phone)}</span></div>${x.due?'':`<span class="tag gray">${fmtDate(x.when)}</span>`}</div><div>${esc(x.why)}</div><div class="muted small">${x.c.count?`${plural(x.c.count,'order')} · ${money(x.c.spend)} · last ${fmtDate(x.c.last)}`:'No order yet'}</div><div class="acts"><button class="btn sm primary" data-act="chat" data-v="${esc(x.c.phone)}">💬 Chat</button><button class="btn sm" data-act="dcall" data-v="${x.c.key}">📞 Call</button><button class="btn sm" data-act="cust" data-v="${x.c.key}">Open</button><button class="btn sm" data-act="snooze" data-v="${x.c.key}">In 30 days</button></div></div>`;
   const due=l.filter(x=>x.due), later=l.filter(x=>!x.due);
   $('page-reorder').innerHTML=`<p class="muted small">${babyStore()?'Babies who grew into a new size, birthdays, regular customers who went quiet, unfinished orders':'Regular customers who went quiet, unfinished orders'} and follow-ups you set. Nothing is sent by itself. WhatsApp only allows a free-form message within 24 hours of the customer’s last one; after that, send a template.</p>
     ${due.length?`<div class="fu-list">${due.slice(0,120).map(row).join('')}</div>`:'<div class="empty"><div class="e">🎉</div>Nobody to contact today.</div>'}${later.length?`<div class="fu-group"><h4>Coming up</h4><div class="fu-list">${later.slice(0,60).map(row).join('')}</div></div>`:''}`;
@@ -575,8 +584,19 @@ function renderSettings(){
     ${card('📒 Accounting',`${store.accounting||c.books_on?`<label style="display:flex;gap:8px"><input type="checkbox" id="s_books_on" ${c.books_on?'checked':''}> Post store orders to the books</label><div class="grid2" style="margin-top:12px"><div class="field"><label for="s_books_from">Orders delivered from</label><input id="s_books_from" type="date" value="${esc(c.books_from||today().slice(0,8)+'01')}"></div>${f('tax_rate','Tax included in your prices (%)','0 if you don’t charge tax')}</div>
       <p class="muted small" style="margin-top:10px">A sale is posted on the day it is <b>delivered</b>, the payment when you mark it received, and returns as refunds. Your order costs above are estimates and are not posted: record courier bills and stock as expenses. If you also make invoices for these orders in Accounting, leave this off, or the sale counts twice. The books follow whenever the owner or an admin opens this CRM. Switching this off takes the posted orders out again, except in months you have locked.</p>`:'<p class="muted small">The Accounting module is not on for this account. Once it is, delivered orders can be posted to the books here.</p>'}`)}
     ${card('🎨 Dashboard skin','<p class="muted small">Your whole team works in this skin. You can go back to the Classic dashboard any time; nothing is lost.</p><div style="margin-top:10px"><button class="btn" data-act="skin">Change skin</button></div>','<span class="sub">Ecom CRM</span>')}
+    ${card('🤖 Claude AI','<p class="muted small" id="aiState">Checking…</p><div style="margin-top:10px"><button class="btn" data-act="gset" data-v="aiquality">Open AI Models</button></div>')}
     ${card('⚙️ Everything else','<div class="chips"><button class="chip" data-page="storeset">Store settings</button><button class="chip" data-act="gset" data-v="channels">Channels</button><button class="chip" data-act="gset" data-v="usermanagement">Team</button><button class="chip" data-act="gset" data-v="settings">General Settings</button></div>')}
     <div><button class="btn primary" data-act="ssave">Save settings</button></div>`;
+  aiState();
+}
+// Which AI writes the bot's replies (General Settings → AI Assistant → Reply Quality & Speed → AI Models).
+async function aiState(){
+  let t; try{
+    const d=await api(WORKER+'/ai-provider/config'), a=d.config||{}, p=a.providers?.[a.provider], claude=['anthropic','leadvyne_claude'].includes(a.provider);
+    if(a.connected&&a.enabled) t=`${claude?'✅ Claude is connected':'Another AI is connected: '+esc(p?.label||a.provider)}${a.model?` (${esc(a.model)})`:''}.${a.last_error&&(!a.last_ok_at||a.last_error_at>a.last_ok_at)?` <span class="neg">Last error: ${esc(String(a.last_error).slice(0,200))}</span>`:''}`;
+    else t=`Your own Claude account is not connected. The bot uses Leadvyne’s AI${d.shared_ready?', which has Claude in it':''}. ${d.server_ready?'To use your own, open AI Models below, choose “Claude (Anthropic)” and paste an API key from console.anthropic.com.':'Connecting your own key is not switched on for this server yet; ask Leadvyne support.'}`;
+  }catch(e){ t='Could not check the AI connection: '+esc(e.message); }
+  if($('aiState')) $('aiState').innerHTML=t;
 }
 async function saveSettings(btn){
   const b={}; for(const k of ['ship_cost','pack_cost','cod_fee','gateway_pct','vip_spend','inactive_days','tax_rate']) if($('s_'+k)) b[k]=Number($('s_'+k).value)||0;
@@ -585,7 +605,8 @@ async function saveSettings(btn){
 }
 
 /* ═════════ Wiring ═════════ */
-const ACT={
+const ACT={ ...EcrmDial.acts,
+  oldview:v=>{ if(closeDrawer()) location.href='dashboard.html?classic=1&page='+(v||'home'); },
   reload:()=>location.reload(), logout:()=>{ if(window.LV_IMPERSONATING&&window.lvEndImpersonation) return window.lvEndImpersonation(); location.href='dashboard.html?logout=1'; },
   period:v=>{ period=v; localStorage.setItem('ecrm_period',v); shown=60; render(); }, seg:v=>{ seg=v; shown=60; render(); }, more:()=>{ shown+=100; render(); }, export:exportCustomers,
   cust:openCustomer, drclose:()=>closeDrawer(), chat:v=>openChat(v),
@@ -619,7 +640,7 @@ function wire(){
   $('btnMore').onclick=()=>$('moreSheet').classList.remove('hidden'); $('moreClose').onclick=()=>$('moreSheet').classList.add('hidden');
   $('moreSheet').addEventListener('click',ev=>{ if(ev.target.id==='moreSheet') $('moreSheet').classList.add('hidden'); });
   $('btnSearchMob').onclick=()=>{ $('searchBox').classList.toggle('open'); $('q').focus(); };
-  $('q').oninput=()=>{ q=low($('q').value); shown=60; if(q&&!['customers','pipeline','reorder','money'].includes(page)){ seg='all'; go('customers'); } else render(); };
+  $('q').oninput=()=>{ q=low($('q').value); shown=60; if(q&&!['customers','dial','pipeline','reorder','money'].includes(page)){ seg='all'; go('customers'); } else render(); };
   $('btnMenu').onclick=()=>{ _pin=$('app').classList.contains('mini')?'open':'mini'; localStorage.setItem('ecrm_menu_pin',_pin); setMenu(); };
   const side=document.querySelector('aside'); let pt; side.onmouseenter=()=>{ if($('app').classList.contains('mini')) pt=setTimeout(()=>side.classList.add('peek'),150); }; side.onmouseleave=()=>{ clearTimeout(pt); side.classList.remove('peek'); };
   document.addEventListener('keydown',ev=>{ if(ev.key!=='Escape') return; if($('modalRoot').innerHTML) closeModal(); else closeDrawer(); });
