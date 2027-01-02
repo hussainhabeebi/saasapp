@@ -1,0 +1,4 @@
+-- Ecom Google Sheets kept up to date automatically (ecom-sheet-auto.js): the state of each account's
+-- sheet syncs, and the Orders sheet as last seen, so only what changed in the sheet is applied.
+CREATE TABLE IF NOT EXISTS ecom_sheet_sync (client_id INTEGER NOT NULL, kind TEXT NOT NULL, config_key TEXT NOT NULL DEFAULT '', hash TEXT NOT NULL DEFAULT '', lock_until INTEGER NOT NULL DEFAULT 0, checked_at INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL DEFAULT 0, full_at INTEGER NOT NULL DEFAULT 0, fails INTEGER NOT NULL DEFAULT 0, synced_at TEXT, error TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL DEFAULT 0, differs INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (client_id, kind));
+CREATE TABLE IF NOT EXISTS ecom_sheet_snapshot (client_id INTEGER NOT NULL, order_id TEXT NOT NULL, row_json TEXT NOT NULL, PRIMARY KEY (client_id, order_id));

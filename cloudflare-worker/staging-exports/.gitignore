@@ -1,0 +1,4 @@
+# Client copies made by tools/staging-copy-client.mjs export (they hold staff sign-in emails).
+# Never committed.
+*
+!.gitignore

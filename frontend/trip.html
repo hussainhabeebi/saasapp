@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Your trip</title>
+<!-- 🧳 The guest's trip page (Travel Agency → Trips → 🧳 Trip file → 🔗 Guest link). No login: a random
+     token per trip (cloudflare-worker/trip-file.js → GET /trip-file/public). Shows the agency's logo, the
+     services the agency marked for the guest, confirmation numbers once confirmed, and the balance. -->
+<style>
+:root{--bg:#F6F7F9;--card:#fff;--ink:#14213D;--muted:#667085;--line:#E4E7EC;--accent:#0369A1;--accent-soft:#E0F2FE;--red:#B42318;--amber:#B54708;--green:#067647}
+@media (prefers-color-scheme:dark){:root{--bg:#0F1419;--card:#182028;--ink:#E8EDF2;--muted:#98A2B3;--line:#2A3441;--accent-soft:#16283A;--red:#F97066;--amber:#FDB022;--green:#47CD89}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+.hero{border-top:5px solid var(--accent)}
+.brand{display:flex;align-items:center;gap:10px;margin-bottom:10px}.brand img{max-height:44px;max-width:120px;object-fit:contain}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:0 0 10px}.muted{color:var(--muted);font-size:13px}
+.row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--line)}.row:first-of-type{border-top:0}.row b{text-align:right}
+.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
+.pill.a{background:#FEF0C7;color:var(--amber)}
+.bar{height:10px;border-radius:99px;background:var(--line);overflow:hidden;margin:8px 0}.bar>div{height:100%;background:var(--accent)}
+.day{font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:14px 0 6px}
+.svc{display:flex;gap:12px;padding:10px 0;border-top:1px solid var(--line)}.day+.svc{border-top:0}
+.ic{width:38px;height:38px;border-radius:10px;background:var(--accent-soft);display:flex;align-items:center;justify-content:center;font-size:19px;flex-shrink:0}
+.svc .t{font-weight:600}.note{font-size:13px;background:var(--bg);border-radius:8px;padding:6px 8px;margin-top:6px;white-space:pre-line}
+.btn{background:none;border:1px solid var(--line);color:var(--accent);border-radius:8px;padding:4px 10px;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;margin-top:6px}
+.foot{text-align:center;font-size:12px;color:var(--muted);white-space:pre-line;margin-top:6px}
+/* 🎫 one voucher printed at a time */
+#voucher{display:none}
+@media print{
+  body{background:#fff;color:#000}
+  body.printing main{display:none}
+  body.printing #voucher{display:block;padding:24px;font-size:14px}
+  #voucher .vh{border-bottom:3px solid var(--accent);padding-bottom:10px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center}
+  #voucher table{width:100%;border-collapse:collapse}#voucher td{padding:7px 4px;border-bottom:1px solid #ddd;vertical-align:top}#voucher td:first-child{font-weight:700;color:#555;width:160px}
+}
+</style>
+</head>
+<body><main id="app"><div class="card muted">Loading your trip…</div></main><div id="voucher"></div>
+<script>
+const WORKER_BASE='https://leadvyne-api-proxy.leadvyne.workers.dev';
+const t=new URLSearchParams(location.search).get('t')||'';
+const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const fdate=iso=>{ if(!iso) return ''; try{ return new Date(String(iso).slice(0,10)+'T00:00:00Z').toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}); }catch(e){ return iso; } };
+const ICON={flight:'✈️',hotel:'🏨',transfer:'🚐',excursion:'🎟️',visa:'🛂',insurance:'🛡️',car:'🚗',other:'📌'};
+const LABEL={flight:'Flight',hotel:'Hotel',transfer:'Transfer',excursion:'Excursion',visa:'Visa',insurance:'Insurance',car:'Car rental',other:'Service'};
+let D=null;
+async function load(){
+  try{ const r=await fetch(`${WORKER_BASE}/trip-file/public?t=${encodeURIComponent(t)}`); D=await r.json(); if(!r.ok) throw new Error(D.error||'This link is not valid.'); draw(); }
+  catch(e){ document.getElementById('app').innerHTML=`<div class="card"><h1>Trip not found</h1><div class="muted">${esc(e.message)} Please ask your travel agent for a new link.</div></div>`; }
+}
+const money=n=>`${D.currency||''} ${Number(n||0).toLocaleString(undefined,{maximumFractionDigits:2})}`.trim();
+const when=s=>[s.start_time,s.end_date&&s.end_date!==s.start_date?'→ '+fdate(s.end_date)+(s.end_time?' '+s.end_time:''):(s.end_time?'→ '+s.end_time:'')].filter(Boolean).join(' ');
+function draw(){
+  if(D.agency.accent) document.documentElement.style.setProperty('--accent',D.agency.accent);
+  const tr=D.trip, m=D.money;
+  document.title=`${tr.package||'Your trip'} · ${D.agency.name}`;
+  let last=null;
+  const items=D.services.map((s,i)=>{ const d=s.start_date||''; const hd=d!==last?`<div class="day">${d?esc(fdate(d)):'Dates to follow'}</div>`:''; last=d;
+    return hd+`<div class="svc"><div class="ic">${ICON[s.type]||'📌'}</div><div style="flex:1;min-width:0">
+      <div class="t">${esc(s.title)}</div>
+      <div class="muted">${[when(s),s.location].filter(Boolean).map(esc).join(' · ')}</div>
+      <div style="margin-top:4px">${s.confirmed?`<span class="pill">Confirmed${s.ref?' · '+esc(s.ref):''}</span>`:'<span class="pill a">Being arranged</span>'}</div>
+      ${s.note?`<div class="note">${esc(s.note)}</div>`:''}
+      ${s.confirmed?`<button class="btn" onclick="voucher(${i})">🎫 Voucher</button>`:''}
+    </div></div>`; }).join('');
+  const pct=m&&m.total?Math.min(100,Math.round(m.paid*100/m.total)):0;
+  document.getElementById('app').innerHTML=`
+  <div class="card hero">
+    <div class="brand">${D.agency.logo?`<img src="${esc(D.agency.logo)}" alt="">`:''}<div class="muted">${esc(D.agency.name)}</div></div>
+    <h1>${esc(tr.package||'Your trip')}</h1>
+    <div>${esc(fdate(tr.depart_date))}${tr.return_date?' → '+esc(fdate(tr.return_date)):''}</div>
+    <div class="muted">${esc(tr.name)} · ${tr.pax||1} traveller${(tr.pax||1)>1?'s':''} · Ref ${esc(tr.ref)}</div>
+  </div>
+  ${m?`<div class="card"><h2>💳 Payment</h2><div class="bar"><div style="width:${pct}%"></div></div>
+    <div class="row"><span class="muted">Total</span><b>${esc(money(m.total))}</b></div>
+    <div class="row"><span class="muted">Paid</span><b>${esc(money(m.paid))}</b></div>
+    <div class="row"><span class="muted">Balance</span><b style="color:${m.balance>0?'var(--red)':'var(--green)'}">${esc(money(m.balance))}</b></div></div>`:''}
+  <div class="card"><h2>🗓️ Itinerary</h2>${items||'<div class="muted">Your agent is still adding the details — check back soon.</div>'}</div>
+  ${D.agency.address?`<div class="foot">${esc(D.agency.address)}</div>`:''}`;
+}
+function voucher(i){
+  const s=D.services[i], tr=D.trip; if(!s) return;
+  const rows=[['Guest',tr.name],['Travellers',String(tr.pax||1)],['Trip',`${tr.package||''} · ${tr.ref}`],['Service',`${LABEL[s.type]||'Service'}: ${s.title}`],
+    ['From',[fdate(s.start_date),s.start_time].filter(Boolean).join(' ')],['To',[fdate(s.end_date),s.end_time].filter(Boolean).join(' ')],['Location',s.location],['Confirmation no.',s.ref],['Notes',s.note]].filter(r=>String(r[1]||'').trim());
+  document.getElementById('voucher').innerHTML=`<div class="vh"><div><b style="font-size:18px">${esc(D.agency.name)}</b><div>SERVICE VOUCHER</div></div>${D.agency.logo?`<img src="${esc(D.agency.logo)}" alt="" style="max-height:50px">`:''}</div>
+    <table>${rows.map(([k,v])=>`<tr><td>${esc(k)}</td><td>${esc(v).replace(/\n/g,'<br>')}</td></tr>`).join('')}</table>
+    <p style="margin-top:18px;font-size:12px;color:#555">Please show this voucher to the supplier.${D.agency.address?' '+esc(D.agency.address).replace(/\n/g,' · '):''}</p>`;
+  document.body.classList.add('printing');
+  setTimeout(()=>{ window.print(); document.body.classList.remove('printing'); },50);
+}
+load();
+</script>
+</body>
+</html>

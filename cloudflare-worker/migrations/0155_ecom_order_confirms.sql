@@ -1,0 +1,5 @@
+-- ✅ Confirmed orders (ecom-confirm.js): one row per order staff confirmed by hand — its lead, what
+-- was reported to Meta (Conversions API Purchase) and the review request still due or sent.
+CREATE TABLE IF NOT EXISTS ecom_order_confirms (client_id INTEGER NOT NULL, order_row_id INTEGER NOT NULL, order_no TEXT NOT NULL DEFAULT '', lead_id INTEGER, phone TEXT NOT NULL DEFAULT '', customer_name TEXT NOT NULL DEFAULT '', value REAL NOT NULL DEFAULT 0, currency TEXT NOT NULL DEFAULT '', confirmed_by TEXT NOT NULL DEFAULT '', confirmed_at TEXT NOT NULL, meta_status TEXT NOT NULL DEFAULT '', meta_detail TEXT NOT NULL DEFAULT '', meta_at TEXT, review_status TEXT NOT NULL DEFAULT '', review_detail TEXT NOT NULL DEFAULT '', review_due_at TEXT, review_at TEXT, PRIMARY KEY (client_id, order_row_id));
+CREATE INDEX IF NOT EXISTS idx_ecom_order_confirms_due ON ecom_order_confirms(review_status, review_due_at);
+CREATE INDEX IF NOT EXISTS idx_ecom_order_confirms_lead ON ecom_order_confirms(client_id, lead_id);

@@ -1,0 +1,6 @@
+-- 📋 Ecom Forms (ecom-forms.js): the forms a store builds and the answers customers send.
+CREATE TABLE IF NOT EXISTS ecom_forms (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, slug TEXT NOT NULL UNIQUE, title TEXT NOT NULL, intro TEXT NOT NULL DEFAULT '', thanks TEXT NOT NULL DEFAULT '', fields_json TEXT NOT NULL, make_order INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_ecom_forms_client ON ecom_forms(client_id, id);
+CREATE TABLE IF NOT EXISTS ecom_form_submissions (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, form_id INTEGER NOT NULL, submit_key TEXT NOT NULL, form_title TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', phone_key TEXT NOT NULL DEFAULT '', answers_json TEXT NOT NULL, lead_id INTEGER, order_no TEXT NOT NULL DEFAULT '', problem TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ecom_form_sub_key ON ecom_form_submissions(form_id, submit_key);
+CREATE INDEX IF NOT EXISTS idx_ecom_form_sub_client ON ecom_form_submissions(client_id, id);

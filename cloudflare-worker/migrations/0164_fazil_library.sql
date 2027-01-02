@@ -1,0 +1,8 @@
+-- Fazil Desk phase 2 (fazil-library.js): documents with versions, policy templates, and each package's day plan.
+-- New tables only. The Worker also creates them on first use.
+CREATE TABLE IF NOT EXISTS fd_files (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, doc_id TEXT NOT NULL, owner_type TEXT NOT NULL DEFAULT '', owner_id INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', r2_key TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 1, is_current INTEGER NOT NULL DEFAULT 1, made TEXT NOT NULL DEFAULT 'upload', share_token TEXT NOT NULL DEFAULT '', uploaded_by TEXT NOT NULL DEFAULT '', uploaded_at TEXT NOT NULL DEFAULT '', removed_at TEXT NOT NULL DEFAULT '', UNIQUE(client_id, doc_id, version));
+CREATE INDEX IF NOT EXISTS idx_fd_files_list ON fd_files(client_id, is_current, kind);
+CREATE INDEX IF NOT EXISTS idx_fd_files_share ON fd_files(share_token) WHERE share_token<>'';
+CREATE TABLE IF NOT EXISTS fd_policies (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS idx_fd_policies ON fd_policies(client_id, active);
+CREATE TABLE IF NOT EXISTS fd_packages (client_id INTEGER NOT NULL, package_id INTEGER NOT NULL, data_json TEXT NOT NULL DEFAULT '{}', version INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '', PRIMARY KEY(client_id, package_id));

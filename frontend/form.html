@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Form</title>
+<!-- 📋 Public form page: a store's own form (Ecommerce → Forms), opened from the link it sends on
+     WhatsApp as form.html?f=<code>. It only ever calls /forms/public/<code> (cloudflare-worker/
+     ecom-forms.js): read the questions, send one answer. It cannot reach any other data. -->
+<style>
+:root{--bg:#F5F3FF;--card:#fff;--ink:#0C0A1E;--muted:#5B5280;--accent:#7C3AED;--accent-ink:#6D28D9;--line:#E4E0F5;
+  --body:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.45;-webkit-font-smoothing:antialiased}
+.wrap{max-width:540px;margin:0 auto;padding:20px 16px 48px}
+.store{font-size:14px;font-weight:600;color:var(--accent-ink)}
+h1{font-size:22px;margin:4px 0 6px}
+.intro{color:var(--muted);margin:0 0 18px;white-space:pre-line}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.field{margin-bottom:16px}
+label{display:block;font-weight:600;font-size:14.5px;margin-bottom:6px}
+label i{color:#B42318;font-style:normal}
+input,select,textarea{width:100%;border:1.5px solid var(--line);border-radius:10px;padding:12px;font:inherit;color:var(--ink);background:#FBFAFF}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);background:#fff}
+textarea{resize:vertical;min-height:84px}
+[aria-invalid=true]{border-color:#B42318}
+button{width:100%;background:var(--accent);color:#fff;border:0;border-radius:10px;padding:14px;font:inherit;font-weight:700;cursor:pointer}
+button:disabled{opacity:.6}
+.msg{color:#B42318;font-size:14px;min-height:20px;margin:10px 0 0;text-align:center}
+.done{text-align:center;padding:36px 18px}.done div{font-size:44px}.done h1{margin-top:8px}
+.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+</style>
+</head>
+<body>
+<main class="wrap" id="app" aria-live="polite"><p class="intro">Loading…</p></main>
+<script>
+const WORKER_BASE = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
+const slug = new URLSearchParams(location.search).get('f') || '';
+const url = `${WORKER_BASE}/forms/public/${encodeURIComponent(slug)}`;
+const app = document.getElementById('app');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// One key per page load: a double tap or a retry after a lost reply is still one answer.
+const key = crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2);
+let form = null;
+
+function control(f) {
+  const a = `id="${f.id}" name="${f.id}" ${f.required ? 'required' : ''}`;
+  if (f.type === 'long') return `<textarea ${a} maxlength="2000"></textarea>`;
+  if (f.type === 'select') return `<select ${a}><option value="">Choose…</option>${f.options.map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join('')}</select>`;
+  if (f.type === 'number') return `<input ${a} type="text" inputmode="decimal" maxlength="30">`;
+  const t = { phone: 'type="tel" autocomplete="tel" placeholder="With country code, e.g. 919876543210"', email: 'type="email" autocomplete="email"', date: 'type="date"' }[f.type] || 'type="text"';
+  return `<input ${a} ${t} maxlength="300">`;
+}
+function render() {
+  document.title = form.title + (form.store ? ' · ' + form.store : '');
+  app.innerHTML = `<div class="store">${esc(form.store)}</div><h1>${esc(form.title)}</h1><p class="intro">${esc(form.intro)}</p>
+    <form class="card" novalidate>${form.fields.map(f => `<div class="field"><label for="${f.id}">${esc(f.label)}${f.required ? ' <i aria-hidden="true">*</i>' : ''}</label>${control(f)}</div>`).join('')}
+    <div class="hp" aria-hidden="true"><input id="website" tabindex="-1" autocomplete="off"></div>
+    <button type="submit">Send</button><p class="msg" role="alert"></p></form>`;
+  app.querySelector('form').addEventListener('submit', send);
+}
+function wrong(text, id) {
+  app.querySelector('.msg').textContent = text;
+  app.querySelectorAll('[aria-invalid]').forEach(e => e.removeAttribute('aria-invalid'));
+  const el = id && document.getElementById(id); if (el) { el.setAttribute('aria-invalid', 'true'); el.focus(); }
+}
+async function send(ev) {
+  ev.preventDefault();
+  const answers = {};
+  for (const f of form.fields) {
+    answers[f.id] = document.getElementById(f.id).value.trim();
+    if (f.required && !answers[f.id]) return wrong(`Please fill in “${f.label}”`, f.id);
+  }
+  const btn = app.querySelector('button'); btn.disabled = true; btn.textContent = 'Sending…'; wrong('');
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, answers, website: document.getElementById('website').value }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { btn.disabled = false; btn.textContent = 'Send'; return wrong(r.status === 429 ? 'Too many tries — please wait a few minutes.' : d.error || 'Something went wrong — please try again.', d.field); }
+    app.innerHTML = `<div class="card done"><div>✅</div><h1>Sent</h1><p class="intro">${esc(form.thanks || `Thank you! ${form.store || 'We'} will message you soon.`)}</p></div>`;
+  } catch (e) { btn.disabled = false; btn.textContent = 'Send'; wrong('No connection — please try again.'); }
+}
+(async () => {
+  try {
+    const r = slug ? await fetch(url) : null;
+    if (!r?.ok) { app.innerHTML = `<div class="card done"><h1>${!r || r.status === 404 ? 'This form is not open' : 'This form could not load'}</h1><p class="intro">Please message the store directly${!r || r.status === 404 ? '' : ', or try again in a minute'}.</p></div>`; return; }
+    form = await r.json(); render();
+  } catch (e) { app.innerHTML = '<div class="card done"><h1>No connection</h1><p class="intro">Please check your internet and reload this page.</p></div>'; }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+# Leadvyne STAGING login app (Authentik blueprint).
+#
+# Adds a second OAuth2/OIDC provider + application for the staging site only. It does not touch
+# the production "Leadvyne" provider, application or brand (leadvyne-blueprint.yaml): the live
+# site keeps its own client ID and redirect URIs exactly as they are.
+#
+# HOW TO APPLY (once):
+#   1. Replace CHANGE-ME-STAGING.leadvyne.com below with the staging site's address.
+#   2. Authentik Admin → Customization → Blueprints → Create → paste this file → Apply.
+#   3. Admin → Applications → Providers → "Leadvyne Staging" → copy its Client ID into the staging
+#      site's build variable STAGING_AUTHENTIK_CLIENT_ID (Coolify, docs/STAGING.md).
+#
+# Same Authentik users as production: people sign in to staging with their normal account. The
+# staging Worker looks them up in the STAGING copy of the clients table, so nobody sees live data
+# there; a first sign-in creates a fresh, empty staging account for that email.
+
+version: 1
+metadata:
+  name: Leadvyne Staging
+  labels:
+    blueprints.goauthentik.io/description: "Leadvyne staging site — its own OAuth2 login app (production untouched)"
+
+entries:
+  - model: authentik_providers_oauth2.oauth2provider
+    identifiers:
+      name: Leadvyne Staging
+    attrs:
+      client_type: public
+      redirect_uris: |
+        https://CHANGE-ME-STAGING.leadvyne.com/dashboard.html
+        https://CHANGE-ME-STAGING.leadvyne.com/auth-silent.html
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [scope_name, email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [scope_name, openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [scope_name, profile]]
+
+  - model: authentik_core.application
+    identifiers:
+      slug: leadvyne-staging
+    attrs:
+      name: Leadvyne Staging
+      provider: !Find [authentik_providers_oauth2.oauth2provider, [name, Leadvyne Staging]]
+      meta_launch_url: https://CHANGE-ME-STAGING.leadvyne.com/dashboard.html

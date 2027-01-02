@@ -114,6 +114,9 @@ function scoreLeads(leads) {
     // Booking time set (max 10)
     if (lead.BookingTime) score += 10;
 
+    // In Closing Mode at commit / payment: one step from a sale (max 15)
+    if (['commit', 'pay'].includes(String(lead.ClosingStage || '')) && lead.ClosingMode) score += 15;
+
     score = Math.min(100, score);
 
     let priority;
@@ -127,9 +130,24 @@ function scoreLeads(leads) {
 }
 
 // ── RULE-BASED NBA TEXT (no LLM) ────────────────────────────────────────────
+// Closing Mode (cloudflare-worker/closing-mode.js) mirrors its stage onto the lead as ClosingStage.
+const CLOSING_NBA = {
+  quoted:    (n) => `${n} has the quote — ask for their reaction and the one thing that would make it a yes.`,
+  checkin:   (n) => `${n} is reviewing the quote — confirm the details in one line and ask for a clear yes.`,
+  blocker:   (n, b) => `${n} has a blocker${b ? ` (${b})` : ''} — name it back, answer it with facts, then propose the next step.`,
+  negotiate: (n) => `${n} is negotiating — trade a concession only for a commitment (deposit, fixed dates); stay above your floor.`,
+  commit:    (n) => `${n} is ready — send the payment link or booking confirmation now.`,
+  pay:       (n) => `${n} has the payment link — call to help them complete the payment.`,
+  parked:    (n) => `${n} asked for time — check back on the agreed date, not before.`,
+};
+
 function ruleNba(scored) {
   const { lead, priority, silent } = scored;
   const name = lead.Name || 'this lead';
+  const closing = CLOSING_NBA[String(lead.ClosingStage || '')];
+  if (closing && ['full', 'soft'].includes(String(lead.ClosingMode || '').toLowerCase())) {
+    return closing(name, lead.LastObjectionCategory || '');
+  }
 
   if (priority === 'cold') {
     return silent > 30
