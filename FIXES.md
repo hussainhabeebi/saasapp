@@ -988,3 +988,10 @@ with silence and a private team note. Which of the two happened on the live acco
 writes them ("form stay", "dessert safari") are recognised; anything still unanswered gets a short reply with the Menu.
 Silent as before when the team has the chat, a teammate just wrote, or it is a partner.
 **Tested:** `tripcod.test.js` ("voice notes", and a recording through the whole webhook).
+
+### 57 — [both] Tripcod: weekday and weekend fares on packages
+**Area:** package form and card in `travel-agency.html` (`pkgDayFaresOn`, `pkgDayFares`); `tcDayFares` (`tripcod.js`), used by
+`ltPortalRows` (`full`) and the bot's package facts in `worker.js`.
+**Change (asked for, Tripcod only):** two optional fares per package. The bot shows both instead of the sell price; with one
+filled, the sell price stands for the other. Other accounts get no fields, no columns and the same messages.
+**Tested:** `tripcod.test.js` ("weekday / weekend fares"), `tests/tripcod-day-fares.spec.js`.

@@ -261,6 +261,25 @@ test('a recording through the whole webhook: heard by Gemini, by the last listen
   }finally{h.done();}
 });
 
+test('weekday / weekend fares: both in the list and the details, this account only', async()=>{
+  const packages=[{...FARMS[0],weekday_price:800,weekend_price:1200},{...FARMS[1],sell_price:0,weekday_price:500},{...FARMS[2],weekend_price:900},FARMS[3]];
+  for(const [name,on] of [['Tripcod Travels and Solutions',true],['ABC Travels',false]]){
+    const h=await harness({name,packages});
+    try{
+      const r=await h.say('Farm Stay'),list=[...r.texts,JSON.stringify(r.lists)].join('\n');
+      assert.equal(/Weekday AED 800 · Weekend AED 1,200/.test(list),on,list);
+      if(!on){assert.doesNotMatch(list,/Weekend/);continue;}
+      const a=(await h.say('1')).texts.join('\n');
+      assert.match(a,/Weekday: \*AED 800\* per person\n💰 Weekend: \*AED 1,200\* per person/);
+      assert.doesNotMatch(a,/AED 200/);
+      const b=(await h.say('2')).texts.join('\n');
+      assert.match(b,/Weekday: \*AED 500\*/);assert.doesNotMatch(b,/Weekend/);
+      assert.match((await h.say('3')).texts.join('\n'),/Weekday: \*AED 300\* per person\n💰 Weekend: \*AED 900\*/);
+      assert.match((await h.say('4')).texts.join('\n'),/💰 \*AED 350\* per person/);
+    }finally{h.done();}
+  }
+});
+
 describe('hand back to bot', ()=>{
   test('the chat went to the team → taken over → handed back: the next messages are answered', async()=>{
     const h=await harness();

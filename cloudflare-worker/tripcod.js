@@ -92,3 +92,10 @@ export const tcVoiceFallback=reason=>reason==='unreadable'||reason==='error'
   ?'Sorry, I couldn\'t hear that voice note clearly 🙏 Please send it again or type it, or tap *Menu* to choose.'
   :['not-in-scope','personal','options-waiting','nudged'].includes(reason)
     ?'I got your voice note 🙏 Please tell me what you\'re looking for, or tap *Menu* to choose.':'';
+
+// A package's weekday and weekend fare (Packages form, this account only) → {weekday,weekend} or null.
+// Only one filled: the sell price stands for the other (0 = not known, so not shown).
+export function tcDayFares(p){
+  const n=v=>Number(v)>0?Number(v):0,d=n(p?.weekday_price),e=n(p?.weekend_price),s=n(p?.sell_price)||n(p?.base_price);
+  return d||e?{weekday:d||s,weekend:e||s}:null;
+}
