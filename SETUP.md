@@ -10736,8 +10736,16 @@ Follow-up V3 off for the account, as it is not.
 **On phones:** the Orders tab is one stage at a time (starts on "To do"; tap or swipe), an open chat takes
 the whole screen with its order's next step above it, and Back closes the window or chat first.
 
+**When your team writes in a chat** (Chats, Chatwoot or the WhatsApp Business app; text, photo or voice
+note) the bot stays silent. It still takes what is clearly meant for it: a tap on its button, a complete
+order, a payment proof, "send QR", "where is my order". Two hours after your last message it also takes a
+named product or a question with a sure answer; everything else waits in *Needs your team*. After a day, or
+once the bot has spoken again and two hours have passed, it is normal again. If a person answers while the
+bot is thinking, the bot's reply is dropped (a new order is still saved). The same reply is never sent twice
+within two minutes, and messages in one chat are answered one at a time (`fmcg_live`).
+
 **Files:** `ecom-fmcg.js` (decisions, no I/O), `ecom-fmcg-store.js` (D1, routes `/fmcg/*`, minute cron),
-`FMCG_DEPS` in `worker.js`, `migrations/0170_ecom_fmcg.sql` (also created on first use), `frontend/fmcg.*`.
+`FMCG_DEPS` in `worker.js`, `migrations/0170_ecom_fmcg.sql`, `0172_fmcg_live.sql` (also created on first use), `frontend/fmcg.*`.
 
 ## 🧹 Cleaning management (`cleaning.html`, `cleaning-staff.html`)
 

@@ -38,7 +38,7 @@ async function harness(config={}, client={}){
 }
 
 test('the migration file and the tables made on first use are the same', ()=>{
-  const sql=readFileSync(new URL('./migrations/0170_ecom_fmcg.sql',import.meta.url),'utf8').split('\n').filter(l=>l.startsWith('CREATE')).map(l=>l.replace(/;$/,''));
+  const sql=['0170_ecom_fmcg','0172_fmcg_live'].map(f=>readFileSync(new URL(`./migrations/${f}.sql`,import.meta.url),'utf8')).join('\n').split('\n').filter(l=>l.startsWith('CREATE')).map(l=>l.replace(/;$/,''));
   assert.deepEqual(sql,FM_SCHEMA);
 });
 
@@ -46,8 +46,9 @@ test('order → QR → screenshot → shipped by our team in the chat → delive
   const h=await harness(); let r=await h.order();
   assert.equal(r.out.length,1); assert.equal(r.out[0].k,'photo:fmcgqr/7/abcdef123456.png'); assert.match(r.text,/₹650/); assert.match(r.text,/shop@okicici/);
   assert.equal(h.rows.length,1); assert.equal(h.rows[0].total,650); assert.equal(h.rows[0].items,'2x Biriyani Masala 200g'); assert.match(h.rows[0].delivery_address,/691001/); assert.equal(h.products[1].stock,3); assert.deepEqual(h.stages,['order_placed']);
-  // The same Confirm again: no second order, the QR again.
-  r=await h.say('FMC:confirm'); assert.equal(h.rows.length,1); assert.match(r.out[0].k,/photo/);
+  // The same Confirm again (a double tap): no second order, no second QR. Asked for, it comes again.
+  r=await h.say('FMC:confirm'); assert.equal(h.rows.length,1); assert.equal(r.why,'same-reply'); assert.equal(r.out.length,0);
+  r=await h.say('send QR code'); assert.match(r.out[0].k,/photo/);
   assert.match((await h.say('payment done')).text,/screenshot/);
   h.image='{"payment":true,"status":"success","amount":650,"ref":"412345678901","to":"Our Store"}';
   r=await h.say('',{image:true}); assert.match(r.text,/Payment details കിട്ടി/); assert.equal(h.saved,'payment_done'); assert.equal(h.rows[0].status,'processing'); assert.equal(h.money[100],true);
@@ -144,6 +145,45 @@ test('a sale our team made by hand: payment and tracking are still followed', as
 });
 test('while our team is talking the bot does not answer questions', async()=>{
   const h=await harness(); h.lead.LastAgentMsgAt=new Date().toISOString(); h.ai={known:true,answer:'Yes',kind:'question'}; const r=await h.say('is it spicy?'); assert.equal(r.silent,true); assert.equal(h.aiCalls,0);
+});
+
+const ago=ms=>new Date(Date.now()-ms).toISOString(), HOUR=3600e3;
+const FORM='Name: Asha\nAddress: Rose villa, Kollam\nPincode: 691001\nProduct: Biriyani Masala 200g\nQty: 1';
+test('after a teammate wrote, "ok" / "2" / "hi" answers the teammate, never the bot', async()=>{
+  const h=await harness(); await h.say('FMV:2'); await h.say('2'); await h.say('FMA:no'); await h.say(DETAILS); assert.equal((await h.chat()).step,'confirm');
+  await fmOnStaff(h.env,h.deps,h.c,{phone:WA,text:'200g stock kuravaanu, 100g mathiyo?',images:[],lead:h.lead});
+  for(const t of ['ok','yes','2','hi','sheri','evide ninna?']){ const r=await h.say(t); assert.equal(r.silent,true,t); assert.equal(r.out.length,0,t); }
+  assert.equal(h.rows.length,0); assert.equal(h.aiCalls,0);
+  assert.equal((await h.say('FMC:confirm')).out.length,1); assert.equal(h.rows.length,1);        // the button is for the bot
+});
+test('a teammate\'s photo or voice note counts too, and so does the Chats thread', async()=>{
+  const h=await harness(); await h.say('FMV:2'); await fmOnStaff(h.env,h.deps,h.c,{phone:WA,text:'',images:[],lead:h.lead}); assert.equal((await h.say('2')).silent,true);
+  const k=await harness(); await k.say('FMV:2'); k.deps.staffAt=async()=>new Date(Date.now()+5).toISOString(); assert.equal((await k.say('2')).silent,true);
+});
+test('our team went quiet: only what the bot can surely answer; after a day it is normal again', async()=>{
+  const h=await harness(); await h.say('FMV:2'); const old=x=>h.env.DB.prepare(`UPDATE fmcg_chats SET state_json=json_set(state_json,'$.at',?)`).bind(ago(x)).run();
+  await old(5*HOUR); h.lead.LastAgentMsgAt=ago(3*HOUR);
+  h.ai={known:false,answer:'',lines:[],kind:'other'}; let r=await h.say('appo naale ayakkumo?'); assert.equal(r.silent,true); assert.equal(h.aiCalls,1); assert.match((await h.chat()).needs_why,/Waiting for your reply/);
+  h.ai={known:true,answer:'',lines:[],kind:'browse'}; assert.equal((await h.say('okay then tell me')).silent,true); assert.equal((await h.say('hi')).silent,true);
+  h.ai={known:true,answer:'200g ₹300 ആണ്.',lines:[],kind:'question'}; assert.equal((await h.say('200g price ethra?')).text,'200g ₹300 ആണ്.');
+  const k=await harness(); k.lead.LastAgentMsgAt=ago(25*HOUR); assert.equal((await k.say('hi')).out.length,1);
+  const o=await harness(); o.lead.LastAgentMsgAt=ago(60e3); assert.match((await o.say(FORM)).out[0].k,/photo/);      // a complete order is always for the bot
+});
+test('a teammate answers while the bot is thinking: the bot says nothing, a new order is still kept', async()=>{
+  const h=await harness(); let n=0; h.deps.staffAt=async()=>n++?new Date().toISOString():''; let r=await h.say('hi'); assert.equal(r.why,'staff-replied-first'); assert.equal(h.sent.length,0);
+  const k=await harness(); k.deps.staffReplied=async()=>true; r=await k.say(FORM); assert.equal(r.why,'staff-replied-first'); assert.equal(k.sent.length,0);
+  assert.equal(k.rows.length,1); assert.equal(k.stages.at(-1),'order_placed'); const c=await k.chat(); assert.equal(c.step,'pay'); assert.equal(c.remind_at,null); assert.match(c.needs_why,/send the payment details/);
+});
+test('no double reply: double tap, the same form twice, the website\'s message after its own order, two messages at once', async()=>{
+  const h=await harness(); await h.say('FMP:1'); assert.equal((await h.say('FMP:1')).why,'same-reply'); assert.equal(h.sent.length,1);
+  const k=await harness(); await k.say(FORM); const r=await k.say(FORM); assert.equal(r.why,'same-reply'); assert.equal(k.rows.length,1); assert.equal(k.sent.length,1); assert.equal(k.products[1].stock,4);
+  const w=await harness(), row={Id:55,order_id:'ORD-1',customer_name:'Asha',customer_phone:'9800000001',items:'Biriyani Masala 200g',total:300,currency:'INR',delivery_address:'Rose villa, Kollam 691001',status:'pending',CreatedAt:new Date().toISOString()};
+  w.rows.push(row); await fmOnWebOrder(w.env,w.deps,w.c,row); assert.equal((await w.say(FORM)).silent,true); assert.equal(w.rows.length,1); assert.equal(w.sent.length,1);
+  const p=await harness(); p.deps.sleep=()=>new Promise(r=>setTimeout(r,5)); const both=await Promise.all([p.say(FORM),p.say(FORM)]); assert.equal(both.filter(x=>x.silent).length,1); assert.equal(p.rows.length,1); assert.equal(p.sent.length,1);
+  assert.equal((await p.env.DB.prepare('SELECT turn_at FROM fmcg_live').first()).turn_at,null);
+});
+test('a turn that failed does not block the chat', async()=>{
+  const h=await harness(), real=h.deps.products; h.deps.products=async()=>{ throw new Error('down'); }; await assert.rejects(h.say('hi')); h.deps.products=real; assert.equal((await h.say('hi')).out.length,1);
 });
 
 test('Orders page status → same stage; cancel gives the stock back', async()=>{

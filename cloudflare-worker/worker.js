@@ -20977,6 +20977,9 @@ const FMCG_DEPS={
   imageOn:c=>engineImageReadOn(c), readImage:async(env, c, url, prompt)=>fmcgPlain(await engineResolveUserText(env, c, 'image', url, '', prompt)),
   transcribe:async(env, c, url)=>url?fmcgPlain(await engineResolveUserText(env, c, 'voice', url, '')):'',
   windowOpen:async(env, leadId)=>!!(await waWindowOpenAt(env, leadId)).open,
+  // A person's last message in the Chats thread (a template sent from a button is not a conversation).
+  staffAt:async(env, leadId)=>(await env.DB.prepare(`SELECT MAX(ts) AS ts FROM lead_messages WHERE lead_id=? AND role='assistant' AND sender_type='agent' AND COALESCE(attachment,'') NOT LIKE '%"kind":"template"%'`).bind(Number(leadId)).first())?.ts||'',
+  staffReplied:async(env, c, convId)=>!!(convId && await engineStaffAnsweredLatest(env, c, String(c.Id), convId)),
   label:(c, convId)=>engineSendHandoverLabel(c, convId),
   reviewLink:async(env, c, leadId)=>c.review_link?(Number(leadId)?reviewClickLink(env, leadId):c.review_link):'',
   markReviewed:async(env, cid, leadId)=>{ if(Number(leadId)) await env.DB.prepare(`INSERT OR IGNORE INTO review_requests (lead_id, client_id, requested_at) VALUES (?,?,?)`).bind(Number(leadId), Number(cid), new Date().toISOString()).run(); },
@@ -21040,16 +21043,17 @@ const FMCG_DEPS={
   getFile:(env, key)=>env.ECOM_CATEGORY_MEDIA?.get(key), putFile:async(env, key, buf, type)=>{ if(!env.ECOM_CATEGORY_MEDIA) return false; await env.ECOM_CATEGORY_MEDIA.put(key, buf, {httpMetadata:{contentType:type}}); return true; },
 };
 // What our team wrote or sent in a chat (Chatwoot's copy of it) → shipped / payment checked.
-async function fmcgStaffMessage(env, c, clientId, body){
+async function fmcgStaffMessage(env, c, clientId, body, at=''){
   if(!isEcomEnabled(c) || !await fmOn(env, clientId)) return;
+  if(engineIsTemplateMessage(body)) return;
   const convId=String(body.conversation?.id||''), text=String(body.content||'').trim(), lead=await engineLeadForChatwootBody(env, clientId, body);
   if(text){
     if(engineIsBotEcho(text, await engineRecentBotSends(env, clientId, convId))) return;
     const {results}=lead?.Id?await env.DB.prepare(`SELECT content, sender_type FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 6`).bind(Number(lead.Id)).all().catch(()=>({results:[]})):{results:[]};
-    if(engineIsTemplateMessage(body) || (results||[]).some(r=>r.sender_type==='bot' && engineEchoNorm(r.content)===engineEchoNorm(text))) return;
+    if((results||[]).some(r=>r.sender_type==='bot' && engineEchoNorm(r.content)===engineEchoNorm(text))) return;
   }
   const images=(body.attachments||[]).filter(a=>/image/.test(a?.file_type||'') && a.data_url).map(a=>a.data_url);
-  if(text || images.length) await fmOnStaff(env, FMCG_DEPS, c, {phone:lead?.Phone||chatwootBodyPhone(body), convId, text, images, lead});
+  if(text || (body.attachments||[]).length) await fmOnStaff(env, FMCG_DEPS, c, {phone:lead?.Phone||chatwootBodyPhone(body), convId, text, images, lead, at});
 }
 // ✅ Confirmed orders (ecom-confirm.js): order + lead + Meta Purchase + review request in one step.
 const ECOM_CONFIRM_DEPS={
@@ -44059,7 +44063,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         const work=new Promise(r=>setTimeout(r, 8000))
           .then(()=>engineTrackHumanAgentReply(env, clientId, body, at, c).catch(()=>{}))
           .then(()=>engineV2On(c)?engineV2HandleStaffMessage(env, c, clientId, body):engineRecordStaffReply(env, c, clientId, body)).catch(()=>{})
-          .then(()=>fmcgStaffMessage(env, c, clientId, body)).catch(e=>reportOpsError(env, 'fmcg staff message', e, {clientId}).catch(()=>{}));
+          .then(()=>fmcgStaffMessage(env, c, clientId, body, at)).catch(e=>reportOpsError(env, 'fmcg staff message', e, {clientId}).catch(()=>{}));
         if(ctx?.waitUntil) ctx.waitUntil(work); else await work;
       }
       return json({ok:true, handled:'agent-reply-tracked'});
