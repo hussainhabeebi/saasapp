@@ -10660,6 +10660,17 @@ not affected, and switching back to Classic loses nothing.
 - **Its own pages** (`ecom-crm.js`): Dashboard, Customers, Order pipeline, Reorder reminders, Money,
   Settings. Data: `GET /ecom-crm/data` (`cloudflare-worker/ecom-crm.js`). Tables `ecrm_*`
   (`migrations/0159_ecom_crm.sql`; the Worker also creates them on first use).
+- **Power Dial** (`ecom-crm-dial.js`): call lists (call back, unfinished order, new order, not paid,
+  chatted but not bought, contact again), one call after another, with notes and an outcome. Calls are
+  saved on the lead's `CallLog` in the classic dashboard's format, so both show the same history. A
+  customer without a chat gets the call in their customer note. Unlike the classic one, "No answer"
+  does not send the customer a WhatsApp message by itself.
+- **Old view:** the owner and full-access roles open the classic dashboard (Home, Leads, Tasks, Reports,
+  Team) from the top bar or the menu. To move the whole team back: Store CRM settings → Change skin.
+- **Messages like WhatsApp** (`ecom-crm-inbox.js`, added only to the Inbox this skin opens): right-click,
+  ⌄ or press and hold for Reply, Copy, Select messages, Forward. A reply sends `reply_to.msg_id` to
+  `/chat/send`, and the customer sees a real WhatsApp quote when the message is found in the
+  conversation (`chatQuoteTarget`); otherwise the quoted line is written above the reply, as before.
 - **Baby details** come from what the bot remembers (`baby_profile:<client>:<phone>` in KV). They are
   only read; what staff correct is kept in `ecrm_customers`.
 - **Who sees what:** staff see the orders and customers `/ecom/orders` already gives them, without

@@ -31,7 +31,7 @@ async function boot(page, { me = OWNER, clientExtra = {}, url = pageUrl, full = 
   await page.addInitScript(({ me }) => { localStorage.setItem('lv_session', 't'); localStorage.setItem('lv_me_email', me); localStorage.setItem('ecrm_period', 'today'); }, { me });
   await page.route('**/*', async route => {
     const req = route.request(), u = req.url();
-    if (u.startsWith('file://')) return /ecom-crm\.(html|js)|dashboard-skins\.js|twa\.js|lv-impersonate\.js/.test(u) ? route.continue() : route.fulfill({ contentType: 'text/html', body: '<!DOCTYPE html><body>embedded</body>' });
+    if (u.startsWith('file://')) return /ecom-crm(-dial|-inbox)?\.(html|js)|dashboard-skins\.js|twa\.js|lv-impersonate\.js/.test(u) ? route.continue() : route.fulfill({ contentType: 'text/html', body: '<!DOCTYPE html><body>embedded</body>' });
     if (!u.startsWith(WORKER)) return route.abort();
     const p = u.slice(WORKER.length), body = req.postData() ? JSON.parse(req.postData()) : null;
     calls.push({ m: req.method(), p, body });

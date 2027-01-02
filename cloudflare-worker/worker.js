@@ -5650,7 +5650,12 @@ async function chatSendTextCore(env, c, payload, body){
   // so the Chats thread renders the quote as a proper reply card.
   const quote=reply_to&&typeof reply_to==='object'?{who:String(reply_to.who||'').slice(0,40), snippet:String(reply_to.snippet||'').slice(0,200)}:null;
   const outText=quote?.snippet?`*↩️ Replying to:* "${quote.snippet}"\n\n${text}`:text;
-  const sent=await chatSendWithRecovery(env, c, payload.cid, {convId:conv_id, leadId:lead_id, outText, inboxId:body.inbox_id});
+  // reply_to.msg_id (only the Store CRM's inbox sends it, ecom-crm-inbox.js): the Chats message being
+  // answered, so WhatsApp itself can show the quote. Not found there → the quoted line above, as always.
+  const quotedId=quote?.snippet?Number(reply_to.msg_id)||0:0;
+  if(quotedId) quote.msg_id=quotedId;
+  const sent=await chatSendWithRecovery(env, c, payload.cid, {convId:conv_id, leadId:lead_id, outText, inboxId:body.inbox_id,
+    ...(quotedId&&lead_id?{quote:{text, find:conv=>chatQuoteTarget(env, c, payload.cid, lead_id, conv, quotedId)}}:{})});
   const data=sent.data;
   // Persist to D1 and update NocoDB LastMsgAt (frontend no longer patches ConvHistory)
   if(lead_id){
@@ -5667,6 +5672,28 @@ async function chatSendTextCore(env, c, payload, body){
   return {...(data||{}), conv_id:sent.conv_id, via:sent.via, inbox_id:sent.inbox_id||'', ...(sent.fallback_reason?{fallback_reason:sent.fallback_reason}:{})};
 }
 
+// The id, in this conversation, of the Chats message `msgId` (lead_messages.id) — 0 when it isn't there
+// or never got a WhatsApp id (nothing to quote). Most customer texts are stored without the
+// conversation's own id, so those are matched by their words and time among the latest messages.
+export async function chatQuoteTarget(env, c, clientId, leadId, convId, msgId){
+  if(!env?.DB||!Number(convId)) return 0;
+  const row=await env.DB.prepare('SELECT role, content, attachment, ts, cw_id FROM lead_messages WHERE id=? AND lead_id=? AND client_id=?')
+    .bind(Number(msgId), Number(leadId), Number(clientId)).first().catch(()=>null);
+  if(!row) return 0;
+  let att={}; try{ att=JSON.parse(row.attachment||'{}')||{}; }catch(e){}
+  const cw=Number(row.cw_id||att.cw_id)||0;
+  const r=await fetchWithTimeout(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages${cw?`?after=${cw-1}&before=${cw+1}`:''}`,
+    {headers:{api_access_token:c.chatwoot_token}}, 5000);
+  const list=r.ok?(await r.json().catch(()=>null))?.payload:null;
+  if(!Array.isArray(list)) return 0;
+  const sent=list.filter(m=>m?.source_id&&!m.private);
+  if(cw) return sent.some(m=>Number(m.id)===cw)?cw:0;
+  const norm=t=>String(t||'').replace(/\s+/g,' ').trim(), want=norm(row.content), at=Date.parse(row.ts||'')/1000, type=row.role==='user'?0:1;
+  if(!want||!at) return 0;
+  const gap=m=>Math.abs(Number(m.created_at)-at);
+  return Number(sent.filter(m=>Number(m.message_type)===type&&norm(m.content)===want&&gap(m)<=600).sort((a,b)=>gap(a)-gap(b))[0]?.id)||0;
+}
+
 // A Chats reply, sent so that a dead Chatwoot conversation or a Chatwoot outage doesn't strand it:
 //   1. the lead's saved Chatwoot conversation (15 s limit);
 //   2. Chatwoot says that conversation no longer exists (404/422 — deleted, merged, or the contact
@@ -5676,7 +5703,21 @@ async function chatSendTextCore(env, c, payload, body){
 //   3. still not sent and this is a WhatsApp lead: straight to WhatsApp's Cloud API from this
 //      Worker with the channel's own Meta credentials — no Chatwoot needed.
 // A 401/403 (token / inbox membership) is a setup problem and is reported as is.
-async function chatwootPostText(c, convId, outText){
+// quote (optional): {text, find(convId)} — a real WhatsApp reply when the quoted message is known in
+// this conversation; otherwise outText, which carries the quoted line in its own words.
+async function chatwootPostText(c, convId, outText, quote=null){
+  const replyTo=quote?await quote.find(convId).catch(()=>0):0;
+  if(replyTo){
+    try{
+      const r=await fetchWithTimeout(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {method:'POST',
+        headers:{api_access_token:c.chatwoot_token, 'Content-Type':'application/json'},
+        body:JSON.stringify({content:quote.text, message_type:'outgoing', private:false, content_attributes:{in_reply_to:replyTo}})}, 15000);
+      // Only a refusal of the quote itself (400 / 422) is tried again without it.
+      if(r.status!==400&&r.status!==422) return r;
+      // Leadvyne direct answers 422 for WhatsApp's own refusal (24-hour window…): final, not the quote.
+      if(ipIsDirectConvId(convId)) return r;
+    }catch(e){ return new Response(JSON.stringify({error:e?.name==='AbortError'?'Chatwoot did not answer in time':'Chatwoot unreachable'}), {status:504}); }
+  }
   const fd=new FormData();
   fd.append('content', outText); fd.append('message_type','outgoing'); fd.append('private','false');
   try{ return await fetchWithTimeout(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:fd}, 15000); }
@@ -5741,13 +5782,13 @@ async function chatAutoReplyInbox(env, leadId){
   const last=await chatLastInboundInbox(env, leadId);
   return last&&await chatInboxMaybeDiffers(env, leadId, last)?last:'';
 }
-async function chatSendFromNumber(env, c, clientId, lead, inboxId, outText){
+async function chatSendFromNumber(env, c, clientId, lead, inboxId, outText, quote=null){
   const known=await chatLeadNumbers(env, c, lead);
   if(!known.some(n=>n.inbox_id===inboxId)) throw Object.assign(new Error('This customer has not written to that number — reply from a number they wrote to.'), {status:400});
   const direct=await ipDirectConvFor(env, c, lead.Phone, inboxId).catch(directUnknown);
   const conv=direct||await chatwootCurrentConversationFor(c, {...lead, InboxId:inboxId}, '');
   if(conv){
-    const r=await chatwootPostText(c, conv, outText);
+    const r=await chatwootPostText(c, conv, outText, quote);
     if(r.ok) return {via:'chatwoot', conv_id:String(conv), inbox_id:inboxId, data:await r.json().catch(()=>({}))};
   }
   const sent=await metaDirectSend(env, c, clientId, inboxId, lead.Phone, {type:'text', text:{body:outText}});
@@ -5859,20 +5900,20 @@ export async function chatOpenRoute(env, c, clientId, leadId, convId){
   console.warn('[chat-route] lead', leadId, 'conversation', convId, 'is out of date — using', conv||'WhatsApp directly');
   return {lead, inbox, conv, why:waExplain(staleWindowText(win.last_in_at, 'conversation cannot be replied to'))};
 }
-export async function chatSendWithRecovery(env, c, clientId, {convId, leadId, outText, inboxId}){
+export async function chatSendWithRecovery(env, c, clientId, {convId, leadId, outText, inboxId, quote=null}){
   // The salesperson picked which of the account's numbers to reply from (Chats "Replying from"):
   // that number's conversation with this customer, else straight from that number. Not picked: the
   // number the customer last wrote to, when that isn't the lead's recorded one.
   if(!inboxId) inboxId=await chatAutoReplyInbox(env, leadId);
   if(inboxId){
     const lead=await chatSendLoadLead(env, clientId, leadId);
-    if(lead&&String(lead.InboxId||'')!==String(inboxId)) return chatSendFromNumber(env, c, clientId, lead, String(inboxId), outText);
+    if(lead&&String(lead.InboxId||'')!==String(inboxId)) return chatSendFromNumber(env, c, clientId, lead, String(inboxId), outText, quote);
   }
   convId=await chatDirectConvId(env, c, clientId, leadId, convId, inboxId)||convId;
   const route=await chatOpenRoute(env, c, clientId, leadId, convId);
   if(route){
     if(route.conv){
-      const r=await chatwootPostText(c, route.conv, outText);
+      const r=await chatwootPostText(c, route.conv, outText, quote);
       if(r.ok){
         const data=await r.json().catch(()=>({}));
         await WINDOW_GUARD_DEPS.saveConv(env, leadId, String(route.conv));
@@ -5883,7 +5924,7 @@ export async function chatSendWithRecovery(env, c, clientId, {convId, leadId, ou
     if(sent.ok) return {via:'whatsapp', conv_id:String(convId), inbox_id:route.inbox, data:{id:sent.wamid, via:'whatsapp'}, fallback_reason:route.why};
     if(sent.error) throw sent.error;
   }
-  let r=await chatwootPostText(c, convId, outText);
+  let r=await chatwootPostText(c, convId, outText, quote);
   if(r.ok){
     const data=await r.json().catch(()=>({}));
     // A Leadvyne-direct conversation (Inbox Pro) answers here too, saying which road it took.
@@ -5902,7 +5943,7 @@ export async function chatSendWithRecovery(env, c, clientId, {convId, leadId, ou
   if(gone&&lead){
     const fresh=await chatwootCurrentConversationFor(c, lead, convId);
     if(fresh){
-      r=await chatwootPostText(c, fresh, outText);
+      r=await chatwootPostText(c, fresh, outText, quote);
       if(r.ok){
         const data=await r.json().catch(()=>({}));
         await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(lead.Id), ConversationID:String(fresh)}}).catch(()=>{});
